@@ -543,6 +543,24 @@ def quat_world_to_local(pbone, q):
     return (rest.inverted() @ q.to_matrix() @ rest).to_quaternion()
 
 
+def ordered_bones(arm):
+    """Pose bones parents first, so a child's local rotation can be worked out
+    from the orientation its parent has already been given."""
+    out, seen = [], set()
+
+    def visit(pbone):
+        if pbone.name in seen:
+            return
+        if pbone.parent is not None:
+            visit(pbone.parent)
+        seen.add(pbone.name)
+        out.append(pbone)
+
+    for pbone in arm.pose.bones:
+        visit(pbone)
+    return out
+
+
 def remove_objects(objects):
     """Drop imported objects and any datablock they leave behind. Removing an
     object can free its data with it, so every later touch is guarded."""
@@ -634,14 +652,40 @@ def add_gesture_actions(arm, folder, step=1):
         # mesh into a spike. Keep every key on the same hemisphere as the one
         # before it.
         previous: dict[str, Quaternion] = {}
+        order = ordered_bones(arm)
+        upright = Matrix.Identity(3)
         out = 1
         for frame in range(first, last + 1, max(1, int(step))):
             bpy.context.scene.frame_set(frame)
+            # Where each mapped bone should end up pointing, as an absolute
+            # orientation in the target's space. Taking the source's pose
+            # relative to its own rest and re-seating it on the target's rest
+            # keeps the limb pointing where the clip puts it while preserving
+            # this skeleton's own axis convention.
+            wanted = {}
             for sb, tb in pairs:
-                local = sb.matrix.to_3x3() @ sb.bone.matrix_local.to_3x3().inverted()
-                in_world = src_world @ local @ src_world.inverted()
-                in_target = into_target @ in_world @ dst_world
-                value = quat_world_to_local(tb, in_target.to_quaternion())
+                posed = src_world @ sb.matrix.to_3x3()
+                source_rest = src_world @ sb.bone.matrix_local.to_3x3()
+                target_rest = dst_world @ tb.bone.matrix_local.to_3x3()
+                wanted[tb.name] = into_target @ (
+                    posed @ source_rest.inverted() @ target_rest)
+            # A bone's stored rotation is relative to its parent, not to the
+            # armature, so the parent's share has to be taken out first.
+            # Writing the absolute orientation straight into the bone applies
+            # every ancestor's rotation a second time, which wrings the whole
+            # upper body as the spine and shoulders move.
+            reached: dict[str, Matrix] = {}
+            for tb in order:
+                rest = tb.bone.matrix_local.to_3x3()
+                parent = tb.parent
+                parent_rest = parent.bone.matrix_local.to_3x3() if parent else upright
+                parent_pose = reached.get(parent.name, upright) if parent else upright
+                carried = parent_pose @ parent_rest.inverted() @ rest
+                if tb.name not in wanted:
+                    reached[tb.name] = carried  # unmapped: inherits and nothing more
+                    continue
+                reached[tb.name] = wanted[tb.name]
+                value = (carried.inverted() @ wanted[tb.name]).to_quaternion()
                 last_value = previous.get(tb.name)
                 if last_value is not None:
                     value.make_compatible(last_value)
@@ -653,6 +697,9 @@ def add_gesture_actions(arm, folder, step=1):
         for bone in arm.pose.bones:
             bone.rotation_quaternion = Quaternion()
         bpy.ops.object.mode_set(mode="OBJECT")
+        # Clearing the pose does not re-evaluate it, and anything reading
+        # bone positions next would see the last baked frame.
+        bpy.context.view_layer.update()
         arm.animation_data.action = kept
         remove_objects(imported)
         # Everything the import brought in goes, not just the action we read.

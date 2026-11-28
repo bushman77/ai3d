@@ -43,16 +43,31 @@ class GestureMergeTests(unittest.TestCase):
         # Translation would move an attendant off the spot the server gave it.
         self.assertTrue(self.report["rotation_only"])
 
-    def test_motion_survives_a_different_rest_pose(self):
-        # Source rests in a T, target in an A. A raw copy would be wrong by the
-        # angle between them; a retarget reaches the same rotation.
-        self.assertAlmostEqual(self.report["reached_degrees"],
-                               self.report["turn_degrees"], delta=1.0)
-        self.assertLess(self.report["axis_error_degrees"], 1.0,
-                        "retargeted rotation points the wrong way")
+    def test_each_bone_turns_by_what_the_source_did(self):
+        # Source rests in a T, target in an A, so their limbs need not point
+        # the same way and a swept angle would differ legitimately. What must
+        # match is the rotation each bone undergoes from its own rest.
+        for name, error in self.report["turn_error_degrees"].items():
+            self.assertLess(error, 1.0, f"{name} turned {error:.1f} degrees off")
 
-    def test_the_clip_starts_from_rest(self):
-        self.assertLess(self.report["rest_degrees"], 1.0)
+    def test_a_moving_parent_is_not_applied_twice(self):
+        # The spine turns in this clip. Writing absolute orientations into
+        # bone-local rotations gives every child its ancestors' rotation a
+        # second time, which wrings the upper body. The forearm is three
+        # joints down, so it compounds most there.
+        sweeps = self.report["source_sweep_degrees"]
+        self.assertGreater(sweeps["mixamorig:Spine"], 5.0,
+                           "the fixture must actually move the parent")
+        self.assertLess(self.report["turn_error_degrees"]["mixamorig:LeftForeArm"], 1.0,
+                        "a bone below the animated spine turned too far; the "
+                        "parent chain is being counted more than once")
+
+    def test_the_clip_returns_the_rig_to_its_own_rest(self):
+        # At the clip's rest frame the target must sit in its own bind pose,
+        # not the source's, or every gesture would pop against the idle it is
+        # crossfaded over.
+        for name, drift in self.report["rest_drift_degrees"].items():
+            self.assertLess(drift, 1.0, f"{name} drifted {drift:.1f} degrees at rest")
 
     def test_the_import_leaves_no_stray_actions(self):
         # Blender's FBX importer sets a fake user on imported actions, so a

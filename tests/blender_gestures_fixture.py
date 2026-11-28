@@ -25,6 +25,7 @@ from common import reset_scene, select_only  # noqa: E402
 
 CLIP = "brush_shoulder"
 TURN_DEGREES = 40.0
+SAMPLE_FRAME = 10
 
 # Same joints, different rest: the source stands in a T, the target in an A,
 # and only the source has a finger. A raw copy of local rotations would be
@@ -76,6 +77,52 @@ def world_delta(pose_bone):
     return (pose_bone.matrix.to_3x3() @ rest.inverted()).to_quaternion()
 
 
+def goto(frame):
+    """Seek and flush. Reading pose_bone.head straight after frame_set can
+    return the previous evaluation, which silently measures the wrong frame."""
+    bpy.context.scene.frame_set(frame)
+    bpy.context.view_layer.update()
+
+
+def limb_direction(obj, name):
+    """Which way the bone points, in world space. Read through the evaluated
+    depsgraph: the original object's pose lags a seek behind, which silently
+    measures the previous frame. A Blender bone points along its own +Y."""
+    posed = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    bone = posed.pose.bones[name]
+    axis = posed.matrix_world.to_3x3() @ bone.matrix.to_3x3() @ Vector((0, 1, 0))
+    return axis.normalized()
+
+
+def applied_rotation(obj, name):
+    """The rotation this bone has undergone from its own rest, in world space.
+    The merge re-seats a clip on the target's rest, so the two skeletons need
+    not point the same way -- but each bone must have turned by the same
+    rotation. Read through the evaluated depsgraph and end to end, so a
+    parent counted twice shows up in its children."""
+    posed = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    bone = posed.pose.bones[name]
+    world = posed.matrix_world.to_3x3()
+    rest = world @ bone.bone.matrix_local.to_3x3()
+    return ((world @ bone.matrix.to_3x3()) @ rest.inverted()).to_quaternion()
+
+
+def rotation_error(a, b):
+    return math.degrees(a.rotation_difference(b).angle)
+
+
+def rest_direction(obj, name):
+    """Which way the bone points in its bind pose, taken from the rest matrix
+    so that no pose state, stale or otherwise, can affect it."""
+    bone = obj.pose.bones[name].bone
+    axis = obj.matrix_world.to_3x3() @ bone.matrix_local.to_3x3() @ Vector((0, 1, 0))
+    return axis.normalized()
+
+
+def direction_error(a, b):
+    return math.degrees(a.angle(b)) if a.length and b.length else 180.0
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
@@ -92,6 +139,16 @@ def main():
     action.use_fake_user = True
     source.animation_data_create()
     source.animation_data.action = action
+    # Turn the spine as well as the arm. A retarget that ignores the parent
+    # chain applies the spine's rotation to the arm a second time, so the
+    # error only shows when an ancestor moves.
+    spine = source.pose.bones["mixamorig:Spine"]
+    spine.rotation_mode = "QUATERNION"
+    for frame, degrees in ((1, 0.0), (10, 35.0), (40, 15.0)):
+        twist = Quaternion(Vector((0, 1, 0)), math.radians(degrees))
+        spine.rotation_quaternion = R.quat_world_to_local(spine, twist)
+        spine.keyframe_insert("rotation_quaternion", frame=frame)
+
     bone = source.pose.bones["mixamorig:LeftArm"]
     bone.rotation_mode = "QUATERNION"
     # Sweep well past 180 degrees. Matrix.to_quaternion() returns w >= 0, so a
@@ -110,11 +167,25 @@ def main():
         bone.rotation_quaternion = value
         bone.keyframe_insert("rotation_quaternion", frame=frame)
     bpy.ops.object.mode_set(mode="OBJECT")
+    tracked = ("mixamorig:Spine", "mixamorig:LeftArm", "mixamorig:LeftForeArm")
+    source_rest = {n: rest_direction(source, n) for n in tracked}
+    goto(SAMPLE_FRAME)
+    # How far each limb travels from its own rest. The merge re-seats motion
+    # on the target's rest rather than forcing the source's absolute pose, so
+    # the two skeletons' limbs need not point the same way -- but they must
+    # travel the same distance. Double-counting a parent shows up here.
+    source_sweep = {n: direction_error(source_rest[n], limb_direction(source, n))
+                    for n in tracked}
+    source_turn = {n: applied_rotation(source, n) for n in tracked}
+    # Export from the start of the range: the FBX bake follows the current
+    # frame, so measuring the sweep first would shift the whole clip.
+    goto(1)
     bpy.ops.export_scene.fbx(filepath=str(folder / f"{CLIP}.fbx"),
                              use_selection=False, add_leaf_bones=False)
 
     reset_scene()
     target = build("TARGET", TARGET)
+    target_rest = {n: rest_direction(target, n) for n in tracked}
     made = R.add_gesture_actions(target, folder)
 
     report = {"made": made, "bones": [], "rotation_only": True,
@@ -131,13 +202,18 @@ def main():
         report["rotation_only"] = all(p.endswith(".rotation_quaternion") for p in paths)
         target.animation_data_create()
         target.animation_data.action = merged
-        # Source frame 10 holds the known TURN_DEGREES key, and the bake maps
-        # source frames onto output frames one for one.
-        bpy.context.scene.frame_set(10)
-        posed = world_delta(target.pose.bones["mixamorig:LeftArm"])
-        report["reached_degrees"] = math.degrees(posed.angle)
-        report["axis_error_degrees"] = math.degrees(posed.rotation_difference(turn).angle)
-        bpy.context.scene.frame_set(1)
+        # The bake maps source frames onto output frames one for one.
+        goto(SAMPLE_FRAME)
+        report["source_sweep_degrees"] = source_sweep
+        report["turn_error_degrees"] = {
+            n: rotation_error(source_turn[n], applied_rotation(target, n))
+            for n in tracked}
+        goto(1)
+        report["rest_drift_degrees"] = {
+            n: direction_error(target_rest[n],
+                               limb_direction(target, n))
+            for n in tracked}
+        goto(1)
         report["rest_degrees"] = math.degrees(
             world_delta(target.pose.bones["mixamorig:LeftArm"]).angle)
         # Walk the baked curve itself: every key must sit on the same
