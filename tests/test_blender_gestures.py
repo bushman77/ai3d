@@ -70,6 +70,16 @@ class GestureMergeTests(unittest.TestCase):
                         "a bone below the animated spine points the wrong way; "
                         "the parent chain is being counted more than once")
 
+    def test_the_clavicle_keeps_the_angle_the_rig_was_built_with(self):
+        # An A-pose and a T-pose differ at the shoulder joint, so the clip
+        # owns the arm. The clavicle rests the same under either convention,
+        # so a difference there is construction and must survive -- swinging
+        # it to the source's angle slings the shoulders low.
+        built = self.report["clavicle_build_difference_degrees"]
+        self.assertGreater(built, 5.0, "the fixture must differ at the clavicle")
+        self.assertLess(self.report["clavicle_kept_degrees"], 2.0,
+                        "the clavicle was swung to the clip's rest angle")
+
     def test_the_rig_keeps_its_own_bone_roll(self):
         # The target's spine is built with a 30 degree roll the source does
         # not have. Which way a bone points is the clip's to set; how it is

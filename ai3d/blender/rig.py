@@ -543,6 +543,16 @@ def quat_world_to_local(pbone, q):
     return (rest.inverted() @ q.to_matrix() @ rest).to_quaternion()
 
 
+# An A-pose and a T-pose differ at the shoulder joint: the upper arm and
+# everything hanging below it rest at different angles, and the clip has to
+# override that. Every other bone -- clavicle, spine, neck, legs -- rests the
+# same way under either convention, so a difference there is only how this rig
+# was built and must survive, or the shoulders end up slung low.
+def posed_by_clip(bone_name):
+    key = bone_key(bone_name)
+    return "arm" in key or "hand" in key  # Shoulder (the clavicle) is neither
+
+
 def twist_about_bone(q):
     """The part of a rotation that spins about the bone's own axis.
 
@@ -665,19 +675,17 @@ def add_gesture_actions(arm, folder, step=1):
         # the bone spins almost a full turn in a single frame, which tears the
         # mesh into a spike. Keep every key on the same hemisphere as the one
         # before it.
-        # Where the two skeletons' rest poses differ, the difference is of two
-        # kinds. Which way a bone points is a real difference of pose -- a
-        # T-pose arm against an A-pose arm -- and the clip overrides it. How
-        # the bone is rolled about its own length is only how each rig was
-        # built, and overriding that spins the mesh around the limb; the
-        # clavicles show it worst, as shoulders rotated forward. So the swing
-        # is taken from the clip and the roll is kept from this rig.
+        # How much of each bone's rest offset to keep. See posed_by_clip.
         roll = {}
         for sb, tb in pairs:
             source_rest = src_world @ sb.bone.matrix_local.to_3x3()
             target_rest = dst_world @ tb.bone.matrix_local.to_3x3()
-            offset = (source_rest.inverted() @ target_rest).to_quaternion()
-            roll[tb.name] = twist_about_bone(offset).to_matrix()
+            offset = source_rest.inverted() @ target_rest
+            # For the arm chain only the roll is kept, so the clip decides
+            # where the limb points. Elsewhere the whole rest offset is kept,
+            # so the bone keeps the angle this rig was built with.
+            roll[tb.name] = (twist_about_bone(offset.to_quaternion()).to_matrix()
+                             if posed_by_clip(tb.name) else offset)
 
         previous: dict[str, Quaternion] = {}
         order = ordered_bones(arm)

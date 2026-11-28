@@ -40,10 +40,13 @@ plain `Idle` works. The rig stage prints which it used.
   already down swings them behind the back and across the body. Each bone is
   instead put where the clip puts it, and because a clip's frames are ordinary
   standing poses rather than the T-pose, that lands close to this rig's idle.
-- **Keeps this rig's bone roll.** Where a bone points is the clip's to set;
-  how far it is rolled about its own length is how ai3d built it. Taking the
-  roll from the clip too spins the mesh around the limb, which reads as
-  shoulders rotated forward. The swing comes from the clip, the roll stays.
+- **Only the arm chain takes the clip's angles.** An A-pose and a T-pose
+  differ at the shoulder joint, so the upper arm, forearm and hand are put
+  where the clip puts them, keeping only this rig's own roll about each bone.
+  Every other bone -- clavicle, spine, neck, legs -- rests the same way under
+  either convention, so it keeps the angle ai3d built it with and takes only
+  the clip's movement. Swinging the clavicle to the clip's rest angle instead
+  slings the shoulders low and reads as a slouch.
 - **Drops bones this skeleton lacks.** The rig ends at the hand, so Mixamo's
   finger curves are skipped. Hand-detail gestures will not read; whole-body
   ones will.

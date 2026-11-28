@@ -33,13 +33,17 @@ TARGET_SPINE_ROLL = 30.0
 # wrong between the two; a retarget must not be.
 SOURCE = [("mixamorig:Hips", (0, 0, 1), (0, 0, 1.2), None),
           ("mixamorig:Spine", (0, 0, 1.2), (0, 0, 1.5), "mixamorig:Hips"),
-          ("mixamorig:LeftArm", (0.2, 0, 1.5), (0.7, 0, 1.5), "mixamorig:Spine"),
+          ("mixamorig:LeftShoulder", (0.05, 0, 1.5), (0.2, 0, 1.5), "mixamorig:Spine"),
+          ("mixamorig:LeftArm", (0.2, 0, 1.5), (0.7, 0, 1.5), "mixamorig:LeftShoulder"),
           ("mixamorig:LeftForeArm", (0.7, 0, 1.5), (1.1, 0, 1.5), "mixamorig:LeftArm"),
           ("mixamorig:LeftHand", (1.1, 0, 1.5), (1.25, 0, 1.5), "mixamorig:LeftForeArm"),
           ("mixamorig:LeftHandIndex1", (1.25, 0, 1.5), (1.35, 0, 1.5), "mixamorig:LeftHand")]
 TARGET = [("mixamorig:Hips", (0, 0, 1), (0, 0, 1.2), None),
           ("mixamorig:Spine", (0, 0, 1.2), (0, 0, 1.5), "mixamorig:Hips"),
-          ("mixamorig:LeftArm", (0.2, 0, 1.5), (0.55, 0, 1.15), "mixamorig:Spine"),
+          # The clavicle is built angled up where the source's is level: a
+          # difference of construction, not of pose, which must survive.
+          ("mixamorig:LeftShoulder", (0.05, 0, 1.5), (0.2, 0, 1.56), "mixamorig:Spine"),
+          ("mixamorig:LeftArm", (0.2, 0, 1.5), (0.55, 0, 1.15), "mixamorig:LeftShoulder"),
           ("mixamorig:LeftForeArm", (0.55, 0, 1.15), (0.83, 0, 0.87), "mixamorig:LeftArm"),
           ("mixamorig:LeftHand", (0.83, 0, 0.87), (0.93, 0, 0.77), "mixamorig:LeftForeArm")]
 
@@ -166,6 +170,7 @@ def main():
         bone.keyframe_insert("rotation_quaternion", frame=frame)
     bpy.ops.object.mode_set(mode="OBJECT")
     tracked = ("mixamorig:Spine", "mixamorig:LeftArm", "mixamorig:LeftForeArm")
+    CLAVICLE = "mixamorig:LeftShoulder"
     source_rest = {n: rest_direction(source, n) for n in tracked}
     goto(SAMPLE_FRAME)
     # How far each limb travels from its own rest. The merge re-seats motion
@@ -176,6 +181,7 @@ def main():
                     for n in tracked}
     source_aim = {n: limb_direction(source, n) for n in tracked}
     source_roll = {n: bone_roll(source, n) for n in tracked}
+    source_clavicle_rest = rest_direction(source, CLAVICLE)
     # Export from the start of the range: the FBX bake follows the current
     # frame, so measuring the sweep first would shift the whole clip.
     goto(1)
@@ -189,6 +195,7 @@ def main():
     # the merge must keep rather than overwrite from the clip.
     target = build("TARGET", TARGET, rolls={"mixamorig:Spine": TARGET_SPINE_ROLL})
     target_rest = {n: rest_direction(target, n) for n in tracked}
+    clavicle_rest = rest_direction(target, CLAVICLE)
     made = R.add_gesture_actions(target, folder)
 
     report = {"made": made, "bones": [], "rotation_only": True,
@@ -215,7 +222,14 @@ def main():
             for n in tracked}
         report["roll_error_degrees"] = {
             n: abs(source_roll[n] - bone_roll(target, n)) for n in tracked}
+        report["clavicle_build_difference_degrees"] = direction_error(
+            clavicle_rest, source_clavicle_rest)
         goto(1)
+        # Measured at the clip's rest frame, where the spine it hangs from is
+        # neutral, so this is the clavicle's own angle and not inherited
+        # motion. It must still be the angle this rig was built with.
+        report["clavicle_kept_degrees"] = direction_error(
+            clavicle_rest, limb_direction(target, CLAVICLE))
         report["rest_frame_aim_error_degrees"] = {
             n: direction_error(source_rest_aim[n], limb_direction(target, n))
             for n in tracked}
