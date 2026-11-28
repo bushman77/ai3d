@@ -26,9 +26,12 @@ Rename each file to the clip name you want before dropping it in.
 - **Rotation only.** Mixamo authors at its own proportions, and copied
   translation would slide an attendant off the spot the server gave it or sink
   it through the floor.
-- **Retargets, not copies.** Mixamo's rest pose is not this rig's, so each
-  bone's rotation is read as its difference from its own rest, carried through
-  world space, and re-expressed in the target bone's space.
+- **Reproduces the clip's pose, not its rotation.** Mixamo rests in a T-pose
+  and this rig rests with its arms down, so a clip of someone standing holds a
+  large "arms down" rotation. Adding that rotation to a rig whose arms are
+  already down swings them behind the back and across the body. Each bone is
+  instead put where the clip puts it, and because a clip's frames are ordinary
+  standing poses rather than the T-pose, that lands close to this rig's idle.
 - **Drops bones this skeleton lacks.** The rig ends at the hand, so Mixamo's
   finger curves are skipped. Hand-detail gestures will not read; whole-body
   ones will.

@@ -657,18 +657,21 @@ def add_gesture_actions(arm, folder, step=1):
         out = 1
         for frame in range(first, last + 1, max(1, int(step))):
             bpy.context.scene.frame_set(frame)
-            # Where each mapped bone should end up pointing, as an absolute
-            # orientation in the target's space. Taking the source's pose
-            # relative to its own rest and re-seating it on the target's rest
-            # keeps the limb pointing where the clip puts it while preserving
-            # this skeleton's own axis convention.
+            # Where each mapped bone should point, as an absolute orientation
+            # in the target's space: exactly where the clip puts the source's
+            # bone.
+            #
+            # Re-seating the source's rotation on the target's rest instead
+            # looks reasonable and is wrong. Mixamo rests in a T-pose, so a
+            # clip of someone standing holds a large "arms down" rotation.
+            # Added to a rig that already rests with its arms down, that
+            # swings them a further 45 degrees, past the legs and out behind
+            # the character. The clip's own frames are ordinary standing
+            # poses, never the T-pose, so matching them outright lands close
+            # to this rig's idle and crossfades cleanly.
             wanted = {}
             for sb, tb in pairs:
-                posed = src_world @ sb.matrix.to_3x3()
-                source_rest = src_world @ sb.bone.matrix_local.to_3x3()
-                target_rest = dst_world @ tb.bone.matrix_local.to_3x3()
-                wanted[tb.name] = into_target @ (
-                    posed @ source_rest.inverted() @ target_rest)
+                wanted[tb.name] = into_target @ (src_world @ sb.matrix.to_3x3())
             # A bone's stored rotation is relative to its parent, not to the
             # armature, so the parent's share has to be taken out first.
             # Writing the absolute orientation straight into the bone applies

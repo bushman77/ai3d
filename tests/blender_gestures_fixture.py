@@ -94,23 +94,6 @@ def limb_direction(obj, name):
     return axis.normalized()
 
 
-def applied_rotation(obj, name):
-    """The rotation this bone has undergone from its own rest, in world space.
-    The merge re-seats a clip on the target's rest, so the two skeletons need
-    not point the same way -- but each bone must have turned by the same
-    rotation. Read through the evaluated depsgraph and end to end, so a
-    parent counted twice shows up in its children."""
-    posed = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
-    bone = posed.pose.bones[name]
-    world = posed.matrix_world.to_3x3()
-    rest = world @ bone.bone.matrix_local.to_3x3()
-    return ((world @ bone.matrix.to_3x3()) @ rest.inverted()).to_quaternion()
-
-
-def rotation_error(a, b):
-    return math.degrees(a.rotation_difference(b).angle)
-
-
 def rest_direction(obj, name):
     """Which way the bone points in its bind pose, taken from the rest matrix
     so that no pose state, stale or otherwise, can affect it."""
@@ -176,10 +159,11 @@ def main():
     # travel the same distance. Double-counting a parent shows up here.
     source_sweep = {n: direction_error(source_rest[n], limb_direction(source, n))
                     for n in tracked}
-    source_turn = {n: applied_rotation(source, n) for n in tracked}
+    source_aim = {n: limb_direction(source, n) for n in tracked}
     # Export from the start of the range: the FBX bake follows the current
     # frame, so measuring the sweep first would shift the whole clip.
     goto(1)
+    source_rest_aim = {n: limb_direction(source, n) for n in tracked}
     bpy.ops.export_scene.fbx(filepath=str(folder / f"{CLIP}.fbx"),
                              use_selection=False, add_leaf_bones=False)
 
@@ -205,13 +189,14 @@ def main():
         # The bake maps source frames onto output frames one for one.
         goto(SAMPLE_FRAME)
         report["source_sweep_degrees"] = source_sweep
-        report["turn_error_degrees"] = {
-            n: rotation_error(source_turn[n], applied_rotation(target, n))
+        # The clip's pose is reproduced outright, so both skeletons' limbs
+        # point the same way however much their rest poses differ.
+        report["aim_error_degrees"] = {
+            n: direction_error(source_aim[n], limb_direction(target, n))
             for n in tracked}
         goto(1)
-        report["rest_drift_degrees"] = {
-            n: direction_error(target_rest[n],
-                               limb_direction(target, n))
+        report["rest_frame_aim_error_degrees"] = {
+            n: direction_error(source_rest_aim[n], limb_direction(target, n))
             for n in tracked}
         goto(1)
         report["rest_degrees"] = math.degrees(
