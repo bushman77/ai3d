@@ -70,6 +70,15 @@ class GestureMergeTests(unittest.TestCase):
                         "a bone below the animated spine points the wrong way; "
                         "the parent chain is being counted more than once")
 
+    def test_the_rig_keeps_its_own_bone_roll(self):
+        # The target's spine is built with a 30 degree roll the source does
+        # not have. Which way a bone points is the clip's to set; how it is
+        # rolled about its own length is this rig's, and overwriting it spins
+        # the mesh around the limb -- the clavicles show it as shoulders
+        # rotated forward.
+        self.assertLess(self.report["roll_error_degrees"]["mixamorig:Spine"], 2.0,
+                        "the clip's bone roll overwrote the rig's own")
+
     def test_the_import_leaves_no_stray_actions(self):
         # Blender's FBX importer sets a fake user on imported actions, so a
         # refcount check never removes them and they reach the exported GLB

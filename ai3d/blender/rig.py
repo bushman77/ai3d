@@ -543,6 +543,20 @@ def quat_world_to_local(pbone, q):
     return (rest.inverted() @ q.to_matrix() @ rest).to_quaternion()
 
 
+def twist_about_bone(q):
+    """The part of a rotation that spins about the bone's own axis.
+
+    A Blender bone points along its local +Y, so the Y component of the
+    quaternion's axis is the spin along the limb and the rest is the swing
+    that changes where it points.
+    """
+    if abs(q.y) < 1e-9:
+        return Quaternion()
+    spin = Quaternion((q.w, 0.0, q.y, 0.0))
+    spin.normalize()
+    return spin
+
+
 def ordered_bones(arm):
     """Pose bones parents first, so a child's local rotation can be worked out
     from the orientation its parent has already been given."""
@@ -651,6 +665,20 @@ def add_gesture_actions(arm, folder, step=1):
         # the bone spins almost a full turn in a single frame, which tears the
         # mesh into a spike. Keep every key on the same hemisphere as the one
         # before it.
+        # Where the two skeletons' rest poses differ, the difference is of two
+        # kinds. Which way a bone points is a real difference of pose -- a
+        # T-pose arm against an A-pose arm -- and the clip overrides it. How
+        # the bone is rolled about its own length is only how each rig was
+        # built, and overriding that spins the mesh around the limb; the
+        # clavicles show it worst, as shoulders rotated forward. So the swing
+        # is taken from the clip and the roll is kept from this rig.
+        roll = {}
+        for sb, tb in pairs:
+            source_rest = src_world @ sb.bone.matrix_local.to_3x3()
+            target_rest = dst_world @ tb.bone.matrix_local.to_3x3()
+            offset = (source_rest.inverted() @ target_rest).to_quaternion()
+            roll[tb.name] = twist_about_bone(offset).to_matrix()
+
         previous: dict[str, Quaternion] = {}
         order = ordered_bones(arm)
         upright = Matrix.Identity(3)
@@ -671,7 +699,8 @@ def add_gesture_actions(arm, folder, step=1):
             # to this rig's idle and crossfades cleanly.
             wanted = {}
             for sb, tb in pairs:
-                wanted[tb.name] = into_target @ (src_world @ sb.matrix.to_3x3())
+                wanted[tb.name] = into_target @ (
+                    src_world @ sb.matrix.to_3x3() @ roll[tb.name])
             # A bone's stored rotation is relative to its parent, not to the
             # armature, so the parent's share has to be taken out first.
             # Writing the absolute orientation straight into the bone applies
