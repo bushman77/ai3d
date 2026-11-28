@@ -927,12 +927,22 @@ def main():
     bpy.ops.object.mode_set(mode="OBJECT")
     unweighted, max_inf, unused = weight_report(body, deform)
 
-    actions = [add_idle_action(arm, a.prefix, lm)]
+    # The generated idle only rotates spine, neck and head: the arms never
+    # leave the rest pose, so the character stands like a mannequin between
+    # gestures. A real standing idle dropped in as gestures/idle.fbx takes
+    # over the name, and this one is not built at all.
+    supplied_idle = bool(a.gestures) and any(
+        (Path(a.gestures).expanduser() / f"idle{ext}").is_file()
+        for ext in (".fbx", ".FBX"))
+    actions = [] if supplied_idle else [add_idle_action(arm, a.prefix, lm)]
     if not a.no_test_animation:
         actions.append(add_test_action(arm, a.prefix))
-    action = actions[-1]
+    action = actions[-1] if actions else None
     gestures = add_gesture_actions(arm, a.gestures, a.gesture_step) if a.gestures else []
     actions += gestures
+    if supplied_idle:
+        print("[rig] idle: using gestures/idle.fbx instead of the generated one",
+              flush=True)
     for act in bpy.data.actions:
         act.use_fake_user = True
 
@@ -961,6 +971,7 @@ def main():
         "vertices_trimmed": trimmed,
         "max_influences": max_inf,
         "deform_bones_without_vertices": unused,
+        "supplied_idle": supplied_idle,
         "test_action": action if not a.no_test_animation else None,
         "actions": actions,
         "gestures": gestures,

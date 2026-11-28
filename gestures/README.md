@@ -21,6 +21,14 @@ Useful ones for a station attendant: `Brushing Shoulder`, `Looking Around`,
 
 Rename each file to the clip name you want before dropping it in.
 
+## Replacing the generated idle
+
+The idle ai3d builds only rotates spine, neck and head: the arms never leave
+the rest pose, so the character stands like a mannequin between gestures.
+Name a real standing idle `idle.fbx` here and it is used instead, and the
+generated one is not built at all. Mixamo's `Standing Idle 02 Looking` or any
+plain `Idle` works. The rig stage prints which it used.
+
 ## What the merge does and does not do
 
 - **Rotation only.** Mixamo authors at its own proportions, and copied

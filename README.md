@@ -122,8 +122,9 @@ Every run resumes, so this re-runs only the rig stage and reuses the cached
 shape and texture work. The clips are stage inputs, so adding, replacing or
 removing one re-runs the rig on its own; no flag is needed.
 
-Rotation is taken and translation is not, so a clip can never walk a station
-attendant off its spot. Bones the rig does not have are dropped, which means
+Name one of them `idle.fbx` and it replaces the generated idle, whose arms
+never move. Rotation is taken and translation is not, so a clip can never walk
+a station attendant off its spot. Bones the rig does not have are dropped, which means
 Mixamo's finger curves are skipped: this skeleton ends at the hand. With no
 clips the stage says so and carries on. See `gestures/README.md`.
 
