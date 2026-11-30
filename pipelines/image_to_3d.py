@@ -434,7 +434,9 @@ def main(argv: list[str] | None = None, *, prog: str | None = None):
     else:
         cmd = build_finalize_command(plan.blender, FINALIZE_SCRIPT, painted, game,
                                      G["target_faces"] * 2)
-    runner.run_cmd("game", [painted, *[p for _, p in project_views]], [game],
+    game_scripts = [BLENDER_SCRIPTS / n for n in
+                    ("retopo_bake.py", "project.py", "project_sides.py")]
+    runner.run_cmd("game", [painted, *[p for _, p in project_views], *game_scripts], [game],
                    {"retopo": G, "seed": seed, "views": [k for k, _ in project_views]}, cmd)
     if not wants("rig"):
         return finish(a, home, f"Game mesh: {game}")
