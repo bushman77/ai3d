@@ -13,12 +13,17 @@ whichever way matches the mesh better.
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import bpy
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from project_sides import pair_sides  # noqa: E402
 
 # camera direction (from the character towards the camera), image-right axis
 FRONT = (Vector((0, -1, 0)), Vector((1, 0, 0)))
@@ -94,16 +99,44 @@ def iou(a, b):
     return float(np.logical_and(a, b).sum() / union) if union else 0.0
 
 
+def score_orientation(option, mask, tree, lo, hi):
+    to_cam, right = option
+    sil = mesh_silhouette(tree, lo, hi, to_cam, right)
+    return iou(sil, image_outline(mask, sil.shape))
+
+
 def choose_orientation(kind, mask, tree, lo, hi):
     """Camera setup for a view; side views pick whichever side fits best."""
     options = {"front": [FRONT], "back": [BACK],
                "left": [SIDE_PLUS_X, SIDE_MINUS_X], "right": [SIDE_MINUS_X, SIDE_PLUS_X]}[kind]
-    scored = []
-    for to_cam, right in options:
-        sil = mesh_silhouette(tree, lo, hi, to_cam, right)
-        scored.append((iou(sil, image_outline(mask, sil.shape)), to_cam, right))
-    best = max(scored, key=lambda s: s[0])
-    return best
+    scored = [(score_orientation(o, mask, tree, lo, hi), *o) for o in options]
+    return max(scored, key=lambda s: s[0])
+
+
+def choose_side_orientations(masks, tree, lo, hi):
+    """Camera setup for the left and right views, decided together.
+
+    Each side view is allowed to sit on either side, because the generator
+    often mirrors them. Scoring them one at a time lets both pick the same
+    camera: a figure's silhouette from the left and from the right are near
+    mirror images, so the outline match cannot tell them apart. One side of
+    the character then gets painted twice by two different pictures and the
+    other gets no side view at all, leaving the front and back images to
+    stretch around onto it -- which puts facial features on the back of the
+    head. Assigning the pair at once keeps them on opposite sides.
+    """
+    scores = {kind: {side: score_orientation(option, masks[kind], tree, lo, hi)
+                     for side, option in (("+x", SIDE_PLUS_X), ("-x", SIDE_MINUS_X))}
+              for kind in masks}
+    if len(masks) < 2:  # only one side view present; nothing to pair it with
+        kind = next(iter(masks))
+        side = max(scores[kind], key=scores[kind].get)
+        option = SIDE_PLUS_X if side == "+x" else SIDE_MINUS_X
+        return {kind: (scores[kind][side], *option)}
+    picked = pair_sides(scores)
+    return {kind: (scores[kind][side],
+                   *(SIDE_PLUS_X if side == "+x" else SIDE_MINUS_X))
+            for kind, side in picked.items()}
 
 
 def project(low, views, base_image, uv_main, *, power=3.0, base_weight=0.02, samples=1,
@@ -161,6 +194,19 @@ def project(low, views, base_image, uv_main, *, power=3.0, base_weight=0.02, sam
         links.new(attr.outputs["Color"], sep.inputs["Color"])
         return sep.outputs[0]
 
+    # The two side cameras are resolved together, before any painting, so they
+    # can never land on the same side of the character.
+    side_masks = {}
+    for kind, path in views:
+        if kind not in ("left", "right"):
+            continue
+        img, (x0, x1, y0, y1), mask = load_view(Path(path))
+        W, H = img.size
+        if y0 <= 1 or y1 >= H - 1 or x0 <= 1 or x1 >= W - 1:
+            continue  # cut off; skipped below in any case
+        side_masks[kind] = mask
+    side_choice = choose_side_orientations(side_masks, tree, lo, hi) if side_masks else {}
+
     base_w = nodes.new("ShaderNodeValue")
     base_w.outputs[0].default_value = base_weight
     colour_sum = scale(uv_image(base_image, uv_main), base_w.outputs[0])
@@ -179,7 +225,8 @@ def project(low, views, base_image, uv_main, *, power=3.0, base_weight=0.02, sam
                   flush=True)
             stats.append({"view": kind, "file": str(path), "skipped": True, "cut_off": edges})
             continue
-        fit, to_cam, right = choose_orientation(kind, mask, tree, lo, hi)
+        fit, to_cam, right = (side_choice[kind] if kind in side_choice
+                              else choose_orientation(kind, mask, tree, lo, hi))
         if fit < min_match:
             # A view that doesn't line up would paint colours onto the wrong
             # body parts; keep Paint3D's colour there instead.
