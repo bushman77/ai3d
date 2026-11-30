@@ -8,7 +8,7 @@ She wears a fitted, functional forest-green and charcoal-gray engineering jumpsu
 
 A practical utility belt sits around her hips, holding small tool pouches and compact repair equipment exclusively at the waist. She wears fitted work gloves and sturdy dark industrial boots. Her clothing shows subtle signs of regular engineering work but remains unusually neat and meticulously maintained.
 
-She stands upright in a relaxed, symmetrical A-pose, arms slightly separated from the torso, hands open and fully visible, legs slightly apart, and feet completely visible.
+She stands upright in a relaxed, symmetrical A-pose. Her arms hang downward at roughly forty-five degrees from her sides, clearly below shoulder height, with her shoulders relaxed and level rather than lifted. Her elbows are straight, her hands open and fully visible, her legs slightly apart, and her feet completely visible.
 
 Straight-on frontal character reference, entire figure visible from the top of her head to the soles of her boots, with generous margins on every side. Neutral full-body studio composition with minimal perspective distortion, soft even lighting, and a clean light-gray seamless background.
 
@@ -16,4 +16,4 @@ High-quality stylized-realistic 3D game character concept art, accurate human an
 
 **Negative prompt:**
 
-No cameras, no chest-mounted equipment, no circular chest objects, no chest harness, no cross-body straps, no necklaces, no pendants, no hanging devices, no chest badges, no bulky armor, no backpack, no handheld tools, no exaggerated anatomy, no masculine body proportions, no extra limbs, no extra fingers, no cropped feet, no additional characters, no kiosk, no scenery, no watermark, no labels, no text.
+No T-pose, no arms held horizontally, no arms at or above shoulder height, no raised or shrugged shoulders, no hunched trapezius, no cameras, no chest-mounted equipment, no circular chest objects, no chest harness, no cross-body straps, no necklaces, no pendants, no hanging devices, no chest badges, no bulky armor, no backpack, no handheld tools, no exaggerated anatomy, no masculine body proportions, no extra limbs, no extra fingers, no cropped feet, no additional characters, no kiosk, no scenery, no watermark, no labels, no text.
