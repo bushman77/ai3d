@@ -115,7 +115,39 @@ def ramp():
     ]
 
 
-RECIPES = {"hvac": hvac, "cabinet": cabinet, "column": column,
+def cargo_crate():
+    parts = [box("body", [1.55, 1.15, .93], [0, 0, .08], "steel"),
+             box("base", [1.66, 1.25, .12], [0, 0, 0], "trim"),
+             box("lid", [1.66, 1.25, .12], [0, 0, 1.01], "panel")]
+    for i, x in enumerate([-.67, .67]):
+        parts.append(box(f"brace_{i}", [.12, 1.24, .92], [x, 0, .10], "trim"))
+    parts.append(box("label", [.44, .025, .14], [0, -.59, .67], "hazard"))
+    return parts
+
+
+def transformer():
+    parts = [box("plinth", [1.7, 1.4, .18], [0, 0, 0], "trim"),
+             box("body", [1.35, 1.0, 1.18], [0, 0, .18]),
+             box("cap", [1.5, 1.15, .10], [0, 0, 1.36], "panel")]
+    for i in range(6):
+        parts.append(box(f"fin_{i}", [.11, .28, .87],
+                         [(i-2.5)*.22, -.61, .30], "panel"))
+    for i, x in enumerate([-.42, 0, .42]):
+        parts.append(cylinder(f"insulator_{i}", .13, .42, [x, 0, 1.46], "rubber"))
+        parts.append(cylinder(f"terminal_{i}", .075, .12, [x, 0, 1.88], "panel"))
+    return parts
+
+
+def antenna():
+    return [box("mount", [.75, .75, .16], [0, 0, 0], "trim"),
+            cylinder("mast", .09, 2.15, [0, 0, .16], "panel"),
+            box("crossbar", [1.2, .12, .12], [0, 0, 1.82], "steel"),
+            box("array_a", [.25, .15, .80], [-.53, 0, 1.46], "panel"),
+            box("array_b", [.25, .15, .80], [.53, 0, 1.46], "panel"),
+            lamp("beacon", [.12, .12, .13], [0, 0, 2.31])]
+
+
+RECIPES = {"cargo_crate": cargo_crate, "transformer": transformer, "antenna": antenna, "hvac": hvac, "cabinet": cabinet, "column": column,
            "canopy": canopy, "exhaust": exhaust, "ramp": ramp}
 
 

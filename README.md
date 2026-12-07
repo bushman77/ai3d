@@ -348,3 +348,27 @@ Blender; every other part retains its expected triangle-count check.
 These are simple visual details, not actual powered equipment, light
 sources, collision shapes or restored source PBR texture maps. Review
 the prototype in Blender before use. The licensed asset policy is unchanged.
+
+
+### Continental Gateway architectural family
+
+Build the approved terminal blueprint plus five role-specific visual prototypes:
+
+    python3 -m ai3d architecture family \
+      --kit outputs/architecture/industrial_outpost \
+      --family examples/architecture/continental_gateway_family.json \
+      --name continental_gateway_v1 --dry-run
+
+Remove --dry-run to generate each building in
+outputs/architecture/families/continental_gateway_v1/ and a family.json
+summary (dimensions in Blender XYZ, triangles, bytes, relative GLB path).
+Every blueprint is preflighted before Blender starts; the batch is
+published only after all exports succeed. Existing outputs are preserved.
+
+Individual blueprints also work with architecture assemble. All use the
+same imported kit and native palette. New detail recipes: cargo_crate,
+transformer and antenna. The freight bay is an open native framed opening,
+not an animated door. Glazing alignment, entrance clearances, seams,
+physical scale and equipment mounting require visual review. The designs
+are not yet authoritative game collision geometry or production LODs.
+No licensed asset files are committed.

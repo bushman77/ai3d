@@ -79,7 +79,24 @@ def main(argv=None):
     asm.add_argument("--blender", default=os.environ.get("AI3D_BLENDER", "blender"))
     asm.add_argument("--output-root", type=Path)
     asm.add_argument("--dry-run", action="store_true")
+    fam = sub.add_parser("family", help="Build a named collection of buildings")
+    fam.add_argument("--family", required=True, type=Path)
+    fam.add_argument("--kit", required=True, type=Path)
+    fam.add_argument("--name", required=True)
+    fam.add_argument("--blender", default=os.environ.get("AI3D_BLENDER", "blender"))
+    fam.add_argument("--output-root", type=Path)
+    fam.add_argument("--dry-run", action="store_true")
     options = parser.parse_args(argv)
+    if options.command == "family":
+        from ai3d.architecture.family import build_family, family_plan
+        if options.dry_run:
+            print(json.dumps(family_plan(options.family, options.kit), indent=2))
+            return 0
+        target = build_family(options.family, options.kit, options.name,
+                              blender=options.blender, output_root=options.output_root)
+        print(f"Building family: {target}")
+        print(f"Family report: {target / 'family.json'}")
+        return 0
     if options.command == "assemble":
         from ai3d.architecture.assembly import assemble, plan
         if options.dry_run:

@@ -1,0 +1,867 @@
+{
+  "schema": "ai3d.building.v1",
+  "description": "FREIGHT DEPOT: freight visual prototype, 20.40 x 10.52 m nominal shell. Openings, glass and joins require review.",
+  "parts": [
+    {
+      "id": "foundation",
+      "kind": "box",
+      "size": [
+        20.398,
+        10.519,
+        0.2
+      ],
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "color": [
+        0.1,
+        0.13,
+        0.16,
+        1
+      ]
+    },
+    {
+      "id": "roof",
+      "kind": "box",
+      "size": [
+        20.398,
+        10.519,
+        0.28
+      ],
+      "position": [
+        0,
+        0,
+        4.558
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "roof_cap",
+      "kind": "box",
+      "size": [
+        19.798,
+        9.919,
+        0.14
+      ],
+      "position": [
+        0,
+        0,
+        4.838
+      ],
+      "color": [
+        0.1,
+        0.13,
+        0.16,
+        1
+      ]
+    },
+    {
+      "id": "corner_sw",
+      "kind": "box",
+      "size": [
+        0.64,
+        0.64,
+        4.358
+      ],
+      "position": [
+        -9.879,
+        -4.9395,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "reinforce_sw",
+      "kind": "detail",
+      "detail": "column",
+      "position": [
+        -9.879,
+        -5.1895,
+        0.2
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "corner_se",
+      "kind": "box",
+      "size": [
+        0.64,
+        0.64,
+        4.358
+      ],
+      "position": [
+        9.879,
+        -4.9395,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "reinforce_se",
+      "kind": "detail",
+      "detail": "column",
+      "position": [
+        9.879,
+        -5.1895,
+        0.2
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "corner_nw",
+      "kind": "box",
+      "size": [
+        0.64,
+        0.64,
+        4.358
+      ],
+      "position": [
+        -9.879,
+        4.9395,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "reinforce_nw",
+      "kind": "detail",
+      "detail": "column",
+      "position": [
+        -9.879,
+        5.1895,
+        0.2
+      ],
+      "yaw_deg": 180
+    },
+    {
+      "id": "corner_ne",
+      "kind": "box",
+      "size": [
+        0.64,
+        0.64,
+        4.358
+      ],
+      "position": [
+        9.879,
+        4.9395,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "reinforce_ne",
+      "kind": "detail",
+      "detail": "column",
+      "position": [
+        9.879,
+        5.1895,
+        0.2
+      ],
+      "yaw_deg": 180
+    },
+    {
+      "id": "front_seam_1",
+      "kind": "box",
+      "size": [
+        0.64,
+        0.64,
+        4.358
+      ],
+      "position": [
+        0,
+        -4.9395,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "rear_seam_1",
+      "kind": "box",
+      "size": [
+        0.64,
+        0.64,
+        4.358
+      ],
+      "position": [
+        0,
+        4.9395,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "front_left_0",
+      "kind": "box",
+      "size": [
+        1.9195000000000002,
+        0.48,
+        4.358
+      ],
+      "position": [
+        -8.59925,
+        -4.9395,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "front_right_0",
+      "kind": "box",
+      "size": [
+        1.9195000000000002,
+        0.48,
+        4.358
+      ],
+      "position": [
+        -1.2797499999999995,
+        -4.9395,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "cargo_lintel_0",
+      "kind": "box",
+      "size": [
+        5.4,
+        0.56,
+        0.7079999999999997
+      ],
+      "position": [
+        -4.9395,
+        -4.9395,
+        3.85
+      ],
+      "color": [
+        0.1,
+        0.13,
+        0.16,
+        1
+      ]
+    },
+    {
+      "id": "cargo_post_0_l",
+      "kind": "box",
+      "size": [
+        0.18,
+        0.65,
+        3.65
+      ],
+      "position": [
+        -7.7295,
+        -4.9395,
+        0.2
+      ],
+      "color": [
+        0.36,
+        0.4,
+        0.43,
+        1
+      ]
+    },
+    {
+      "id": "hazard_0_l_0",
+      "kind": "box",
+      "size": [
+        0.15,
+        0.035,
+        0.15
+      ],
+      "position": [
+        -7.7295,
+        -5.2795,
+        0.4
+      ],
+      "color": [
+        0.72,
+        0.39,
+        0.045,
+        1
+      ]
+    },
+    {
+      "id": "hazard_0_l_1",
+      "kind": "box",
+      "size": [
+        0.15,
+        0.035,
+        0.15
+      ],
+      "position": [
+        -7.7295,
+        -5.2795,
+        0.7
+      ],
+      "color": [
+        0.72,
+        0.39,
+        0.045,
+        1
+      ]
+    },
+    {
+      "id": "hazard_0_l_2",
+      "kind": "box",
+      "size": [
+        0.15,
+        0.035,
+        0.15
+      ],
+      "position": [
+        -7.7295,
+        -5.2795,
+        1
+      ],
+      "color": [
+        0.72,
+        0.39,
+        0.045,
+        1
+      ]
+    },
+    {
+      "id": "hazard_0_l_3",
+      "kind": "box",
+      "size": [
+        0.15,
+        0.035,
+        0.15
+      ],
+      "position": [
+        -7.7295,
+        -5.2795,
+        1.2999999999999998
+      ],
+      "color": [
+        0.72,
+        0.39,
+        0.045,
+        1
+      ]
+    },
+    {
+      "id": "hazard_0_l_4",
+      "kind": "box",
+      "size": [
+        0.15,
+        0.035,
+        0.15
+      ],
+      "position": [
+        -7.7295,
+        -5.2795,
+        1.6
+      ],
+      "color": [
+        0.72,
+        0.39,
+        0.045,
+        1
+      ]
+    },
+    {
+      "id": "hazard_0_l_5",
+      "kind": "box",
+      "size": [
+        0.15,
+        0.035,
+        0.15
+      ],
+      "position": [
+        -7.7295,
+        -5.2795,
+        1.9
+      ],
+      "color": [
+        0.72,
+        0.39,
+        0.045,
+        1
+      ]
+    },
+    {
+      "id": "cargo_post_0_r",
+      "kind": "box",
+      "size": [
+        0.18,
+        0.65,
+        3.65
+      ],
+      "position": [
+        -2.1494999999999997,
+        -4.9395,
+        0.2
+      ],
+      "color": [
+        0.36,
+        0.4,
+        0.43,
+        1
+      ]
+    },
+    {
+      "id": "hazard_0_r_0",
+      "kind": "box",
+      "size": [
+        0.15,
+        0.035,
+        0.15
+      ],
+      "position": [
+        -2.1494999999999997,
+        -5.2795,
+        0.4
+      ],
+      "color": [
+        0.72,
+        0.39,
+        0.045,
+        1
+      ]
+    },
+    {
+      "id": "hazard_0_r_1",
+      "kind": "box",
+      "size": [
+        0.15,
+        0.035,
+        0.15
+      ],
+      "position": [
+        -2.1494999999999997,
+        -5.2795,
+        0.7
+      ],
+      "color": [
+        0.72,
+        0.39,
+        0.045,
+        1
+      ]
+    },
+    {
+      "id": "hazard_0_r_2",
+      "kind": "box",
+      "size": [
+        0.15,
+        0.035,
+        0.15
+      ],
+      "position": [
+        -2.1494999999999997,
+        -5.2795,
+        1
+      ],
+      "color": [
+        0.72,
+        0.39,
+        0.045,
+        1
+      ]
+    },
+    {
+      "id": "hazard_0_r_3",
+      "kind": "box",
+      "size": [
+        0.15,
+        0.035,
+        0.15
+      ],
+      "position": [
+        -2.1494999999999997,
+        -5.2795,
+        1.2999999999999998
+      ],
+      "color": [
+        0.72,
+        0.39,
+        0.045,
+        1
+      ]
+    },
+    {
+      "id": "hazard_0_r_4",
+      "kind": "box",
+      "size": [
+        0.15,
+        0.035,
+        0.15
+      ],
+      "position": [
+        -2.1494999999999997,
+        -5.2795,
+        1.6
+      ],
+      "color": [
+        0.72,
+        0.39,
+        0.045,
+        1
+      ]
+    },
+    {
+      "id": "hazard_0_r_5",
+      "kind": "box",
+      "size": [
+        0.15,
+        0.035,
+        0.15
+      ],
+      "position": [
+        -2.1494999999999997,
+        -5.2795,
+        1.9
+      ],
+      "color": [
+        0.72,
+        0.39,
+        0.045,
+        1
+      ]
+    },
+    {
+      "id": "loading_apron_0",
+      "kind": "box",
+      "size": [
+        6.2,
+        2.2,
+        0.2
+      ],
+      "position": [
+        -4.9395,
+        -6.3595,
+        0
+      ],
+      "color": [
+        0.1,
+        0.13,
+        0.16,
+        1
+      ]
+    },
+    {
+      "id": "cargo_awning_0",
+      "kind": "box",
+      "size": [
+        6,
+        1.5,
+        0.17
+      ],
+      "position": [
+        -4.9395,
+        -5.7395,
+        4
+      ],
+      "color": [
+        0.36,
+        0.4,
+        0.43,
+        1
+      ]
+    },
+    {
+      "id": "cargo_light_0",
+      "kind": "box",
+      "size": [
+        1.6,
+        0.12,
+        0.04
+      ],
+      "position": [
+        -4.9395,
+        -5.789499999999999,
+        3.96
+      ],
+      "color": [
+        0.3,
+        0.78,
+        0.9,
+        1
+      ],
+      "emission": 2
+    },
+    {
+      "id": "rear_0",
+      "kind": "module",
+      "module": "sm_c_wall_x_003_6",
+      "position": [
+        -4.9395,
+        4.9395,
+        0.2
+      ],
+      "yaw_deg": 90
+    },
+    {
+      "id": "front_1",
+      "kind": "module",
+      "module": "sm_c_wall_x_003_6",
+      "position": [
+        4.939500000000001,
+        -4.9395,
+        0.2
+      ],
+      "yaw_deg": -90
+    },
+    {
+      "id": "rear_1",
+      "kind": "module",
+      "module": "sm_c_wall_x_003_6",
+      "position": [
+        4.939500000000001,
+        4.9395,
+        0.2
+      ],
+      "yaw_deg": 90
+    },
+    {
+      "id": "west_0",
+      "kind": "module",
+      "module": "sm_c_wall_x_002_5",
+      "position": [
+        -9.879,
+        0,
+        0.2
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "east_0",
+      "kind": "module",
+      "module": "sm_c_wall_x_009_12",
+      "position": [
+        9.879,
+        0,
+        0.2
+      ],
+      "yaw_deg": 180
+    },
+    {
+      "id": "parapet_north",
+      "kind": "box",
+      "size": [
+        19.798,
+        0.18,
+        0.32
+      ],
+      "position": [
+        0,
+        4.9395,
+        4.978
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "parapet_south",
+      "kind": "box",
+      "size": [
+        19.798,
+        0.18,
+        0.32
+      ],
+      "position": [
+        0,
+        -4.9395,
+        4.978
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "parapet_west",
+      "kind": "box",
+      "size": [
+        0.18,
+        9.519,
+        0.32
+      ],
+      "position": [
+        -9.879,
+        0,
+        4.978
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "parapet_east",
+      "kind": "box",
+      "size": [
+        0.18,
+        9.519,
+        0.32
+      ],
+      "position": [
+        9.879,
+        0,
+        4.978
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "power_cabinet",
+      "kind": "detail",
+      "detail": "cabinet",
+      "position": [
+        10.059,
+        0,
+        0.65
+      ],
+      "yaw_deg": 90
+    },
+    {
+      "id": "building_sign",
+      "kind": "detail",
+      "detail": "sign",
+      "position": [
+        -4.9395,
+        -5.2395,
+        4.05
+      ],
+      "yaw_deg": 0,
+      "label": "FREIGHT DEPOT"
+    },
+    {
+      "id": "hvac_main",
+      "kind": "detail",
+      "detail": "hvac",
+      "position": [
+        0,
+        0,
+        4.978
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "hvac_rear",
+      "kind": "detail",
+      "detail": "hvac",
+      "position": [
+        7.779,
+        2.8394999999999997,
+        4.978
+      ],
+      "yaw_deg": 180
+    },
+    {
+      "id": "bollard_l",
+      "kind": "cylinder",
+      "radius": 0.13,
+      "height": 0.95,
+      "position": [
+        -8.0395,
+        -6.7395,
+        0
+      ],
+      "color": [
+        0.72,
+        0.39,
+        0.045,
+        1
+      ]
+    },
+    {
+      "id": "bollard_r",
+      "kind": "cylinder",
+      "radius": 0.13,
+      "height": 0.95,
+      "position": [
+        -1.8394999999999997,
+        -6.7395,
+        0
+      ],
+      "color": [
+        0.72,
+        0.39,
+        0.045,
+        1
+      ]
+    },
+    {
+      "id": "cargo_crate_a",
+      "kind": "detail",
+      "detail": "cargo_crate",
+      "position": [
+        7.678999999999999,
+        -6.9395,
+        0
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "cargo_crate_b",
+      "kind": "detail",
+      "detail": "cargo_crate",
+      "position": [
+        5.678999999999999,
+        -6.9395,
+        0
+      ],
+      "yaw_deg": 90
+    }
+  ]
+}
