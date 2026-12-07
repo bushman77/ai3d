@@ -438,7 +438,9 @@ This reads the previously generated settlement layout, original interactive
 building .blend files, plans and GLBs. It exports one near model per building
 type with static meshes joined (material slots and UVs preserved) and animated
 door leaves separate, plus a far closed-door shell with minor equipment and
-furniture omitted. Multi-UV static meshes are rejected for manual review.
+furniture omitted. Multi-UV static meshes remain independent, retaining their original UV layers.
+Single-UV meshes are joined only when their layer names and render selection
+match; UV layers are never renamed. Untextured/no-UV meshes batch separately.
 No geometry decimation, automatic material equivalence or texture atlas is
 attempted. Near geometry and door translation clips must validate; far models
 must not exceed the near primitive/triangle counts. pack.json contains relative

@@ -1,5 +1,6 @@
 """Consolidate static building meshes; export a conservative exterior distance LOD."""
 import json
+from collections import defaultdict
 from pathlib import Path
 import sys
 
@@ -29,25 +30,42 @@ def load_source(path):
 
 
 def merge_static(objects):
-    """Join into one mesh, retaining material slots, UVs and authored transforms."""
-    if not objects:
-        return []
-    for obj in objects:
+    """Batch compatible meshes without renaming or dropping any UV layers.
+
+    Keep multi-UV meshes independent: their material texture-coordinate
+    bindings and layer order are part of the purchased asset's appearance.
+    Single-UV meshes batch only when their UV names/selection agree.
+    """
+    batches = defaultdict(list)
+    retained = []
+    for obj in sorted(objects, key=lambda o: o.name):
         if obj.parent or obj.animation_data:
             raise RuntimeError(f"Unexpected hierarchy or animation on static mesh {obj.name}")
-        if len(obj.data.uv_layers) > 1:
-            raise RuntimeError(f"Multi-UV static mesh needs explicit merge policy: {obj.name}")
-        if obj.data.uv_layers:
-            obj.data.uv_layers[0].name = "UVMap"
-    mesh = bpy.data.meshes.new("static_batch")
-    anchor = bpy.data.objects.new("static_batch", mesh)
-    bpy.context.scene.collection.objects.link(anchor)
-    select_only([anchor] + objects, active=anchor)
-    bpy.ops.object.join()
-    # Blender joins by material data block. No guessed material equivalence.
-    bpy.ops.object.material_slot_remove_unused()
+        layers = obj.data.uv_layers
+        if len(layers) > 1:
+            print(f"Preserving multi-UV mesh: {obj.name} ({len(layers)} layers)")
+            retained.append(obj)
+            continue
+        key = (tuple((layer.name, layer.active_render) for layer in layers),
+               layers.active_index if layers else -1)
+        batches[key].append(obj)
+
+    for index, group in enumerate(batches.values()):
+        if len(group) == 1:
+            retained.extend(group)
+            continue
+        # An existing active mesh preserves its UV layer names and order.
+        # Make the active mesh single-user before modifying it.
+        anchor = group[0]
+        if anchor.data.users > 1:
+            anchor.data = anchor.data.copy()
+        select_only(group, active=anchor)
+        bpy.ops.object.join()
+        anchor.name = f"static_batch_{index:03d}"
+        bpy.ops.object.material_slot_remove_unused()
+        retained.append(anchor)
     bpy.context.view_layer.update()
-    return [anchor]
+    return retained
 
 
 def main():
