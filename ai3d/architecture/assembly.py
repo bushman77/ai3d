@@ -6,6 +6,7 @@ import re
 import subprocess
 import tempfile
 
+from ai3d.architecture.details import expand
 from ai3d.blender.commands import blender_command
 from ai3d.config import REPO_ROOT
 from ai3d.export.validation import readable_glb
@@ -45,6 +46,8 @@ def plan(blueprint, kit):
     parts = doc.get("parts")
     require(isinstance(parts, list) and 0 < len(parts) <= 1000,
             "Supply 1–1000 building parts")
+    parts = expand(parts)
+    require(len(parts) <= 1000, "Expanded blueprint exceeds 1000 parts")
     resolved = {}
     for p in parts:
         require(isinstance(p, dict), "Each part must be an object")
@@ -52,7 +55,7 @@ def plan(blueprint, kit):
         require(isinstance(ident, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", ident)
                 and ident not in resolved, f"Invalid or duplicate part id: {ident}")
         kind = p.get("kind")
-        require(kind in ("module", "box"), f"Unknown part kind: {kind}")
+        require(kind in ("module", "box", "wedge", "cylinder", "text"), f"Unknown part kind: {kind}")
         yaw = p.get("yaw_deg", 0)
         require(number(yaw), f"Invalid yaw: {ident}")
         yaw %= 360
@@ -68,11 +71,28 @@ def plan(blueprint, kit):
                     f"Invalid module file: {rel}")
             out.update(module=mid, file=str(path), triangles=entry["triangles"])
         else:
-            size = vector(p.get("size"))
-            require(all(v > 0 for v in size), f"Box size must be positive: {ident}")
             color = vector(p.get("color", [0.25, 0.28, 0.31, 1]), 4)
             require(all(0 <= v <= 1 for v in color), "Color values must be 0–1")
-            out.update(size=size, color=color, triangles=12)
+            emission = p.get("emission", 0)
+            require(number(emission) and 0 <= emission <= 10, "Emission must be 0–10")
+            out.update(color=color, emission=emission)
+            if kind == "cylinder":
+                radius, height = p.get("radius"), p.get("height")
+                require(number(radius) and radius > 0 and number(height) and height > 0,
+                        f"Cylinder dimensions must be positive: {ident}")
+                out.update(radius=radius, height=height, triangles=60)
+            else:
+                size = vector(p.get("size"), 2 if kind == "text" else 3)
+                require(all(v > 0 for v in size), f"Size must be positive: {ident}")
+                out["size"] = size
+                if kind == "text":
+                    label = p.get("text")
+                    require(isinstance(label, str) and 1 <= len(label) <= 40
+                            and label.isascii() and label.isprintable() and label.strip(),
+                            "Text must contain 1–40 printable ASCII characters")
+                    out.update(text=label, triangles=None)
+                else:
+                    out["triangles"] = 12 if kind == "box" else 8
         require(("position" in p) != ("attach" in p),
                 f"Specify exactly one position or attach: {ident}")
         if "position" in p:
@@ -92,7 +112,9 @@ def plan(blueprint, kit):
         resolved[ident] = out
     return {"schema": "ai3d.building.plan.v1", "coordinate_system": "Blender XYZ, Z up, meters",
             "parts": list(resolved.values()),
-            "expected_triangles": sum(p["triangles"] for p in resolved.values())}
+            "expected_triangles": (sum(p["triangles"] for p in resolved.values())
+                                   if all(p["triangles"] is not None for p in resolved.values())
+                                   else None)}
 
 
 def assemble(blueprint, kit, name, *, blender="blender", output_root=None):
@@ -112,10 +134,18 @@ def assemble(blueprint, kit, name, *, blender="blender", output_root=None):
         cmd.insert(1, "--disable-autoexec")
         subprocess.run(cmd, check=True)
         stats = readable_glb(work / "building.glb")
-        require(stats["triangles"] == resolved["expected_triangles"],
-                "Triangle count changed during building export")
         require((work / "building.blend").is_file(), "Missing building.blend")
         report = json.loads((work / "report.json").read_text())
+        counts = report["part_triangles"]
+        require(set(counts) == {p["id"] for p in resolved["parts"]},
+                "Missing or unexpected building parts")
+        for p in resolved["parts"]:
+            count = counts[p["id"]]
+            require(type(count) is int and count > 0 and
+                    (p["triangles"] is None or count == p["triangles"]),
+                    f"Triangle count mismatch: {p['id']}")
+        require(stats["triangles"] == sum(counts.values()) == report["triangles"],
+                "Triangle count changed during building export")
         stats.pop("file")
         report["glb"] = stats
         (work / "report.json").write_text(json.dumps(report, indent=2) + "\n")

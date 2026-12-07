@@ -328,3 +328,23 @@ and connector coordinates are explicitly authored, not inferred. Export
 uses standard glTF Y-up. No remeshing, LOD generation, UV generation for
 native boxes, physics or installation is performed. Licensed outputs
 remain local.
+
+
+### Industrial detailing
+
+    python3 -m ai3d architecture assemble \
+      --kit outputs/architecture/industrial_outpost \
+      --blueprint examples/architecture/shuttle_terminal_detailed.json \
+      --name shuttle_terminal_v2
+
+The original prototype is unchanged. A detail part has kind "detail",
+a unique id, detail recipe, position, optional yaw_deg and (for signs)
+label. Recipes are hvac, cabinet, column, canopy, exhaust, ramp and sign.
+Local front is -Y; recipe placements rotate with yaw. Recipes expand into
+ordinary parts before validation. Native primitives now include a 16-sided
+cylinder, a wedge rising toward +Y, and front-facing mesh text. Native
+materials support emission (0–10). Text triangle counts are measured in
+Blender; every other part retains its expected triangle-count check.
+These are simple visual details, not actual powered equipment, light
+sources, collision shapes or restored source PBR texture maps. Review
+the prototype in Blender before use. The licensed asset policy is unchanged.

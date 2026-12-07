@@ -1,0 +1,494 @@
+{
+  "schema": "ai3d.building.v1",
+  "description": "Detailed terminal prototype. Native industrial details are visual geometry only; review clearance and collision before use.",
+  "parts": [
+    {
+      "id": "foundation",
+      "kind": "box",
+      "size": [
+        10.5,
+        10.5,
+        0.2
+      ],
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "color": [
+        0.16,
+        0.18,
+        0.2,
+        1
+      ]
+    },
+    {
+      "id": "west",
+      "kind": "module",
+      "module": "sm_c_wall_x_002_5",
+      "position": [
+        -4.92,
+        0,
+        0.2
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "east",
+      "kind": "module",
+      "module": "sm_c_wall_x_009_12",
+      "position": [
+        4.92,
+        0,
+        0.2
+      ],
+      "yaw_deg": 180
+    },
+    {
+      "id": "north",
+      "kind": "module",
+      "module": "sm_c_wall_x_003_6",
+      "position": [
+        0,
+        4.92,
+        0.2
+      ],
+      "yaw_deg": 90
+    },
+    {
+      "id": "south_wall",
+      "kind": "module",
+      "module": "sm_c_wall_x_005_9",
+      "position": [
+        -1.937,
+        -4.92,
+        0.2
+      ],
+      "yaw_deg": -90
+    },
+    {
+      "id": "entrance_frame",
+      "kind": "module",
+      "module": "sm_door_frame_20",
+      "position": [
+        2.6825,
+        -4.92,
+        0.2
+      ],
+      "yaw_deg": -90
+    },
+    {
+      "id": "entrance_left_fill",
+      "kind": "box",
+      "size": [
+        0.8775,
+        0.48,
+        4.358
+      ],
+      "position": [
+        1.18425,
+        -4.92,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "entrance_right_fill",
+      "kind": "box",
+      "size": [
+        0.8775,
+        0.48,
+        4.358
+      ],
+      "position": [
+        4.18075,
+        -4.92,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "entrance_header",
+      "kind": "box",
+      "size": [
+        2.119,
+        0.48,
+        1.581
+      ],
+      "position": [
+        2.6825,
+        -4.92,
+        2.977
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "south_wall_header",
+      "kind": "box",
+      "size": [
+        5.365,
+        0.3,
+        0.271
+      ],
+      "position": [
+        -1.937,
+        -4.92,
+        4.287
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "corner_ws",
+      "kind": "box",
+      "size": [
+        0.64,
+        0.64,
+        4.358
+      ],
+      "position": [
+        -4.92,
+        -4.92,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "corner_wn",
+      "kind": "box",
+      "size": [
+        0.64,
+        0.64,
+        4.358
+      ],
+      "position": [
+        -4.92,
+        4.92,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "corner_es",
+      "kind": "box",
+      "size": [
+        0.64,
+        0.64,
+        4.358
+      ],
+      "position": [
+        4.92,
+        -4.92,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "corner_en",
+      "kind": "box",
+      "size": [
+        0.64,
+        0.64,
+        4.358
+      ],
+      "position": [
+        4.92,
+        4.92,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "roof",
+      "kind": "box",
+      "size": [
+        10.5,
+        10.5,
+        0.28
+      ],
+      "position": [
+        0,
+        0,
+        4.558
+      ],
+      "color": [
+        0.24,
+        0.27,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "roof_cap",
+      "kind": "box",
+      "size": [
+        9.9,
+        9.9,
+        0.14
+      ],
+      "position": [
+        0,
+        0,
+        4.838
+      ],
+      "color": [
+        0.15,
+        0.18,
+        0.2,
+        1
+      ]
+    },
+    {
+      "id": "vent_a",
+      "kind": "detail",
+      "detail": "hvac",
+      "position": [
+        -2.1,
+        1.2,
+        4.978
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "vent_b",
+      "kind": "detail",
+      "detail": "hvac",
+      "position": [
+        2.1,
+        1.2,
+        4.978
+      ],
+      "yaw_deg": 180
+    },
+    {
+      "id": "stack_a",
+      "kind": "detail",
+      "detail": "exhaust",
+      "position": [
+        -3.7,
+        3.5,
+        4.978
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "stack_b",
+      "kind": "detail",
+      "detail": "exhaust",
+      "position": [
+        3.7,
+        3.5,
+        4.978
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "power",
+      "kind": "detail",
+      "detail": "cabinet",
+      "position": [
+        -2.9,
+        -5.13,
+        0.65
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "door_canopy",
+      "kind": "detail",
+      "detail": "canopy",
+      "position": [
+        2.6825,
+        -5.14,
+        0.2
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "terminal_sign",
+      "kind": "detail",
+      "detail": "sign",
+      "position": [
+        2.6825,
+        -5.2,
+        3.62
+      ],
+      "yaw_deg": 0,
+      "label": "SHUTTLE TERMINAL"
+    },
+    {
+      "id": "entry_ramp",
+      "kind": "detail",
+      "detail": "ramp",
+      "position": [
+        2.6825,
+        -5.25,
+        0
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "reinforce_sw",
+      "kind": "detail",
+      "detail": "column",
+      "position": [
+        -4.92,
+        -5.19,
+        0.2
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "reinforce_se",
+      "kind": "detail",
+      "detail": "column",
+      "position": [
+        4.92,
+        -5.19,
+        0.2
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "reinforce_nw",
+      "kind": "detail",
+      "detail": "column",
+      "position": [
+        -4.92,
+        5.19,
+        0.2
+      ],
+      "yaw_deg": 180
+    },
+    {
+      "id": "reinforce_ne",
+      "kind": "detail",
+      "detail": "column",
+      "position": [
+        4.92,
+        5.19,
+        0.2
+      ],
+      "yaw_deg": 180
+    },
+    {
+      "id": "parapet_n",
+      "kind": "box",
+      "size": [
+        9.9,
+        0.18,
+        0.32
+      ],
+      "position": [
+        0,
+        4.85,
+        4.978
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "parapet_s",
+      "kind": "box",
+      "size": [
+        9.9,
+        0.18,
+        0.32
+      ],
+      "position": [
+        0,
+        -4.85,
+        4.978
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "parapet_w",
+      "kind": "box",
+      "size": [
+        0.18,
+        9.5,
+        0.32
+      ],
+      "position": [
+        -4.85,
+        0,
+        4.978
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "parapet_e",
+      "kind": "box",
+      "size": [
+        0.18,
+        9.5,
+        0.32
+      ],
+      "position": [
+        4.85,
+        0,
+        4.978
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    }
+  ]
+}
