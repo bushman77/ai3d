@@ -426,3 +426,28 @@ visual verification. The output is flat, not terrain-conformed; road/path
 junctions and approach slopes are preliminary. No server collision, game
 installation, or production light logic is generated. Without --scene, the
 settlement command continues exporting layout data alone.
+
+
+### Local game asset pack
+
+    python3 -m ai3d architecture game-pack \
+      --settlement outputs/architecture/settlements/continental_gateway_scene_v1 \
+      --name continental_gateway_game_v1
+
+This reads the previously generated settlement layout, original interactive
+building .blend files, plans and GLBs. It exports one near model per building
+type with static meshes joined (material slots and UVs preserved) and animated
+door leaves separate, plus a far closed-door shell with minor equipment and
+furniture omitted. Multi-UV static meshes are rejected for manual review.
+No geometry decimation, automatic material equivalence or texture atlas is
+attempted. Near geometry and door translation clips must validate; far models
+must not exceed the near primitive/triangle counts. pack.json contains relative
+paths, SHA-256, measured triangle and draw-primitive counts, building placement
+and infrastructure descriptors. Draw primitives are an estimate, not measured
+GPU draw calls. Original GLBs and Blender scenes are unchanged. Inspect the
+optimized meshes and their textures before using them.
+
+Output is under outputs/architecture/game_packs/ and stays local. LOD distance
+is a suggested 100 m, not a game setting. Collision metadata is copied unchanged
+and incomplete. No server layout changes, terrain deformation, asset installer
+or runtime renderer changes are made; align these with the game separately.

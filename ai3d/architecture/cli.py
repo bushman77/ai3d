@@ -93,7 +93,19 @@ def main(argv=None):
     st.add_argument("--output-root", type=Path)
     st.add_argument("--scene", action="store_true", help="Build full Blender preview and separate infrastructure GLB")
     st.add_argument("--blender", default=os.environ.get("AI3D_BLENDER", "blender"))
+    pack = sub.add_parser("game-pack", help="Prepare optimized local settlement assets")
+    pack.add_argument("--settlement", required=True, type=Path)
+    pack.add_argument("--name", required=True)
+    pack.add_argument("--blender", default=os.environ.get("AI3D_BLENDER", "blender"))
+    pack.add_argument("--output-root", type=Path)
     options = parser.parse_args(argv)
+    if options.command == "game-pack":
+        from ai3d.architecture.game_pack import build_pack
+        target = build_pack(options.settlement, options.name, blender=options.blender,
+                            output_root=options.output_root)
+        print(f"Local game pack: {target}")
+        print(f"Manifest: {target / 'pack.json'}")
+        return 0
     if options.command == "settlement":
         from ai3d.architecture.settlement import export_layout
         target = export_layout(options.layout, options.family, options.name,
