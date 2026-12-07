@@ -260,3 +260,40 @@ python3 -m ai3d validate-blender some_painted.glb --name check1 --dry-run
 - `doctor.sh`, `install.sh`: dependency audit and cautious installer
 
 See `DEPENDENCIES.md` for the full dependency inventory.
+
+
+## Static architecture kits (no AI inference)
+
+The architecture importer accepts existing .gltf or .glb files and preserves
+their static mesh geometry, UVs and glTF-compatible materials. It does not
+run character generation, remeshing, rigging or repainting.
+
+For the Fab converted outpost, group direct mesh siblings by parent and
+select architectural nodes (exclude spacecraft and miscellaneous objects):
+
+    python3 -m ai3d architecture import \
+      ~/Downloads/scifi_outpost_gltf/scene.gltf \
+      --name industrial_outpost --group-parent --include 'SM_*'
+
+Outputs are local, under outputs/architecture/industrial_outpost/:
+
+- modules/: individual self-contained GLB modules, structurally validated.
+- manifest.json: source group, dimensions, bounds, triangle counts and GLB stats.
+- catalogue.blend: packed visual inspection scene with modules in named collections.
+
+Open catalogue.blend, press Home to frame all modules and Z then M for
+Material Preview. Each module is centered horizontally and grounded at Z=0
+in Blender space before GLB export (glTF is Y-up). World orientation is
+preserved, not guessed. Use --include multiple times to select other groups;
+omit it to include all meshes. Without --group-parent each mesh is separate.
+The command refuses to replace an existing output; choose a new name for
+another run. The original files are never modified.
+
+This is a first milestone: no automatic connectors, building assembly,
+collision generation, LOD generation or SunRacer installation yet. It cannot
+restore missing source PBR maps. Bounds are based on imported scale;
+attachment points and physical clearances need manual review.
+
+Licensed source assets and extracted files must stay in ignored local
+directories, not public GitHub repositories. Review license requirements
+before integrating them into distributable games.

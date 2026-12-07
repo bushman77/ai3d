@@ -23,6 +23,7 @@ jobs:
           python -m ai3d generate --help >/dev/null
           python -m ai3d generate --name ci_plan --image approved_references/mara_body_front_approved.png --dry-run >/dev/null
           python -m ai3d inspect --help >/dev/null
+          python -m ai3d architecture import --help >/dev/null
           python -m ai3d validate-blender --help >/dev/null
       - name: Legacy parts-based workflow tests
         run: |
@@ -58,4 +59,4 @@ jobs:
       - name: Blender stage tests
         env:
           AI3D_BLENDER: /home/runner/bin/blender
-        run: python -m unittest tests.test_blender_stages -v
+        run: python -m unittest tests.test_blender_stages tests.test_architecture -v

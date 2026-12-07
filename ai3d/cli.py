@@ -17,13 +17,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     root.add_argument(
         "command", nargs="?",
-        choices=("make", "generate", "inspect", "validate-blender", "character"),
+        choices=("make", "generate", "inspect", "validate-blender", "character", "architecture"),
         help="make (guided: views -> model -> rig -> SunRacer), generate (pipeline), "
-             "inspect / validate GLBs, character (legacy)",
+             "inspect / validate GLBs, character (legacy), architecture (static modules)",
     )
     if not args or args[0] in ("-h", "--help"):
         root.print_help()
         return 0
+
+    if args[0] == "architecture":
+        from ai3d.architecture.cli import main as architecture
+
+        return architecture(args[1:])
 
     if args[0] == "make":
         from ai3d.make import main as make
