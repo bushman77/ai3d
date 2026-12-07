@@ -402,3 +402,27 @@ closed-pose conservative XY bounding boxes. Roads, pads, lighting and
 utility zones are layout descriptors only, not exported geometry. This is
 a local prototype, not an installed game settlement. Source assets stay
 outside GitHub.
+
+
+### Complete settlement preview
+
+Use the existing local V2 family (no rebuilding required):
+
+    python3 -m ai3d architecture settlement \
+      --family outputs/architecture/families/continental_gateway_v2 \
+      --layout examples/architecture/continental_gateway_scene.json \
+      --name continental_gateway_scene_v1 --scene
+
+The --scene switch adds settlement.blend (all building instances and
+infrastructure, preview ground, lights and overview camera), infrastructure.glb
+(only infrastructure meshes, excluding buildings, preview ground and actual
+Blender lights), and scene_report.json to the layout output. The layout includes
+the six buildings, road segments, pedestrian connections, marked landing pad,
+utility equipment and streetlights. Building GLBs are imported under independent
+instance roots without altering their original files or flattening their animation
+hierarchies. Original per-building animation and interaction metadata remain in
+the family. Blender preview animation playback and physical clearances need
+visual verification. The output is flat, not terrain-conformed; road/path
+junctions and approach slopes are preliminary. No server collision, game
+installation, or production light logic is generated. Without --scene, the
+settlement command continues exporting layout data alone.

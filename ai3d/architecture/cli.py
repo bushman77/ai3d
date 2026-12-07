@@ -91,12 +91,17 @@ def main(argv=None):
     st.add_argument("--family", required=True, type=Path)
     st.add_argument("--name", required=True)
     st.add_argument("--output-root", type=Path)
+    st.add_argument("--scene", action="store_true", help="Build full Blender preview and separate infrastructure GLB")
+    st.add_argument("--blender", default=os.environ.get("AI3D_BLENDER", "blender"))
     options = parser.parse_args(argv)
     if options.command == "settlement":
         from ai3d.architecture.settlement import export_layout
         target = export_layout(options.layout, options.family, options.name,
-                               output_root=options.output_root)
+                               output_root=options.output_root, scene=options.scene,
+                               blender=options.blender)
         print(f"Settlement layout: {target}")
+        if options.scene:
+            print(f"Open in Blender: {target / 'settlement.blend'}")
         return 0
     if options.command == "family":
         from ai3d.architecture.family import build_family, family_plan

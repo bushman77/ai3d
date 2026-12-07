@@ -4,12 +4,16 @@ import math
 from pathlib import Path
 import re
 import tempfile
+import subprocess
+
+from ai3d.blender.commands import blender_command
+from ai3d.export.validation import readable_glb
 
 from ai3d.architecture.assembly import require, vector, number, rotate
 from ai3d.config import REPO_ROOT
 
 
-def export_layout(layout, family, name, *, output_root=None):
+def export_layout(layout, family, name, *, output_root=None, scene=False, blender="blender"):
     require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", name),
             "Invalid settlement name")
     family = Path(family).expanduser().resolve()
@@ -43,11 +47,12 @@ def export_layout(layout, family, name, *, output_root=None):
     infrastructure = doc.get("infrastructure", [])
     require(isinstance(infrastructure,list), "Infrastructure must be a list")
     for item in infrastructure:
-        require(item.get("kind") in ("road","landing_pad","utility","light"), "Unknown infrastructure kind")
+        require(item.get("kind") in ("road","path","landing_pad","utility","light"), "Unknown infrastructure kind")
         ident = item.get("id")
         require(isinstance(ident,str) and ident not in seen,"Duplicate or invalid infrastructure id")
         seen.add(ident)
         vector(item.get("position"))
+        require(number(item.get("yaw_deg",0)), "Invalid infrastructure yaw")
         size = vector(item.get("size"))
         require(all(v>0 for v in size),"Infrastructure size must be positive")
     root = Path(output_root or REPO_ROOT / "outputs" / "architecture" / "settlements").expanduser().resolve()
@@ -60,8 +65,24 @@ def export_layout(layout, family, name, *, output_root=None):
         (work/"layout.json").write_text(json.dumps({
             "schema":"ai3d.settlement.layout.v1","coordinate_system":"Blender XYZ Z-up metres",
             "buildings":instances,"infrastructure":infrastructure,
-            "warnings":["Layout only; infrastructure geometry and collision not generated.",
+            "warnings":[("Preview scene and separate infrastructure GLB; no authoritative collision." if scene
+                         else "Layout only; infrastructure geometry and collision not generated."),
                         "Building bounds check uses closed-pose AABBs, not swept door volumes."]},indent=2)+"\n")
-        require(not target.exists(),f"Output already exists: {target}")
+        if scene:
+            cmd = blender_command(blender, "architecture_settlement.py",
+                                  [str(work / "layout.json"), str(work)])
+            cmd.insert(1, "--disable-autoexec")
+            subprocess.run(cmd, check=True)
+            require((work / "settlement.blend").is_file(), "Missing settlement preview")
+            report = json.loads((work / "scene_report.json").read_text())
+            require(report["building_instances"] == len(instances), "Building count mismatch")
+            if infrastructure:
+                stats = readable_glb(work / "infrastructure.glb")
+                require(stats["triangles"] == report["infrastructure_triangles"],
+                        "Infrastructure triangle count changed during export")
+                stats.pop("file")
+                report["infrastructure_glb"] = stats
+                (work / "scene_report.json").write_text(json.dumps(report, indent=2) + "\n")
+        require(not target.exists() and not target.is_symlink(),f"Output already exists: {target}")
         work.rename(target)
     return target

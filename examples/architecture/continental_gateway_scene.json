@@ -1,0 +1,382 @@
+{
+  "schema": "ai3d.settlement.v1",
+  "buildings": [
+    {
+      "id": "terminal",
+      "building": "shuttle_terminal",
+      "position": [
+        -18,
+        16,
+        0
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "freight",
+      "building": "freight_depot",
+      "position": [
+        16,
+        16,
+        0
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "inspection",
+      "building": "inspection_office",
+      "position": [
+        -18,
+        -16,
+        0
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "power",
+      "building": "power_station",
+      "position": [
+        16,
+        -16,
+        0
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "habitation",
+      "building": "habitation_module",
+      "position": [
+        -18,
+        44,
+        0
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "research",
+      "building": "research_facility",
+      "position": [
+        16,
+        48,
+        0
+      ],
+      "yaw_deg": 0
+    }
+  ],
+  "infrastructure": [
+    {
+      "id": "main_road",
+      "kind": "road",
+      "position": [
+        0,
+        15,
+        -0.06
+      ],
+      "size": [
+        8,
+        94,
+        0.1
+      ]
+    },
+    {
+      "id": "cross_road_west",
+      "kind": "road",
+      "position": [
+        -16.5,
+        0,
+        -0.06
+      ],
+      "size": [
+        25,
+        6,
+        0.1
+      ]
+    },
+    {
+      "id": "cross_road_east",
+      "kind": "road",
+      "position": [
+        16.5,
+        0,
+        -0.06
+      ],
+      "size": [
+        25,
+        6,
+        0.1
+      ]
+    },
+    {
+      "id": "landing_pad",
+      "kind": "landing_pad",
+      "position": [
+        -48,
+        16,
+        -0.12
+      ],
+      "size": [
+        24,
+        24,
+        0.2
+      ]
+    },
+    {
+      "id": "utility_zone",
+      "kind": "utility",
+      "position": [
+        30,
+        -16,
+        -0.12
+      ],
+      "size": [
+        8,
+        8,
+        0.2
+      ]
+    },
+    {
+      "id": "terminal_walk",
+      "kind": "path",
+      "position": [
+        -9.658750000000001,
+        9.5,
+        -0.04
+      ],
+      "size": [
+        11.3175,
+        1.6,
+        0.1
+      ],
+      "yaw_deg": 180
+    },
+    {
+      "id": "freight_walk",
+      "kind": "path",
+      "position": [
+        7.53025,
+        8.54,
+        -0.04
+      ],
+      "size": [
+        7.060499999999999,
+        1.6,
+        0.1
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "inspection_walk",
+      "kind": "path",
+      "position": [
+        -11,
+        -22.46,
+        -0.04
+      ],
+      "size": [
+        14,
+        1.6,
+        0.1
+      ],
+      "yaw_deg": 180
+    },
+    {
+      "id": "power_walk",
+      "kind": "path",
+      "position": [
+        10,
+        -22.46,
+        -0.04
+      ],
+      "size": [
+        12,
+        1.6,
+        0.1
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "habitation_walk",
+      "kind": "path",
+      "position": [
+        -13.46975,
+        37.54,
+        -0.04
+      ],
+      "size": [
+        18.9395,
+        1.6,
+        0.1
+      ],
+      "yaw_deg": 180
+    },
+    {
+      "id": "research_walk",
+      "kind": "path",
+      "position": [
+        7.53025,
+        36.6,
+        -0.04
+      ],
+      "size": [
+        7.060499999999999,
+        1.6,
+        0.1
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "pad_walk",
+      "kind": "path",
+      "position": [
+        -25.65875,
+        9.5,
+        -0.04
+      ],
+      "size": [
+        20.682499999999997,
+        1.6,
+        0.1
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "light_w_m27",
+      "kind": "light",
+      "position": [
+        -4.65,
+        -27,
+        0
+      ],
+      "size": [
+        0.22,
+        0.22,
+        4
+      ]
+    },
+    {
+      "id": "light_e_m27",
+      "kind": "light",
+      "position": [
+        4.65,
+        -27,
+        0
+      ],
+      "size": [
+        0.22,
+        0.22,
+        4
+      ]
+    },
+    {
+      "id": "light_w_m10",
+      "kind": "light",
+      "position": [
+        -4.65,
+        -10,
+        0
+      ],
+      "size": [
+        0.22,
+        0.22,
+        4
+      ]
+    },
+    {
+      "id": "light_e_m10",
+      "kind": "light",
+      "position": [
+        4.65,
+        -10,
+        0
+      ],
+      "size": [
+        0.22,
+        0.22,
+        4
+      ]
+    },
+    {
+      "id": "light_w_5",
+      "kind": "light",
+      "position": [
+        -4.65,
+        5,
+        0
+      ],
+      "size": [
+        0.22,
+        0.22,
+        4
+      ]
+    },
+    {
+      "id": "light_e_5",
+      "kind": "light",
+      "position": [
+        4.65,
+        5,
+        0
+      ],
+      "size": [
+        0.22,
+        0.22,
+        4
+      ]
+    },
+    {
+      "id": "light_w_25",
+      "kind": "light",
+      "position": [
+        -4.65,
+        25,
+        0
+      ],
+      "size": [
+        0.22,
+        0.22,
+        4
+      ]
+    },
+    {
+      "id": "light_e_25",
+      "kind": "light",
+      "position": [
+        4.65,
+        25,
+        0
+      ],
+      "size": [
+        0.22,
+        0.22,
+        4
+      ]
+    },
+    {
+      "id": "light_w_52",
+      "kind": "light",
+      "position": [
+        -4.65,
+        52,
+        0
+      ],
+      "size": [
+        0.22,
+        0.22,
+        4
+      ]
+    },
+    {
+      "id": "light_e_52",
+      "kind": "light",
+      "position": [
+        4.65,
+        52,
+        0
+      ],
+      "size": [
+        0.22,
+        0.22,
+        4
+      ]
+    }
+  ]
+}
