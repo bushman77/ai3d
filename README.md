@@ -297,3 +297,34 @@ attachment points and physical clearances need manual review.
 Licensed source assets and extracted files must stay in ignored local
 directories, not public GitHub repositories. Review license requirements
 before integrating them into distributable games.
+
+
+### Assemble a building
+
+    python3 -m ai3d architecture assemble \
+      --kit outputs/architecture/industrial_outpost \
+      --blueprint examples/architecture/shuttle_terminal.json \
+      --name shuttle_terminal_v1 --dry-run
+
+Remove --dry-run to export building.glb, building.blend, plan.json and
+report.json to outputs/architecture/buildings/shuttle_terminal_v1/.
+The example uses the measured converted outpost kit module IDs and native
+box foundations, corner fillers and roof. It is a visual prototype, not
+authoritative collision or a verified watertight shell.
+
+Blueprint schema ai3d.building.v1 has an ordered parts array. Each part
+has a unique id, kind (module or box), yaw_deg (optional, counterclockwise
+around Z), and either position [x,y,z] or attach. A module names the
+manifest module ID; a box specifies size [x,y,z] and optional linear RGBA
+color. Positions reference a bottom-centered origin, in Blender Z-up
+meters. Attachment example:
+
+    {"id":"second","kind":"box","size":[2,2,2],"yaw_deg":90,
+     "attach":{"to":"first","target_point":[1,0,0],"point":[0,1,0]}}
+
+Both points are local to their respective part before rotation; the target
+must precede the attached part. Only point alignment is automatic; yaw
+and connector coordinates are explicitly authored, not inferred. Export
+uses standard glTF Y-up. No remeshing, LOD generation, UV generation for
+native boxes, physics or installation is performed. Licensed outputs
+remain local.

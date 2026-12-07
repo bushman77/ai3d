@@ -59,4 +59,4 @@ jobs:
       - name: Blender stage tests
         env:
           AI3D_BLENDER: /home/runner/bin/blender
-        run: python -m unittest tests.test_blender_stages tests.test_architecture -v
+        run: python -m unittest tests.test_blender_stages tests.test_architecture tests.test_architecture_assembly -v

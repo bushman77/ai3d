@@ -72,7 +72,25 @@ def main(argv=None):
     imp.add_argument("--include", action="append", default=[],
                      help="Case-sensitive glob on source group names; repeat for alternatives")
     imp.add_argument("--output-root", type=Path, help="Override ignored local output directory")
+    asm = sub.add_parser("assemble", help="Build a static GLB from a JSON blueprint")
+    asm.add_argument("--blueprint", required=True, type=Path)
+    asm.add_argument("--kit", required=True, type=Path, help="Imported kit directory")
+    asm.add_argument("--name", required=True)
+    asm.add_argument("--blender", default=os.environ.get("AI3D_BLENDER", "blender"))
+    asm.add_argument("--output-root", type=Path)
+    asm.add_argument("--dry-run", action="store_true")
     options = parser.parse_args(argv)
+    if options.command == "assemble":
+        from ai3d.architecture.assembly import assemble, plan
+        if options.dry_run:
+            print(json.dumps(plan(options.blueprint, options.kit), indent=2))
+            return 0
+        target = assemble(options.blueprint, options.kit, options.name,
+                          blender=options.blender, output_root=options.output_root)
+        print(f"Building: {target / 'building.glb'}")
+        print(f"Open in Blender: {target / 'building.blend'}")
+        print(f"Report: {target / 'report.json'}")
+        return 0
     target = import_kit(options.source, options.name, blender=options.blender,
                         group_parent=options.group_parent, includes=options.include,
                         output_root=options.output_root)
