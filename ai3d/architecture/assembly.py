@@ -4,6 +4,7 @@ import math
 from pathlib import Path
 import re
 import subprocess
+import struct
 import tempfile
 
 from ai3d.architecture.details import expand
@@ -47,6 +48,8 @@ def plan(blueprint, kit):
     require(isinstance(parts, list) and 0 < len(parts) <= 1000,
             "Supply 1–1000 building parts")
     parts = expand(parts)
+    weathered = doc.get("weathered_native", False)
+    require(type(weathered) is bool, "weathered_native must be boolean")
     require(len(parts) <= 1000, "Expanded blueprint exceeds 1000 parts")
     resolved = {}
     for p in parts:
@@ -109,12 +112,48 @@ def plan(blueprint, kit):
             pos = [target["position"][i] + dest[i] - local[i] for i in range(3)]
         require(all(number(v) for v in pos), f"Nonfinite position: {ident}")
         out["position"] = pos
+        if "slide" in p:
+            require(kind == "box", "Sliding doors must be native boxes")
+            slide = p["slide"]
+            require(isinstance(slide, dict), "slide must be an object")
+            travel = vector(slide.get("travel"))
+            seconds = slide.get("seconds", 1.5)
+            group = slide.get("group")
+            require(any(abs(v) > 0.001 for v in travel) and number(seconds)
+                    and .1 <= seconds <= 10, "Invalid door travel or duration")
+            require(isinstance(group, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", group),
+                    "Door group must be a named identifier")
+            out["slide"] = {"travel": rotate(travel, yaw), "seconds": seconds, "group": group}
+        if "collision" in p:
+            require(type(p["collision"]) is bool and kind in ("box", "wedge"),
+                    "Collision candidates must be explicit boxes or wedges")
+            out["collision"] = p["collision"]
         resolved[ident] = out
     return {"schema": "ai3d.building.plan.v1", "coordinate_system": "Blender XYZ, Z up, meters",
-            "parts": list(resolved.values()),
+            "parts": list(resolved.values()), "weathered_native": weathered,
             "expected_triangles": (sum(p["triangles"] for p in resolved.values())
                                    if all(p["triangles"] is not None for p in resolved.values())
                                    else None)}
+
+
+def verify_door_animations(path, parts):
+    """Require a translation clip for every declared sliding leaf."""
+    doors = [p for p in parts if "slide" in p]
+    if not doors:
+        return
+    with Path(path).open("rb") as f:
+        f.seek(12)
+        size, _ = struct.unpack("<II", f.read(8))
+        doc = json.loads(f.read(size))
+    nodes = doc.get("nodes", [])
+    clips = doc.get("animations", [])
+    for door in doors:
+        name = door["id"] + "_0"
+        matches = [clip for clip in clips if clip.get("name") == door["id"] + "_open"
+                   and any(channel["target"].get("path") == "translation"
+                           and nodes[channel["target"]["node"]].get("name") == name
+                           for channel in clip.get("channels", []))]
+        require(len(matches) == 1, f"Missing unique translation clip for {name}")
 
 
 def assemble(blueprint, kit, name, *, blender="blender", output_root=None):
@@ -134,6 +173,7 @@ def assemble(blueprint, kit, name, *, blender="blender", output_root=None):
         cmd.insert(1, "--disable-autoexec")
         subprocess.run(cmd, check=True)
         stats = readable_glb(work / "building.glb")
+        verify_door_animations(work / "building.glb", resolved["parts"])
         require((work / "building.blend").is_file(), "Missing building.blend")
         report = json.loads((work / "report.json").read_text())
         counts = report["part_triangles"]

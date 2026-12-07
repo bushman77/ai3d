@@ -1,0 +1,638 @@
+{
+  "schema": "ai3d.building.v1",
+  "description": "HABITATION: habitation visual prototype, 20.40 x 10.52 m nominal shell. Openings, glass and joins require review. Interactive prototype: animated visual doors, furnished interiors and partial collision candidates.",
+  "parts": [
+    {
+      "id": "foundation",
+      "kind": "box",
+      "size": [
+        20.398,
+        10.519,
+        0.2
+      ],
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "color": [
+        0.1,
+        0.13,
+        0.16,
+        1
+      ],
+      "collision": true
+    },
+    {
+      "id": "roof",
+      "kind": "box",
+      "size": [
+        20.398,
+        10.519,
+        0.28
+      ],
+      "position": [
+        0,
+        0,
+        4.558
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "roof_cap",
+      "kind": "box",
+      "size": [
+        19.798,
+        9.919,
+        0.14
+      ],
+      "position": [
+        0,
+        0,
+        4.838
+      ],
+      "color": [
+        0.1,
+        0.13,
+        0.16,
+        1
+      ]
+    },
+    {
+      "id": "corner_sw",
+      "kind": "box",
+      "size": [
+        0.64,
+        0.64,
+        4.358
+      ],
+      "position": [
+        -9.879,
+        -4.9395,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ],
+      "collision": true
+    },
+    {
+      "id": "reinforce_sw",
+      "kind": "detail",
+      "detail": "column",
+      "position": [
+        -9.879,
+        -5.1895,
+        0.2
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "corner_se",
+      "kind": "box",
+      "size": [
+        0.64,
+        0.64,
+        4.358
+      ],
+      "position": [
+        9.879,
+        -4.9395,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ],
+      "collision": true
+    },
+    {
+      "id": "reinforce_se",
+      "kind": "detail",
+      "detail": "column",
+      "position": [
+        9.879,
+        -5.1895,
+        0.2
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "corner_nw",
+      "kind": "box",
+      "size": [
+        0.64,
+        0.64,
+        4.358
+      ],
+      "position": [
+        -9.879,
+        4.9395,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ],
+      "collision": true
+    },
+    {
+      "id": "reinforce_nw",
+      "kind": "detail",
+      "detail": "column",
+      "position": [
+        -9.879,
+        5.1895,
+        0.2
+      ],
+      "yaw_deg": 180
+    },
+    {
+      "id": "corner_ne",
+      "kind": "box",
+      "size": [
+        0.64,
+        0.64,
+        4.358
+      ],
+      "position": [
+        9.879,
+        4.9395,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ],
+      "collision": true
+    },
+    {
+      "id": "reinforce_ne",
+      "kind": "detail",
+      "detail": "column",
+      "position": [
+        9.879,
+        5.1895,
+        0.2
+      ],
+      "yaw_deg": 180
+    },
+    {
+      "id": "front_seam_1",
+      "kind": "box",
+      "size": [
+        0.64,
+        0.64,
+        4.358
+      ],
+      "position": [
+        0,
+        -4.9395,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "rear_seam_1",
+      "kind": "box",
+      "size": [
+        0.64,
+        0.64,
+        4.358
+      ],
+      "position": [
+        0,
+        4.9395,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "front_left_0",
+      "kind": "box",
+      "size": [
+        3.5600000000000005,
+        0.48,
+        4.358
+      ],
+      "position": [
+        -7.779,
+        -4.9395,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ],
+      "collision": true
+    },
+    {
+      "id": "front_right_0",
+      "kind": "box",
+      "size": [
+        3.5600000000000005,
+        0.48,
+        4.358
+      ],
+      "position": [
+        -2.0999999999999996,
+        -4.9395,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ],
+      "collision": true
+    },
+    {
+      "id": "entry_frame_0",
+      "kind": "module",
+      "module": "sm_door_frame_20",
+      "position": [
+        -4.9395,
+        -4.9395,
+        0.2
+      ],
+      "yaw_deg": -90
+    },
+    {
+      "id": "entry_header_0",
+      "kind": "box",
+      "size": [
+        2.119,
+        0.48,
+        1.5809999999999995
+      ],
+      "position": [
+        -4.9395,
+        -4.9395,
+        2.9770000000000003
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ],
+      "collision": true
+    },
+    {
+      "id": "canopy_0",
+      "kind": "detail",
+      "detail": "canopy",
+      "position": [
+        -4.9395,
+        -5.1695,
+        0.2
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "ramp_0",
+      "kind": "detail",
+      "detail": "ramp",
+      "position": [
+        -4.9395,
+        -5.2595,
+        0
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "rear_0",
+      "kind": "module",
+      "module": "sm_c_wall_x_003_6",
+      "position": [
+        -4.9395,
+        4.9395,
+        0.2
+      ],
+      "yaw_deg": 90
+    },
+    {
+      "id": "front_glass_1_frame",
+      "kind": "module",
+      "module": "sm_glass_wall_frame_17",
+      "position": [
+        4.939500000000001,
+        -4.9395,
+        0.2
+      ],
+      "yaw_deg": -90
+    },
+    {
+      "id": "front_glass_1_pane",
+      "kind": "module",
+      "module": "sm_glass_wall_18",
+      "position": [
+        4.939500000000001,
+        -4.9395,
+        0.349
+      ],
+      "yaw_deg": -90
+    },
+    {
+      "id": "rear_1",
+      "kind": "module",
+      "module": "sm_c_wall_x_003_6",
+      "position": [
+        4.939500000000001,
+        4.9395,
+        0.2
+      ],
+      "yaw_deg": 90
+    },
+    {
+      "id": "west_0_frame",
+      "kind": "module",
+      "module": "sm_glass_wall_frame_17",
+      "position": [
+        -9.879,
+        0,
+        0.2
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "west_0_pane",
+      "kind": "module",
+      "module": "sm_glass_wall_18",
+      "position": [
+        -9.879,
+        0,
+        0.349
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "east_0",
+      "kind": "module",
+      "module": "sm_c_wall_x_009_12",
+      "position": [
+        9.879,
+        0,
+        0.2
+      ],
+      "yaw_deg": 180
+    },
+    {
+      "id": "parapet_north",
+      "kind": "box",
+      "size": [
+        19.798,
+        0.18,
+        0.32
+      ],
+      "position": [
+        0,
+        4.9395,
+        4.978
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "parapet_south",
+      "kind": "box",
+      "size": [
+        19.798,
+        0.18,
+        0.32
+      ],
+      "position": [
+        0,
+        -4.9395,
+        4.978
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "parapet_west",
+      "kind": "box",
+      "size": [
+        0.18,
+        9.519,
+        0.32
+      ],
+      "position": [
+        -9.879,
+        0,
+        4.978
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "parapet_east",
+      "kind": "box",
+      "size": [
+        0.18,
+        9.519,
+        0.32
+      ],
+      "position": [
+        9.879,
+        0,
+        4.978
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ]
+    },
+    {
+      "id": "power_cabinet",
+      "kind": "detail",
+      "detail": "cabinet",
+      "position": [
+        10.059,
+        0,
+        0.65
+      ],
+      "yaw_deg": 90
+    },
+    {
+      "id": "building_sign",
+      "kind": "detail",
+      "detail": "sign",
+      "position": [
+        -4.9395,
+        -5.2395,
+        3.62
+      ],
+      "yaw_deg": 0,
+      "label": "HABITATION"
+    },
+    {
+      "id": "hvac_main",
+      "kind": "detail",
+      "detail": "hvac",
+      "position": [
+        0,
+        0,
+        4.978
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "hvac_aux",
+      "kind": "detail",
+      "detail": "hvac",
+      "position": [
+        7.678999999999999,
+        2.9395,
+        4.978
+      ],
+      "yaw_deg": 180
+    },
+    {
+      "id": "door_entry_frame_0_left",
+      "kind": "box",
+      "size": [
+        0.97,
+        0.13,
+        2.59
+      ],
+      "position": [
+        -5.4245,
+        -4.6594999999999995,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ],
+      "collision": true,
+      "slide": {
+        "group": "entry_frame_0",
+        "travel": [
+          -1.1,
+          0,
+          0
+        ],
+        "seconds": 1.35
+      }
+    },
+    {
+      "id": "door_entry_frame_0_right",
+      "kind": "box",
+      "size": [
+        0.97,
+        0.13,
+        2.59
+      ],
+      "position": [
+        -4.4544999999999995,
+        -4.6594999999999995,
+        0.2
+      ],
+      "color": [
+        0.22,
+        0.26,
+        0.3,
+        1
+      ],
+      "collision": true,
+      "slide": {
+        "group": "entry_frame_0",
+        "travel": [
+          1.1,
+          0,
+          0
+        ],
+        "seconds": 1.35
+      }
+    },
+    {
+      "id": "bunk_0",
+      "kind": "detail",
+      "detail": "bunk",
+      "position": [
+        -7,
+        2.8,
+        0.2
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "bunk_1",
+      "kind": "detail",
+      "detail": "bunk",
+      "position": [
+        -4,
+        2.8,
+        0.2
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "bunk_2",
+      "kind": "detail",
+      "detail": "bunk",
+      "position": [
+        4,
+        2.8,
+        0.2
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "bunk_3",
+      "kind": "detail",
+      "detail": "bunk",
+      "position": [
+        7,
+        2.8,
+        0.2
+      ],
+      "yaw_deg": 0
+    }
+  ],
+  "weathered_native": true
+}

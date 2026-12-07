@@ -372,3 +372,33 @@ not an animated door. Glazing alignment, entrance clearances, seams,
 physical scale and equipment mounting require visual review. The designs
 are not yet authoritative game collision geometry or production LODs.
 No licensed asset files are committed.
+
+
+### Interactive building and settlement prototypes
+
+    python3 -m ai3d architecture family \
+      --kit outputs/architecture/industrial_outpost \
+      --family examples/architecture/continental_gateway_interactive_family.json \
+      --name continental_gateway_v2
+
+V2 preserves the earlier exterior blueprints and adds named sliding door
+leaves, basic furniture, native weathered base-color textures and explicit
+collision candidates for selected native solids. Each door leaf has an
+independently exported opening clip; a game must synchronize leaves by
+group, play the clip forward/reverse and enforce permissions and collision.
+The Blender timeline previews opening. interactions.json contains the
+clip/node names, travel, duration and partial box/wedge collision candidates
+in Blender Z-up coordinates. Imported wall openings and floors, furniture,
+ramps and swept door clearance still need authoritative collision authoring.
+The weathering is generated color variation, not restored vendor PBR maps.
+
+    python3 -m ai3d architecture settlement \
+      --family outputs/architecture/families/continental_gateway_v2 \
+      --layout examples/architecture/continental_gateway_layout.json \
+      --name continental_gateway_layout_v1
+
+The layout exporter resolves building references and rejects overlapping
+closed-pose conservative XY bounding boxes. Roads, pads, lighting and
+utility zones are layout descriptors only, not exported geometry. This is
+a local prototype, not an installed game settlement. Source assets stay
+outside GitHub.

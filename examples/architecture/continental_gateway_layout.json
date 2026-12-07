@@ -1,0 +1,137 @@
+{
+  "schema": "ai3d.settlement.v1",
+  "buildings": [
+    {
+      "id": "terminal",
+      "building": "shuttle_terminal",
+      "position": [
+        -18,
+        16,
+        0
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "freight",
+      "building": "freight_depot",
+      "position": [
+        16,
+        16,
+        0
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "inspection",
+      "building": "inspection_office",
+      "position": [
+        -18,
+        -16,
+        0
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "power",
+      "building": "power_station",
+      "position": [
+        16,
+        -16,
+        0
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "habitation",
+      "building": "habitation_module",
+      "position": [
+        -18,
+        44,
+        0
+      ],
+      "yaw_deg": 0
+    },
+    {
+      "id": "research",
+      "building": "research_facility",
+      "position": [
+        16,
+        48,
+        0
+      ],
+      "yaw_deg": 0
+    }
+  ],
+  "infrastructure": [
+    {
+      "id": "main_road",
+      "kind": "road",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        8,
+        100,
+        0.1
+      ]
+    },
+    {
+      "id": "landing_pad",
+      "kind": "landing_pad",
+      "position": [
+        -48,
+        16,
+        0
+      ],
+      "size": [
+        24,
+        24,
+        0.2
+      ]
+    },
+    {
+      "id": "cross_road",
+      "kind": "road",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "size": [
+        58,
+        6,
+        0.1
+      ]
+    },
+    {
+      "id": "utility_zone",
+      "kind": "utility",
+      "position": [
+        30,
+        -16,
+        0
+      ],
+      "size": [
+        8,
+        8,
+        0.2
+      ]
+    },
+    {
+      "id": "approach_light",
+      "kind": "light",
+      "position": [
+        -6,
+        5,
+        0
+      ],
+      "size": [
+        0.3,
+        0.3,
+        4
+      ]
+    }
+  ]
+}

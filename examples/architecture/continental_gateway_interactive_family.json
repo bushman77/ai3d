@@ -1,0 +1,29 @@
+{
+  "schema": "ai3d.building.family.v1",
+  "buildings": [
+    {
+      "id": "shuttle_terminal",
+      "blueprint": "shuttle_terminal_interactive.json"
+    },
+    {
+      "id": "freight_depot",
+      "blueprint": "freight_depot_interactive.json"
+    },
+    {
+      "id": "inspection_office",
+      "blueprint": "inspection_office_interactive.json"
+    },
+    {
+      "id": "power_station",
+      "blueprint": "power_station_interactive.json"
+    },
+    {
+      "id": "habitation_module",
+      "blueprint": "habitation_module_interactive.json"
+    },
+    {
+      "id": "research_facility",
+      "blueprint": "research_facility_interactive.json"
+    }
+  ]
+}

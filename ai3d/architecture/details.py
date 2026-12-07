@@ -147,7 +147,45 @@ def antenna():
             lamp("beacon", [.12, .12, .13], [0, 0, 2.31])]
 
 
-RECIPES = {"cargo_crate": cargo_crate, "transformer": transformer, "antenna": antenna, "hvac": hvac, "cabinet": cabinet, "column": column,
+def reception_desk():
+    return [box("base", [2.3,.72,.12], [0,0,0], "trim"),
+            box("body", [2.15,.65,.92], [0,0,.12]),
+            box("top", [2.4,.86,.10], [0,0,1.04], "panel"),
+            box("front", [1.85,.04,.64], [0,-.35,.26], "trim"),
+            lamp("status", [1.2,.025,.06], [0,-.38,.75]),
+            box("monitor_stand", [.20,.23,.24], [.65,.10,1.14], "trim"),
+            box("monitor", [.60,.12,.38], [.65,.10,1.38], "trim"),
+            lamp("screen", [.52,.025,.29], [.65,.171,1.42])]
+
+
+def storage_rack():
+    parts = [box(f"post_{i}", [.10,.10,2.55], [x,y,0], "trim")
+             for i,(x,y) in enumerate([(-.9,-.38),(.9,-.38),(-.9,.38),(.9,.38)])]
+    for i,z in enumerate([.12,.94,1.76]):
+        parts.append(box(f"shelf_{i}", [1.90,.86,.10], [0,0,z], "panel"))
+        for j,x in enumerate([-.46,.46]):
+            parts.append(box(f"bin_{i}_{j}", [.72,.66,.52], [x,0,z+.10], "steel"))
+    return parts
+
+
+def workbench():
+    return [box("leg_a", [.12,.65,.88], [-.86,0,0], "trim"),
+            box("leg_b", [.12,.65,.88], [.86,0,0], "trim"),
+            box("top", [1.95,.82,.12], [0,0,.88], "panel"),
+            box("instrument", [.60,.35,.40], [-.48,.10,1.0], "steel"),
+            lamp("readout", [.42,.025,.16], [-.48,-.09,1.12]),
+            box("drawer", [.66,.68,.55], [.48,0,.26], "steel")]
+
+
+def bunk():
+    return [box("base", [1.1,2.12,.36], [0,0,0], "trim"),
+            box("mattress", [.98,2.0,.18], [0,0,.36], "panel"),
+            box("pillow", [.76,.39,.10], [0,.72,.54], "steel"),
+            box("headboard", [1.1,.12,.85], [0,1.01,0], "steel")]
+
+
+RECIPES = {"reception_desk": reception_desk, "storage_rack": storage_rack,
+           "workbench": workbench, "bunk": bunk, "cargo_crate": cargo_crate, "transformer": transformer, "antenna": antenna, "hvac": hvac, "cabinet": cabinet, "column": column,
            "canopy": canopy, "exhaust": exhaust, "ramp": ramp}
 
 

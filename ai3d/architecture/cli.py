@@ -86,7 +86,18 @@ def main(argv=None):
     fam.add_argument("--blender", default=os.environ.get("AI3D_BLENDER", "blender"))
     fam.add_argument("--output-root", type=Path)
     fam.add_argument("--dry-run", action="store_true")
+    st = sub.add_parser("settlement", help="Resolve a settlement layout from a built family")
+    st.add_argument("--layout", required=True, type=Path)
+    st.add_argument("--family", required=True, type=Path)
+    st.add_argument("--name", required=True)
+    st.add_argument("--output-root", type=Path)
     options = parser.parse_args(argv)
+    if options.command == "settlement":
+        from ai3d.architecture.settlement import export_layout
+        target = export_layout(options.layout, options.family, options.name,
+                               output_root=options.output_root)
+        print(f"Settlement layout: {target}")
+        return 0
     if options.command == "family":
         from ai3d.architecture.family import build_family, family_plan
         if options.dry_run:
