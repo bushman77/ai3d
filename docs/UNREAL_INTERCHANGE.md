@@ -486,3 +486,19 @@ Use authorized sources only; unknown nested properties remain unresolved.
 
 Optional final matching local mappings.usmap. Exit 3 indicates partial
 package reads; inspect the report rather than interpreting unknowns as empty.
+
+## EQ-007C: single block definition metadata
+
+Select one exact standard block asset name from the EQ-007B report.
+The command records property names and parser types, walks supported
+serialized struct fields and array entries (depth 12, 512 entries per
+collection, 20,000 visited values), and reports explicit object and soft
+object reference candidates. Other property values remain opaque. No
+dependency recursion, world placement or geometry export occurs. Use
+authorized sources only.
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- test-block-definition-inspector
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- inspect-block-definition /path/to/authorized/paks GAME_UE5_2 /path/to/blocks.json ExactBlockName /new/path/definition.json --authorized
+
+Optional final matching local mappings.usmap. Exit 3 means bounded scan
+review required. An opaque property is not a proven empty field.

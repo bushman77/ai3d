@@ -1,0 +1,170 @@
+using System.Text.Json;
+using CUE4Parse.FileProvider;
+using CUE4Parse.MappingsProvider.Usmap;
+using CUE4Parse.UE4.Assets.Exports;
+using CUE4Parse.UE4.Assets.Objects;
+using CUE4Parse.UE4.Assets.Objects.Properties;
+using CUE4Parse.UE4.Objects.UObject;
+using CUE4Parse.UE4.Versions;
+
+// Bounded metadata walk. Never follow referenced assets or emit raw buffers.
+internal static class BlockDefinitionInspector
+{
+    private static JsonElement Field(JsonElement e,string name)=>
+        e.ValueKind==JsonValueKind.Object && e.TryGetProperty(name,out var v)?v:default;
+    private static string? Str(JsonElement e,string name)
+    {
+        var v=Field(e,name);
+        return v.ValueKind==JsonValueKind.String?v.GetString():null;
+    }
+    internal static (string Path,int References) Select(JsonElement report,string name)
+    {
+        if(Str(report,"schema")!="ai3d.unreal-content-block-inspection.v1")
+            throw new InvalidDataException("Expected content-block inspection v1");
+        if(string.IsNullOrWhiteSpace(name)||name.Contains('/')||name.Contains('.'))
+            throw new ArgumentException("Supply an exact short block asset name");
+        var refs=new Dictionary<string,int>(StringComparer.Ordinal);
+        foreach(var package in report.GetProperty("packages").EnumerateArray())
+        foreach(var block in package.GetProperty("blocks").EnumerateArray())
+        {
+            if(Str(block,"kind")!="standard")continue;
+            var probe=Field(Field(Field(block,"actor"),"block_property_probes"),"m_TerrainBlockAsset");
+            var path=Str(Field(Field(probe,"interpretations"),"object_reference"),"path");
+            if(path==null||!path.StartsWith("/Game/",StringComparison.Ordinal))continue;
+            if(!string.Equals(path[(path.LastIndexOf('.')+1)..],name,StringComparison.Ordinal))continue;
+            refs[path]=refs.GetValueOrDefault(path)+1;
+        }
+        if(refs.Count!=1)throw new InvalidDataException($"Expected one exact asset path for {name}; found {refs.Count}");
+        var r=refs.Single();return(r.Key,r.Value);
+    }
+
+    private sealed class Walker
+    {
+        private const int MaxDepth=12,MaxNodes=20000,MaxItems=512;
+        public int Nodes, Opaque, Truncated;
+        public readonly List<object> References=[];
+        public readonly List<object> Errors=[];
+        private static string? TypeName(object? value)=>value?.GetType().Name;
+        public object? Tag(FPropertyTag p,string field,int depth)
+        {
+            return new {name=p.Name.Text,property_type=p.PropertyType.Text,
+                parser_type=TypeName(p.Tag),data=Walk(p.Tag?.GenericValue,field,depth)};
+        }
+        private object? Walk(object? value,string field,int depth)
+        {
+            if(depth>MaxDepth||Nodes>=MaxNodes){Truncated++;return new{status="budget_limit"};}
+            Nodes++;
+            try
+            {
+                switch(value)
+                {
+                    case null: return new{status="null_or_undecoded"};
+                    case FPackageIndex index:
+                    {
+                        if(index.IsNull)return new{status="null_reference"};
+                        string? path=index.ResolvedObject?.GetPathName();
+                        References.Add(new{field,kind="object",path,index=index.Index});
+                        return new{status=path==null?"unresolved_reference":"reference",path,index=index.Index};
+                    }
+                    case FSoftObjectPath soft:
+                    {
+                        var path=soft.ToString();
+                        References.Add(new{field,kind="soft_object",path});
+                        return new{status="soft_reference_candidate",path};
+                    }
+                    case FName name:
+                        return new{status="name",value=name.Text};
+                    case FScriptStruct script:
+                        return new{status="struct",struct_type=TypeName(script.StructType),
+                            data=Walk(script.StructType,field,depth+1)};
+                    case FStructFallback fallback:
+                    {
+                        var properties=fallback.Properties.Take(MaxItems).ToArray();
+                        if(fallback.Properties.Count>properties.Length)Truncated++;
+                        return new{status="struct_fields",count=fallback.Properties.Count,
+                            fields=properties.Select((p,i)=>Tag(p,$"{field}.{p.Name.Text}[{i}]",depth+1)).ToArray()};
+                    }
+                    case UScriptArray array:
+                    {
+                        var items=array.Properties.Take(MaxItems).ToArray();
+                        if(array.Properties.Count>items.Length)Truncated++;
+                        return new{status="array",count=array.Properties.Count,
+                            items=items.Select((p,i)=>Walk(p?.GenericValue,$"{field}[{i}]",depth+1)).ToArray()};
+                    }
+                    // Unknown native structs, maps and binary payloads are deliberately opaque.
+                    default: Opaque++;return new{status="opaque",runtime_type=TypeName(value)};
+                }
+            }
+            catch(Exception ex)
+            {
+                Errors.Add(new{field,error=ex.GetType().Name,message=ex.Message});
+                return new{status="probe_failed"};
+            }
+        }
+    }
+    public static int Run(string[] args)
+    {
+        if(args.Length is not (7 or 8)||args[6]!="--authorized")
+            throw new ArgumentException("inspect-block-definition <authorized-paks> <EGame> <block-report.json> <exact-block-name> <new-report.json> --authorized [mappings.usmap]");
+        if(!Directory.Exists(args[1]))throw new DirectoryNotFoundException(args[1]);
+        if(!Enum.TryParse<EGame>(args[2],out var game)||!Enum.IsDefined(game))throw new ArgumentException("Unknown engine profile");
+        if(!args[5].EndsWith(".json",StringComparison.OrdinalIgnoreCase)||File.Exists(args[5]))
+            throw new ArgumentException("Expected a new .json report");
+        if(args.Length==8&&!File.Exists(args[7]))throw new FileNotFoundException("Mappings missing",args[7]);
+        (string Path,int References) target;
+        using(var input=File.OpenRead(args[3]))
+        using(var report=JsonDocument.Parse(input))
+            target=Select(report.RootElement,args[4]);
+        using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));
+        if(args.Length==8)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[7]);
+        provider.Initialize();provider.Mount();
+        var obj=provider.LoadPackageObject(target.Path)
+            ??throw new InvalidDataException("Selected definition could not be loaded");
+        if(!string.Equals(obj.GetPathName(),target.Path,StringComparison.Ordinal))
+            throw new InvalidDataException("Loaded object does not match the selected definition");
+        var walker=new Walker();
+        var properties=obj.Properties.Take(512).ToArray();
+        if(obj.Properties.Count>properties.Length)walker.Truncated++;
+        var fields=properties.Select((p,i)=>walker.Tag(p,$"{p.Name.Text}[{i}]",0)).ToArray();
+        var summary=new{status=walker.Errors.Count>0||walker.Truncated>0?"metadata_review_required":"bounded_metadata_read",
+            asset_path=target.Path,standard_actor_references=target.References,export_class=obj.ExportType,
+            serialized_properties=obj.Properties.Count,visited_nodes=walker.Nodes,
+            reference_candidates=walker.References.Count,opaque_nodes=walker.Opaque,
+            truncation_count=walker.Truncated,probe_errors=walker.Errors.Count,
+            dependency_graph_resolved=false,placement_resolved=false};
+        var result=new{schema="ai3d.unreal-block-definition-inspection.v1",engine=game.ToString(),
+            summary,properties=fields,references=walker.References,errors=walker.Errors,
+            caveats=new[]{"Only the selected object is inspected; references are not recursively opened.",
+                "Null or opaque fields are not evidence of empty data. Maps, sets and unknown native structures are not interpreted.",
+                "Reference candidates do not establish runtime dependency semantics or placement.",
+                "No geometry or binary payload exported. Use only authorized sources."}};
+        var options=new JsonSerializerOptions{WriteIndented=true};
+        using(var output=new FileStream(args[5],FileMode.CreateNew,FileAccess.Write))
+            JsonSerializer.Serialize(output,result,options);
+        Console.WriteLine(JsonSerializer.Serialize(summary,options));
+        Console.WriteLine($"Report: {args[5]}");
+        return walker.Errors.Count>0||walker.Truncated>0?3:0;
+    }
+    public static int SelfTest()
+    {
+        using var report=JsonDocument.Parse("""
+        {"schema":"ai3d.unreal-content-block-inspection.v1","packages":[{"blocks":[
+          {"kind":"standard","actor":{"block_property_probes":{"m_TerrainBlockAsset":{"interpretations":{"object_reference":{"path":"/Game/Test/Block.Block"}}}}}},
+          {"kind":"standard","actor":{"block_property_probes":{"m_TerrainBlockAsset":{"interpretations":{"object_reference":{"path":"/Game/Test/Block.Block"}}}}}},
+          {"kind":"event","actor":{"block_property_probes":{"m_TerrainBlockAsset":{"interpretations":{"object_reference":{"path":"/Game/Test/Block.Block"}}}}}}
+        ]}]}
+        """);
+        if(Select(report.RootElement,"Block")!=("/Game/Test/Block.Block",2))
+            throw new Exception("Exact standard reference selection failed");
+        bool rejected=false;
+        try{Select(report.RootElement,"Bloc");}catch(InvalidDataException){rejected=true;}
+        if(!rejected)throw new Exception("Partial asset name accepted");
+        var walker=new Walker();
+        var prop=new FPropertyTag{Name=new FName("Fixture")};
+        walker.Tag(prop,"Fixture",0);
+        walker.Tag(prop,"Fixture",13);
+        if(walker.Nodes!=1||walker.Truncated!=1)throw new Exception("Walk depth budget failed");
+        Console.WriteLine("Block definition inspector self-test: exact selection, event exclusion and depth budget passed");
+        return 0;
+    }
+}
