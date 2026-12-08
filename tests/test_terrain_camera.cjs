@@ -49,3 +49,17 @@ test("plain drag pans and Ctrl-left drag orbits",()=>{
  assert.equal(cam.dragMode(1,true),"pan");
  assert.equal(cam.dragMode(2,true),"pan");
 });
+
+test("vertical preview offsets affect picking but not source vertices",()=>{
+ const c=camera(),m=mesh(0);m.offset=30;
+ const p=[400,400,30],hit=cam.pickMesh(cam.project(p,c),c,[m]);
+ assert.equal(hit.mesh,m);near(hit.point,p);close(m.xyz[2],0);
+});
+test("native edge metrics update for both tile offsets",()=>{
+ const a=[10,12,14],b=[20,22,24];
+ let s=cam.offsetStats(a,b,10,0,.1);
+ assert.equal(s.exact,3);assert.equal(s.max_abs_m,0);
+ s=cam.offsetStats(a,b,8,1,.1);
+ assert.equal(s.over_tolerance,3);assert.equal(s.mae_m,3);
+ assert.deepEqual(a,[10,12,14]);assert.deepEqual(b,[20,22,24]);
+});

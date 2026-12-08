@@ -379,3 +379,16 @@ the picked terrain point. Pressing or releasing Ctrl during a drag switches
 modes without a camera jump; Shift-drag and middle/right drag remain pan
 shortcuts. Cursor-anchored scroll zoom is unchanged. Both Ctrl keys are
 accepted through the browser's ctrlKey modifier.
+
+## EQ-006H: interactive tile elevation
+
+Click terrain in 3D or select a tile in the original-source overview.
+Enter Z offset metres or use Raise/Lower with a configurable increment.
+Offsets are session-only, limited to +/-2000 m, and applied as a GPU
+uniform. Picking, seam connectors, native adjacent edge metrics and the
+profile graph account for offsets. Undo/reset is available. The 2D
+overview and sample inspector remain original-source views. Reloading
+discards edits; export of a registration plan is future work. Source
+heights and EQG files are never modified.
+
+    node --test tests/test_terrain_camera.cjs
