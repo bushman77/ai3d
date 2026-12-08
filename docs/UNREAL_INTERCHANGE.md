@@ -449,3 +449,23 @@ outside local blend radii. Default .75 rise/run; disable for local scope.
 No source changes or corrected native export.
 
     node --test tests/test_terrain_camera.cjs
+
+## EQ-007A: environmental package candidate inventory
+
+Read-only metadata scan for authorized indexed Unreal packages. Supply a
+plain text inventory (one full indexed path per line) and the exact world
+directory prefix. The scanner mounts once, examines candidate map packages
+and any listed external actor/object assets below that prefix, and writes
+one streamed JSON report. Mesh component classification includes static,
+ISM, HISM and foliage candidates, explicit mesh references, serialized
+relative transforms, and instance-related property names. It does not decode
+instance buffers or establish runtime streaming membership or world transforms.
+External actor directories outside the prefix and unlisted packages are not
+discovered. The report is not a placement manifest. Exit 3 means review
+partial/failed packages, not necessarily that the report was unwritten.
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- test-environment-inspector
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- inspect-environment /path/to/authorized/paks GAME_UE5_2 /path/to/indexed-paths.txt 'Content/Maps/World' /new/path/environment.json --authorized
+
+Optional final matching local mappings.usmap. Use only sources you have
+permission to inspect; authorization flag is caller assertion.

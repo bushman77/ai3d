@@ -87,7 +87,8 @@ internal static class LevelInspector
                     loaded++;
                     var type=obj.ExportType;
                     types[type]=types.GetValueOrDefault(type)+1;
-                    bool scene=obj is USceneComponent ||
+                    var meshKind=EnvironmentInspector.MeshKind(type,obj.GetType().Name);
+                    bool scene=meshKind!=null || obj is USceneComponent ||
                         obj.Properties.Any(p=>p.Name.Text is "RelativeLocation" or "RelativeRotation" or "RelativeScale3D" or "StaticMesh");
                     bool actor=obj is AActor || obj.Properties.Any(p=>p.Name.Text=="RootComponent");
                     bool stream=obj is ULevelStreaming || obj.Properties.Any(p=>p.Name.Text is "LevelTransform" or "WorldAsset");
@@ -127,10 +128,20 @@ internal static class LevelInspector
                         row["absolute_location"]=Flag(obj,"bAbsoluteLocation");
                         row["absolute_rotation"]=Flag(obj,"bAbsoluteRotation");
                         row["absolute_scale"]=Flag(obj,"bAbsoluteScale");
-                        if(obj is UStaticMeshComponent || obj.Properties.Any(p=>p.Name.Text=="StaticMesh"))
+                        if(meshKind!=null || obj is UStaticMeshComponent || obj.Properties.Any(p=>p.Name.Text=="StaticMesh"))
                         {
                             meshComponents++;
                             row["static_mesh"]=Reference(obj,"StaticMesh");
+                            row["mesh_kind"]=meshKind??"static_mesh_candidate";
+                            if(meshKind is "ism" or "hism" or "foliage")
+                            {
+                                row["instance_placement_resolved"]=false;
+                                row["instance_property_names"]=obj.Properties.Select(p=>p.Name.Text)
+                                    .Where(p=>p.Contains("Instance",StringComparison.OrdinalIgnoreCase) ||
+                                              p.Contains("Cluster",StringComparison.OrdinalIgnoreCase))
+                                    .Distinct().Order().ToArray();
+                                row["serialized_instance_count"]=Property<int>(obj,"InstanceCount",v=>v);
+                            }
                         }
                     }
                     if(stream)
@@ -166,7 +177,7 @@ internal static class LevelInspector
             caveats=new[]{
                 "Null means not explicitly decoded, not identity or zero.",
                 "Relative properties are not world transforms; template inheritance, attachments, absolute flags, streaming offsets and world origin must be resolved separately.",
-                "Instanced meshes and world partition cells are not traversed; export errors or unknown classes can hide actors.",
+                "Instance component candidates are identified; instance buffers, world partition cells and template inheritance are not resolved by this single-package inspector.",
                 "No geometry extraction, mesh export or automatic manifest generation."
             },
             export_types=types, records, errors
