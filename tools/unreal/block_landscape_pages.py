@@ -51,7 +51,7 @@ def build(samples_path,visibility_path,registration_path,world_dir,output,step,a
     selected=[p for p in (r["placements"] if all_primary else r["nearby"]) if p["classification"]=="primary_candidate" and p["status"]=="provisional_bounds"]
     require(bool(selected),"no primary landscape candidates")
     packages={p["package"] for p in selected}
-    for k in packages:require(template(levels[k],masks)==planned[k],"registration template changed: "+k)
+    for k in packages:require(encode(template(levels[k],masks))==encode(planned[k]),"registration template changed: "+k)
     index=load(world_dir/"index.json")
     require(index["schema"]=="ai3d.world-preview-pages.v1","invalid page library")
     require(not output.exists(),"output exists")
