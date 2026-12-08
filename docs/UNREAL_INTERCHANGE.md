@@ -242,3 +242,12 @@ tile and the Blender assembler requires --preview; strict full-grid behavior
 remains the default. No replacement terrain or hole filling. This is a
 diagnostic preview, not a playable zone; visibility, collision, source reuse
 rights and unresolved runtime offsets are still outstanding.
+
+### Large EQG compilation
+
+For a large already assembled Blender scene, use `ai3d eqemu export`
+with `--compiler-timeout 1800` to allow 30 minutes for EQGZI under Wine.
+The default remains 180 seconds; a timeout reports the final captured
+compiler output and does not publish a partial archive. Retrying export
+recreates OBJ sources but does not rebuild the native terrain or Blender scene.
+A longer timeout is not a guarantee of compiler scalability.

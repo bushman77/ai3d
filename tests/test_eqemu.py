@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zlib
 
 from ai3d.export.eqemu.archive import DIRECTORY_CRC, filename_crc, inspect_archive
@@ -77,3 +78,25 @@ class EQEmuTests(unittest.TestCase):
             self.assertEqual(report["status"], "source_only")
             again = subprocess.run(args, cwd=REPO, capture_output=True, text=True)
             self.assertNotEqual(again.returncode, 0)
+
+    def test_compiler_timeout_diagnostics(self):
+        from ai3d.export.eqemu.compiler import compile_zone
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            compiler = root / "compiler"
+            compiler.mkdir()
+            (compiler / "eqgzi.exe").touch()
+            (compiler / "gui").mkdir()
+            source = root / "source"
+            source.mkdir()
+            target = root / "ai3d_test.eqg"
+            exc = subprocess.TimeoutExpired("wine", 900, output=b"import progress", stderr=b"diagnostic")
+            with patch("ai3d.export.eqemu.compiler.subprocess.run", side_effect=exc) as run:
+                with self.assertRaisesRegex(RuntimeError, "exceeded 900 seconds") as error:
+                    compile_zone(source, target, "ai3d_test", compiler, timeout=900)
+                self.assertIn("import progress", str(error.exception))
+                self.assertIn("diagnostic", str(error.exception))
+                self.assertEqual(run.call_args.kwargs["timeout"], 900)
+            self.assertFalse(target.exists())
+            with self.assertRaises(ValueError):
+                compile_zone(source, target, "ai3d_test", compiler, timeout=0)
