@@ -698,3 +698,17 @@ A single manual origin translates the assembly without changing internal
 placements. Terrain registration, materials, runtime variants and collision are
 not resolved. Load with terrain_viewer.py --environment, turn terrain off and
 focus the environment to examine the assembly in isolation.
+
+## EQ-010D: provisional geographic block placement
+
+`python3 -m tools.unreal.world_block_preview catalog <blocks.json> <new-catalog.json> --terrain-origin-cm X Y Z --provisional --authorized`
+
+`python3 -m tools.unreal.world_block_preview render <catalog.json> <assembly.json> <zero-origin-preview.json> <new-preview.json> --provisional --authorized`
+
+Catalogs all standard block roots and links exact definition references. The
+preview reuses an existing unshifted assembly mesh library at matching block
+roots, subject to viewer budgets. It explicitly hypothesizes a shared primary
+terrain frame and identity assembly streaming transform. Missing root fields
+are preview defaults only for roots without template references. Unsupported
+roots are reported, not silently placed. Runtime activation and registration
+remain unverified. Viewer automatically loads supplied environment at startup.

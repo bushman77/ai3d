@@ -486,6 +486,7 @@ class Terrain3D {
   },{passive:false});
   this.observer=new ResizeObserver(()=>{this.draw();this.drawProfile();});this.observer.observe(this.cv);
   this.cv.addEventListener("webglcontextlost",e=>{e.preventDefault();this.status("WebGL context lost; reload the page to restore 3D.");this.lost=true;});
+  this.loadEnvironment(true);
  }
  status(s){this.el("status3d").textContent=s;}
  async json(url){const r=await fetch(url);if(!r.ok)throw Error(url+": "+r.statusText);return r.json();}
@@ -771,16 +772,17 @@ class Terrain3D {
    this.draw();
   }catch(e){if(gen===this.environmentGeneration)this.el("environmentStatus").textContent=String(e);}
  }
- async loadEnvironment(){
+ async loadEnvironment(quiet=false){
   const gen=++this.environmentGeneration;
   try{
    const data=await this.json("/environment");
    if(gen!==this.environmentGeneration||this.lost)return;
-   if(!data)throw Error("Restart viewer with --environment path/to/authorized-preview.json");
+   if(!data){if(quiet)return;throw Error("Restart viewer with --environment path/to/authorized-preview.json");}
    const label=data.placement_status==="manual_grounded_preview_not_source_placement"?
      "IMPORTED MESH · manual preview, not source placement":"Imported mesh · user-supplied placement (unverified)";
    const assembly=data.placement_status==="provisional_assembly_local_manual_origin_not_world";
-   this.installEnvironment(data,assembly?"ASSEMBLY-LOCAL PREVIEW · manual origin, not world placement":data.placement_status==="diagnostic_gallery_not_source_placement"?"DIAGNOSTIC GALLERY · not source placement":label);
+   const world=data.placement_status==="provisional_block_root_placement_streaming_unverified";
+   this.installEnvironment(data,world?"BLOCK ROOT PREVIEW · streaming registration unverified":assembly?"ASSEMBLY-LOCAL PREVIEW · manual origin, not world placement":data.placement_status==="diagnostic_gallery_not_source_placement"?"DIAGNOSTIC GALLERY · not source placement":label);
   }catch(e){if(gen===this.environmentGeneration)this.el("environmentStatus").textContent=String(e);}
  }
  focusEnvironment(){
