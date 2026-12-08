@@ -342,3 +342,18 @@ The audit's all-grid elevation range is shared by every tile. Source
 coordinates are relative native grid coordinates, not resolved runtime
 world positions. This is an inspection tool, not an automatic repair,
 visibility-mask reconstruction or proof of source reuse permission.
+
+## EQ-006E: interactive 3D terrain inspection
+
+Restart the same local viewer command. The WebGL2 viewport renders raw,
+independently sampled tile surfaces at their declared grid locations. Use
+whole-grid, selected-plus-neighbors or single-tile scope; orbit by dragging,
+pan with Shift-drag, zoom with the wheel, and set exaggeration to 1 for
+true vertical scale. Red/amber lines show both sides of discrepant seams
+and red connectors show sampled gaps. Selected outlines are yellow.
+The native edge profile below the viewport plots both original 1 m edge
+series on common axes and reports exact maximum and mean discrepancies.
+The 3D surface is decimated for interactive viewing and does not capture
+every narrow native feature; the original 2D slope overlay and sample
+inspector remain available. No correction or source changes are made.
+WebGL2 required for 3D; no CDN dependencies.

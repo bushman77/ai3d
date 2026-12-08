@@ -110,6 +110,22 @@ def image(field,n,size,mode,unit,spacing,lo,hi):
     return png_rgb(size,size,pix)
 
 
+def mesh_samples(field,n,step):
+    """Regular decimation with both true tile boundaries retained."""
+    require(type(step) is int and 1<=step<=256,"Invalid mesh sample step")
+    axis=list(range(0,n-1,step))+[n-1]
+    require(len(axis)<=257,"3D mesh exceeds per-tile display budget")
+    return axis,[field[y*n+x] for y in axis for x in axis]
+
+
+def edge_samples(field,n,side):
+    require(side in ("west","east","north","south"),"Unknown edge")
+    if side=="west": return [field[i*n] for i in range(n)]
+    if side=="east": return [field[i*n+n-1] for i in range(n)]
+    if side=="north": return list(field[:n])
+    return list(field[-n:])
+
+
 class Terrain:
     def __init__(self, manifest, audit, metadata=None):
         path=Path(manifest).resolve()
@@ -176,6 +192,28 @@ class Terrain:
             self.cache=(k,decode(raw,self.c,self.q))
         return self.cache[1]
 
+    def mesh(self,k,step):
+        axis,heights=mesh_samples(self.field(k),self.n,step)
+        return {"tile":list(k),"axis":axis,"heights":heights,"height_unit_m":self.unit,
+                "sample_spacing_m":self.spacing,"step":step}
+
+    def profile(self,k,side):
+        directions={"west":(-1,0,"east"),"east":(1,0,"west"),
+                    "north":(0,-1,"south"),"south":(0,1,"north")}
+        require(side in directions,"Unknown edge")
+        dx,dy,other=directions[side]
+        neighbor=(k[0]+dx,k[1]+dy)
+        require(neighbor in self.paths,"No adjacent tile on this edge")
+        # Copy only edge samples before loading the next tile.
+        a=edge_samples(self.field(k),self.n,side)
+        b=edge_samples(self.field(neighbor),self.n,other)
+        factor=self.unit/128
+        return {"tile":list(k),"neighbor":list(neighbor),"side":side,
+                "spacing_m":self.spacing,"a_m":[(v-32768)*factor for v in a],
+                "b_m":[(v-32768)*factor for v in b],
+                "max_abs_m":max(abs(x-y)*factor for x,y in zip(a,b)),
+                "mean_abs_m":sum(abs(x-y)*factor for x,y in zip(a,b))/len(a)}
+
     def sample(self,k,x,y):
         require(0<=x<self.n and 0<=y<self.n,"Sample outside tile")
         f=self.field(k)
@@ -190,6 +228,7 @@ class Terrain:
 
 def serve(terrain,port):
     html=Path(__file__).with_name("terrain_viewer.html").read_bytes()
+    js=Path(__file__).with_name("terrain_viewer_3d.js").read_bytes()
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             # Local only; reject foreign Host headers (DNS rebinding).
@@ -214,15 +253,21 @@ def serve(terrain,port):
                     send(json.dumps(obj).encode(),"application/json")
                 if url.path=="/":
                     send(html,"text/html; charset=utf-8")
+                elif url.path=="/terrain_viewer_3d.js":
+                    send(js,"text/javascript; charset=utf-8")
                 elif url.path=="/info":
                     send_json(terrain.info)
-                elif url.path in ("/tile","/sample","/metadata"):
+                elif url.path in ("/tile","/sample","/metadata","/mesh","/profile"):
                     key=(int(one("x")),int(one("y")))
                     require(key in terrain.paths,"Unknown tile")
                     if url.path=="/tile":
                         size=terrain.n if one("resolution")=="native" else min(THUMB,terrain.n)
                         send(image(terrain.field(key),terrain.n,size,one("mode"),terrain.unit,
                                    terrain.spacing,terrain.lo,terrain.hi),"image/png")
+                    elif url.path=="/mesh":
+                        send_json(terrain.mesh(key,int(one("step"))))
+                    elif url.path=="/profile":
+                        send_json(terrain.profile(key,one("side")))
                     elif url.path=="/sample":
                         send_json(terrain.sample(key,int(one("sx")),int(one("sy"))))
                     else:

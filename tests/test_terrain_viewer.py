@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import zlib
-from tools.unreal.terrain_viewer import decode, image, Terrain
+from tools.unreal.terrain_viewer import decode, image, Terrain, mesh_samples, edge_samples
 
 
 def fixture(c=2,q=3):
@@ -54,3 +54,27 @@ class TerrainViewerTests(unittest.TestCase):
             t.cache=None
             with self.assertRaisesRegex(ValueError,"hash differs"):
                 t.field((0,0))
+
+    def test_mesh_and_edges(self):
+        f=decode(fixture(),2,3)
+        axis,h=mesh_samples(f,7,4)
+        self.assertEqual(axis,[0,4,6])
+        self.assertEqual(h,[32768+x+10*y for y in axis for x in axis])
+        self.assertEqual(edge_samples(f,7,"east"),[32774+10*y for y in range(7)])
+        self.assertEqual(edge_samples(f,7,"south"),[32828+x for x in range(7)])
+        with self.assertRaises(ValueError):
+            mesh_samples(f,7,0)
+
+    def test_profile_keeps_both_edges(self):
+        t=Terrain.__new__(Terrain)
+        t.n=7;t.unit=1;t.spacing=1
+        f=decode(fixture(),2,3)
+        t.paths={(0,0):None,(1,0):None}
+        t.field=lambda k:f
+        p=t.profile((0,0),"east")
+        self.assertEqual(p["max_abs_m"],6/128)
+        self.assertEqual(p["a_m"][0],6/128)
+        self.assertEqual(p["b_m"][0],0)
+        self.assertEqual(len(p["a_m"]),7)
+        with self.assertRaises(ValueError):
+            t.profile((0,0),"west")

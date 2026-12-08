@@ -22,10 +22,28 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;color:#c
 #readout{min-height:45px;font:13px/1.6 monospace}details{margin-top:12px;border-top:1px solid #384450;padding-top:8px}summary{cursor:pointer}
 #gradient{height:12px;border-radius:3px;margin-top:12px}#range{display:flex;justify-content:space-between;gap:8px;font-size:12px}
 #error{color:#ff9995;margin:0 16px;white-space:pre-wrap}
+#scene3d{margin:16px 16px 0}#terrain3d{width:100%;height:min(60vh,640px);min-height:320px;touch-action:none;cursor:grab;background:#0b1219;border:1px solid #384450}
+#terrain3d:active{cursor:grabbing}#edgeplot{width:100%;height:180px;background:#0b1219;border:1px solid #384450}
+#scene3d:fullscreen{overflow:auto;background:#19232d}#scene3d:fullscreen #terrain3d{height:75vh}
 @media(max-width:850px){main{grid-template-columns:1fr}}
 </style>
 <header><h1>AI3D / Terrain diagnostics</h1><span class="muted" id="summary">Loading…</span></header>
 <div id="error" role="alert"></div>
+<section id="scene3d"><h2>Interactive 3D terrain</h2>
+<div class="toolbar">
+<label>Scope <select id="scope3d"><option value="world">Whole grid</option><option value="near">Selected + neighbors</option><option value="single">Selected tile</option></select></label>
+<label>Detail <select id="detail3d"><option value="normal">Normal</option><option value="high">High</option></select></label>
+<label>Vertical exaggeration <input id="height3d" type="range" min="1" max="12" step=".5" value="3"><span id="heightlabel">3×</span></label>
+<label><input type="checkbox" id="seams3d" checked> Mismatched edges</label>
+<button id="reset3d">Reset camera</button><button id="full3d">Fullscreen</button>
+<span class="muted" id="status3d">Loading…</span></div>
+<canvas id="terrain3d" aria-label="Interactive three-dimensional terrain"></canvas>
+<small>Drag to orbit · Shift-drag to pan · Wheel to zoom · Select a tile below. Red = major edge mismatch, amber = small mismatch, yellow = selected tile outline. Raw elevations; no stitching or smoothing. Vertical exaggeration is visual only.</small>
+<details open><summary>Native edge comparison (selected tile)</summary>
+<div class="toolbar"><label>Adjacent edge <select id="edge3d"></select></label><span id="edgeStats" class="muted"></span></div>
+<canvas id="edgeplot" aria-label="Overlaid native elevation profiles"></canvas>
+<small>Blue = selected tile · Orange = adjacent tile · same elevation axis and sample order.</small>
+</details></section>
 <main>
 <section><h2>World overview</h2>
 <div class="toolbar"><label>Overlay <select id="mode"><option value="elevation">Elevation</option><option value="slope">Slope / steep jumps</option></select></label>
@@ -44,6 +62,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;color:#c
 <details><summary>Suspect tile candidate orientations and edge matches</summary><pre id="candidates"></pre></details>
 </section>
 </main>
+<script src="/terrain_viewer_3d.js"></script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
@@ -105,6 +124,7 @@ function resize(){
 }
 async function select(t){
  selected=t;const gen=++detailGeneration;sampleGeneration++;
+ window.terrain3d?.select(t);
  detailImage?.close();detailImage=null;
  const cv=$("detail");cv.width=cv.height=info.samples;
  $("readout").textContent="Click a sample to inspect elevation and slope.";
@@ -148,6 +168,7 @@ async function init(){
    if(gen===sampleGeneration)$("readout").textContent="Sample "+s.sample.join(", ")+" | grid "+s.grid_m.join(", ")+" m | elevation "+number(s.elevation_m)+" m | max local rise/run "+number(s.max_local_rise_run)+" | encoded "+s.encoded;
   }catch(e){error(e);}
  };
+ try{window.terrain3d=new Terrain3D(info);}catch(e){$("status3d").textContent=String(e);}
  await select(info.tiles.find(t=>key(t.x,t.y)===key(...info.summary.suspect))||info.tiles[0]);
  await overview();
 }
