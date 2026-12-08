@@ -587,3 +587,16 @@ TransformData members; missing or empty buffers, invalid transforms and failed
 packages remain explicit. Reports parser-derived local transforms, not raw
 matrix equivalence, template inheritance, attachment or world placement.
 Exit 3 indicates unresolved probes. Optional final mappings.usmap.
+
+## EQ-008A: geographic coverage discovery beyond the original grid
+
+    python3 -m tools.unreal.terrain_coverage native_landscapes.json environment007a.json new_coverage.json --paths new_paths.txt --authorized
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- inspect-landscape-packages /path/to/authorized/paks GAME_UE5_2 new_paths.txt new_landscapes.json --authorized
+
+The first command compares existing exact package reports without reopening
+containers. It retains VistaTiles and other terrain candidates and distinguishes
+native components from mesh and name-only candidates. The second reads only
+selected paths; it records section metadata without assigning fabricated grid
+coordinates. Its separate schema is intentionally not accepted by the existing
+rectangular heightmap audit. Additional coverage, overlap, scale, and source
+registration must be verified before decoding/combining the new terrain.

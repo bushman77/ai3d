@@ -53,7 +53,7 @@ try
         return HeightmapAudit.Run(args);
     if (args.Length == 1 && args[0] == "test-heightmap-audit")
         return HeightmapAudit.SelfTest();
-    if (args.Length > 0 && args[0] == "inspect-landscapes")
+    if (args.Length > 0 && (args[0] == "inspect-landscapes" || args[0] == "inspect-landscape-packages"))
         return LandscapeInspector.Run(args);
     if (args.Length == 1 && args[0] == "test-heightfield")
         return Heightfield.SelfTest();
