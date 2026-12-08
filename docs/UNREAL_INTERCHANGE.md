@@ -264,3 +264,27 @@ modes remain on EQGZI. Supports optional white vertex lighting. Binary
 layouts checked against xackery/eqgzi v1.9.3 src/geo.h, src/ter.h,
 src/util.cpp and src/zon.h. EQ Sage and game-client compatibility need
 runtime verification. Test with `python3 -m unittest discover -s tests -p test_eqemu_native.py`.
+
+## EQ-006A: indexed sequential grid export
+
+    python3 -m ai3d eqemu grid-export --manifest /path/to/authorized/manifest.json --zone terrain006a --work-dir /path/to/checkpoints --white-lighting --authorized
+
+Use `--preview` only for manifests with explicitly excluded tiles. The new
+Linux path consumes the existing AI3D GLB grid directly, one tile at a time.
+It preserves the source index buffer, applies translation and the existing EQ
+coordinate transform, flips glTF V to match the Blender UV convention, and
+validates sampled mesh boundaries. Each tile is checkpointed by SHA-256 of
+source bytes, placement and settings; reused checkpoints are verified by
+file lengths and SHA-256. A lock prevents concurrent use of the work directory.
+Final EQGT vertex and index buffers are streamed to temporary files; PFS
+compression and decompressed verification use 8 KiB blocks. No full Blender
+scene, OBJ, Wine or full-archive decompression is required. The report includes
+peak process RSS (Linux), timing, tile counts and exclusions. Keep checkpoints
+for resume; use a new zone name for another completed output. This stage is
+restricted to translation-only, indexed AI3D GLBs and checkerboard material.
+The existing 512 MiB archive payload ceiling and per-tile budgets remain.
+Native extraction and full-resolution heightfield stitching still need their
+own bounded-memory implementation. Client compatibility and reuse rights
+are not established by successful conversion.
+
+    python3 -m unittest discover -s tests -p test_eqemu_grid_stream.py

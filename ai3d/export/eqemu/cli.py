@@ -36,6 +36,15 @@ def main(argv=None):
     export.add_argument("--wine", default="wine")
     export.add_argument("--source-only", action="store_true")
     export.add_argument("--output-root", type=Path, default=REPO_ROOT / "outputs" / "eqemu")
+    grid = sub.add_parser("grid-export", help="Stream indexed AI3D terrain GLB tiles directly to EQG")
+    grid.add_argument("--manifest", type=Path, required=True)
+    grid.add_argument("--zone", required=True)
+    grid.add_argument("--work-dir", type=Path, required=True, help="Persistent tile checkpoints")
+    grid.add_argument("--output-root", type=Path, default=REPO_ROOT / "outputs" / "eqemu")
+    grid.add_argument("--scale", type=float, default=2.0)
+    grid.add_argument("--preview", action="store_true", help="Explicitly permit declared excluded tiles")
+    grid.add_argument("--white-lighting", action="store_true")
+    grid.add_argument("--authorized", action="store_true", required=True, help="Assert rights to convert input assets")
     light = sub.add_parser("light", help="Create a separate white vertex-lit EQ Sage preview archive")
     light.add_argument("archive", type=Path)
     light.add_argument("--zone", required=True)
@@ -49,6 +58,12 @@ def main(argv=None):
     inspect.add_argument("--zone", help="Also require matching TER and ZON signatures")
     options = parser.parse_args(argv)
     try:
+        if options.command == "grid-export":
+            from .grid_stream import convert_grid
+            report = convert_grid(options.manifest, options.output_root, options.zone, options.work_dir,
+                                  scale=options.scale, preview=options.preview, white=options.white_lighting)
+            print(json.dumps(report, indent=2))
+            return 0
         if options.command == "light":
             from .lighting import white_light_archive
             print(json.dumps(white_light_archive(options.archive.expanduser(), options.output.expanduser(), zone_name(options.zone)), indent=2))
