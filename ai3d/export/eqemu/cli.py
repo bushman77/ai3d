@@ -1,0 +1,62 @@
+"""EQ zone commands; independent of Blender and inference for the first milestone."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import zlib
+
+from ai3d.config import REPO_ROOT
+from .archive import inspect_archive
+from .compiler import compile_zone
+from .generate import generate_sources, zone_name
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="ai3d eqemu")
+    sub = parser.add_subparsers(dest="command", required=True)
+    generate = sub.add_parser("generate", help="Generate an original checkerboard zone")
+    generate.add_argument("--zone", required=True)
+    generate.add_argument("--width", type=float, default=100, help="Width in EQ coordinate units")
+    generate.add_argument("--length", type=float, default=100, help="Length in EQ coordinate units")
+    generate.add_argument("--compiler", default=os.environ.get("AI3D_EQGZI", "~/opt/eqemu-tools/eqgzi"))
+    generate.add_argument("--wine", default="wine")
+    generate.add_argument("--source-only", action="store_true")
+    generate.add_argument("--output-root", type=Path, default=REPO_ROOT / "outputs" / "eqemu")
+    inspect = sub.add_parser("inspect", help="Validate and list PFS archive entries")
+    inspect.add_argument("archive", type=Path)
+    inspect.add_argument("--zone", help="Also require matching TER and ZON signatures")
+    options = parser.parse_args(argv)
+    try:
+        if options.command == "inspect":
+            zone = zone_name(options.zone) if options.zone else None
+            print(json.dumps(inspect_archive(options.archive.expanduser(), zone), indent=2))
+            return 0
+        zone = zone_name(options.zone)
+        root = options.output_root.expanduser().resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        target = root / zone
+        if target.exists() or target.is_symlink():
+            raise ValueError("Output already exists: " + str(target))
+        with tempfile.TemporaryDirectory(prefix=".eqemu-", dir=root) as temp:
+            stage = Path(temp) / "zone"
+            stage.mkdir()
+            source = generate_sources(stage / "source", zone, options.width, options.length)
+            report = {"zone": zone, "width_eq_units": options.width,
+                      "length_eq_units": options.length, "triangles": 2,
+                      "status": "source_only"}
+            if not options.source_only:
+                info = compile_zone(source, stage / f"{zone}.eqg", zone,
+                                    options.compiler, options.wine)
+                info["archive"] = f"{zone}.eqg"
+                report.update(status="archive_validated", archive=info)
+            (stage / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+            if target.exists() or target.is_symlink():
+                raise ValueError("Output already exists: " + str(target))
+            stage.rename(target)
+        print("EQEmulator zone output:", target)
+        print(json.dumps(report, indent=2))
+        return 0
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, zlib.error) as exc:
+        parser.exit(1, f"eqemu: {exc}\n")
