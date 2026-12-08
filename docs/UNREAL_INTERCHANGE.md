@@ -159,3 +159,19 @@ cooked mip decoding, atlas offset derivation, visibility masks, XY offsets,
 world transforms, cross-component stitching and EQG output are not implemented.
 Reference: https://dev.epicgames.com/documentation/unreal-engine/landscape-technical-guide-in-unreal-engine
 Use authorized sources only; no asset extraction or license assertion inferred.
+
+## EQ-005B: heightmap metadata compatibility and synthetic shared-edge tests
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- test-heightmap-audit
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- audit-heightmaps /path/to/authorized/paks GAME_UE5_2 /path/to/native_landscapes.json /new/path/heightmap_audit.json
+
+Consumes EQ-005A output. Resolves nested texture exports in their owning level,
+reports pixel format, platform dimensions, stored mip count/first mip, checks
+component atlas rectangles against the stored dimensions and flags overlap.
+Reports serialized root/component transforms and weightmap layer allocations;
+visibility-name candidates are not resolved masks. No bulk payload explicitly
+read, no source elevation samples written or compared. The original synthetic
+fixture tests exact raw 16-bit shared edges along both axes and detects a
+single altered sample. Mip metadata compatibility is not proof of decoded
+pixels, world placement, source seam continuity or reuse rights. Exit 3 means
+review required; JSON retained. Optional final argument: matching local usmap.

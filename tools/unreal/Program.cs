@@ -5,6 +5,10 @@ using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 
 try
 {
+    if (args.Length > 0 && args[0] == "audit-heightmaps")
+        return HeightmapAudit.Run(args);
+    if (args.Length == 1 && args[0] == "test-heightmap-audit")
+        return HeightmapAudit.SelfTest();
     if (args.Length > 0 && args[0] == "inspect-landscapes")
         return LandscapeInspector.Run(args);
     if (args.Length == 1 && args[0] == "test-heightfield")
@@ -65,7 +69,7 @@ try
     }
     else
     {
-        Console.Error.WriteLine("Usage: inspect-landscapes (see docs/UNREAL_INTERCHANGE.md) | test-heightfield | audit-grid-topology (see docs/UNREAL_INTERCHANGE.md) | audit-grid-meshes (see docs/UNREAL_INTERCHANGE.md) | inspect-grid (see docs/UNREAL_INTERCHANGE.md) | inspect-level <paks-dir> <EGame> <level.umap> <report.json> [mappings.usmap] | fixture <out.glb> | grid-fixture <new-directory> | export <paks-dir> <EGame> <asset-path> <out.glb> --authorized");
+        Console.Error.WriteLine("Usage: audit-heightmaps (see docs/UNREAL_INTERCHANGE.md) | test-heightmap-audit | inspect-landscapes (see docs/UNREAL_INTERCHANGE.md) | test-heightfield | audit-grid-topology (see docs/UNREAL_INTERCHANGE.md) | audit-grid-meshes (see docs/UNREAL_INTERCHANGE.md) | inspect-grid (see docs/UNREAL_INTERCHANGE.md) | inspect-level <paks-dir> <EGame> <level.umap> <report.json> [mappings.usmap] | fixture <out.glb> | grid-fixture <new-directory> | export <paks-dir> <EGame> <asset-path> <out.glb> --authorized");
         return 2;
     }
     return 0;

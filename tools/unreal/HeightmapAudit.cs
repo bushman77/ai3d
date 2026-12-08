@@ -1,0 +1,213 @@
+using System.Text.Json;
+using CUE4Parse.FileProvider;
+using CUE4Parse.MappingsProvider.Usmap;
+using CUE4Parse.UE4.Assets.Exports;
+using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Assets.Exports.Component.Landscape;
+using CUE4Parse.UE4.Objects.Core.Math;
+using CUE4Parse.UE4.Objects.UObject;
+using CUE4Parse.UE4.Versions;
+
+internal static class HeightmapAudit
+{
+    private sealed record AtlasRect(int X,int Y,int Size);
+    private static AtlasRect Rectangle(int width,int height,double[] bias,int q,int sections)
+    {
+        if(width<=0||height<=0||q<1||q>255||(q&(q+1))!=0||sections is not (1 or 2)||
+           bias.Length!=4||bias.Any(v=>!double.IsFinite(v)))
+            throw new InvalidDataException("Invalid atlas metadata");
+        if(Math.Abs(bias[0]*width-1)>1e-5||Math.Abs(bias[1]*height-1)>1e-5)
+            throw new InvalidDataException("Atlas scale does not match mip dimensions");
+        double x=bias[2]*width,y=bias[3]*height;
+        if(x<0||y<0||x>width||y>height||Math.Abs(x-Math.Round(x))>1e-4||Math.Abs(y-Math.Round(y))>1e-4)
+            throw new InvalidDataException("Nonintegral or invalid atlas offsets");
+        int ix=(int)Math.Round(x),iy=(int)Math.Round(y),size=(q+1)*sections;
+        if((long)ix+size>width||(long)iy+size>height)throw new InvalidDataException("Component exceeds atlas");
+        return new(ix,iy,size);
+    }
+    private static bool Overlap(AtlasRect a,AtlasRect b)=>
+        a.X<b.X+b.Size&&b.X<a.X+a.Size&&a.Y<b.Y+b.Size&&b.Y<a.Y+a.Size;
+    private static (int Samples,int Mismatches,int MaxDifference) Edge(ushort[,] a,ushort[,] b,bool alongX)
+    {
+        int n=a.GetLength(0);
+        if(n<2||a.GetLength(1)!=n||b.GetLength(0)!=n||b.GetLength(1)!=n)
+            throw new InvalidDataException("Mismatched heightfield dimensions");
+        int mismatches=0,max=0;
+        for(int i=0;i<n;i++)
+        {
+            int d=alongX?Math.Abs(a[i,n-1]-b[i,0]):Math.Abs(a[n-1,i]-b[0,i]);
+            if(d!=0)mismatches++;
+            max=Math.Max(max,d);
+        }
+        return(n,mismatches,max);
+    }
+    private static object? Property<T>(UObject o,string name,Func<T,object?> format)
+    {
+        if(!o.Properties.Any(p=>p.Name.Text==name))return null;
+        return o.TryGetValue<T>(out var value,name)
+            ?new{serialized=true,decoded=true,value=format(value)}
+            :new{serialized=true,decoded=false,value=(object?)null};
+    }
+    private static object? Ref(FPackageIndex? p)=>p is null||p.IsNull?null:new{index=p.Index,path=p.ResolvedObject?.GetPathName()};
+    private static object Transform(UObject o)=>new{
+        path=o.GetPathName(),template=o.Template?.GetPathName(),
+        relative_location_cm=Property<FVector>(o,"RelativeLocation",v=>new double[]{v.X,v.Y,v.Z}),
+        relative_rotation_deg=Property<FRotator>(o,"RelativeRotation",v=>new{pitch=v.Pitch,yaw=v.Yaw,roll=v.Roll}),
+        relative_scale=Property<FVector>(o,"RelativeScale3D",v=>new double[]{v.X,v.Y,v.Z}),
+        attach_parent=Property<FPackageIndex>(o,"AttachParent",Ref),
+        absolute_location=Property<bool>(o,"bAbsoluteLocation",v=>v),
+        absolute_rotation=Property<bool>(o,"bAbsoluteRotation",v=>v),
+        absolute_scale=Property<bool>(o,"bAbsoluteScale",v=>v)
+    };
+    private static string ReferencePath(JsonElement record,string key)=>
+        record.GetProperty(key).GetProperty("value").GetProperty("path").GetString()
+        ??throw new InvalidDataException("Missing reference path");
+    private static int RequiredInt(JsonElement record,string key)
+    {
+        var p=record.GetProperty(key);
+        if(p.GetProperty("decoded").GetBoolean()!=true)throw new InvalidDataException("Undecoded "+key);
+        return p.GetProperty("value").GetInt32();
+    }
+    private sealed record TextureInfo(int Width,int Height,string Format,int FirstMip,int MipCount,bool FullSizeMip);
+    private static TextureInfo Describe(UTexture2D t)
+    {
+        var p=t.PlatformData;
+        return new(p.SizeX,p.SizeY,t.Format.ToString(),p.FirstMipToSerialize,p.Mips.Length,
+            p.FirstMipToSerialize==0&&p.Mips.Length>0&&p.Mips[0].SizeX==p.SizeX&&p.Mips[0].SizeY==p.SizeY);
+    }
+    public static int Run(string[] args)
+    {
+        if(args.Length is not(5 or 6))throw new ArgumentException("audit-heightmaps <paks> <EGame> <native_landscapes.json> <new-report.json> [mappings.usmap]");
+        if(!Directory.Exists(args[1]))throw new DirectoryNotFoundException(args[1]);
+        if(!Enum.TryParse<EGame>(args[2],out var game)||!Enum.IsDefined(game))throw new ArgumentException("Unknown engine profile");
+        if(!args[4].EndsWith(".json",StringComparison.OrdinalIgnoreCase)||File.Exists(args[4]))throw new ArgumentException("Expected new report.json");
+        if(args.Length==6&&!File.Exists(args[5]))throw new FileNotFoundException("Mappings missing",args[5]);
+        using var input=JsonDocument.Parse(File.ReadAllText(args[3]));
+        var source=input.RootElement;
+        if(source.GetProperty("schema").GetString()!="ai3d.unreal-landscape-inspection.v1"||
+           source.GetProperty("engine").GetString()!=game.ToString()||
+           source.GetProperty("summary").GetProperty("status").GetString()!="native_component_references_found")
+            throw new InvalidDataException("Expected complete EQ-005A report for selected engine");
+        int width=source.GetProperty("width").GetInt32(),height=source.GetProperty("height").GetInt32();
+        var levels=source.GetProperty("levels").EnumerateArray().ToArray();
+        if(width<1||height<1||(long)width*height>4096||levels.Length!=width*height)throw new InvalidDataException("Incomplete grid");
+        var coords=new HashSet<(int,int)>();
+        foreach(var l in levels)
+        {
+            int x=l.GetProperty("x").GetInt32(),y=l.GetProperty("y").GetInt32();
+            if(x<0||x>=width||y<0||y>=height||!coords.Add((x,y))||!l.GetProperty("complete").GetBoolean())throw new InvalidDataException("Invalid level row");
+        }
+        using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));
+        if(args.Length==6)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[5]);
+        provider.Initialize();provider.Mount();
+        var rows=new List<object>();
+        var textures=new Dictionary<string,TextureInfo>(StringComparer.Ordinal);
+        int total=0,rectOk=0,roots=0,layerRecords=0,visibilityCandidates=0,failed=0,overlapPairs=0;
+        foreach(var l in levels)
+        {
+            int x=l.GetProperty("x").GetInt32(),y=l.GetProperty("y").GetInt32();
+            var path=l.GetProperty("package").GetString()!;
+            var errors=new List<string>();var components=new List<object>();var rootRows=new List<object>();
+            var rectangles=new Dictionary<string,List<AtlasRect>>();
+            var records=l.GetProperty("records").EnumerateArray().ToArray();
+            var expected=records.Where(r=>r.GetProperty("class").GetString()=="LandscapeComponent").ToArray();
+            total+=expected.Length;
+            try
+            {
+                var package=provider.LoadPackage(path);
+                // All references are looked up in the owning level, including
+                // nested texture exports, without constructing filenames.
+                var objects=package.GetExports().ToDictionary(o=>o.GetPathName(),StringComparer.Ordinal);
+                foreach(var actor in records.Where(r=>r.TryGetProperty("root_component",out _)))
+                {
+                    try
+                    {
+                        string rootPath=ReferencePath(actor,"root_component");
+                        var root=objects[rootPath];
+                        rootRows.Add(Transform(root));roots++;
+                    }
+                    catch(Exception e){errors.Add("Root: "+e.Message);}
+                }
+                foreach(var r in expected)
+                {
+                    try
+                    {
+                        string componentPath=r.GetProperty("path").GetString()!;
+                        string texturePath=ReferencePath(r,"heightmap_texture");
+                        var component=(ULandscapeComponent)objects[componentPath];
+                        if(!textures.TryGetValue(texturePath,out var tex))
+                        {
+                            var texture=objects.TryGetValue(texturePath,out var local)?local as UTexture2D:
+                                provider.LoadPackageObject(texturePath) as UTexture2D;
+                            if(texture is null)throw new InvalidDataException("Reference is not Texture2D");
+                            tex=Describe(texture);textures.Add(texturePath,tex);
+                        }
+                        int q=RequiredInt(r,"subsection_size_quads"),n=RequiredInt(r,"num_subsections");
+                        if(RequiredInt(r,"component_size_quads")!=q*n)throw new InvalidDataException("Component size mismatch");
+                        var bias=r.GetProperty("heightmap_scale_bias").GetProperty("value").EnumerateArray().Select(v=>v.GetDouble()).ToArray();
+                        var rect=Rectangle(tex.Width,tex.Height,bias,q,n);
+                        if(!rectangles.TryGetValue(texturePath,out var list)){list=[];rectangles.Add(texturePath,list);}
+                        int overlaps=list.Count(other=>Overlap(rect,other));overlapPairs+=overlaps;list.Add(rect);
+                        if(overlaps==0)rectOk++;
+                        var allocations=component.GetWeightmapLayerAllocations();
+                        var layers=allocations.Select(a=>new{
+                            name=a.GetLayerName(),reference=Ref(a.LayerInfo),texture_index=a.WeightmapTextureIndex,channel=a.WeightmapTextureChannel
+                        }).ToArray();
+                        if(layers.Length>0)layerRecords++;
+                        int candidates=layers.Count(a=>a.name.Contains("Visibility",StringComparison.OrdinalIgnoreCase));
+                        visibilityCandidates+=candidates;
+                        components.Add(new{component=componentPath,heightmap=texturePath,atlas_rectangle=rect,
+                            overlap_with_prior_rectangles=overlaps,transform=Transform(component),layer_allocations=layers,
+                            visibility_name_candidates=candidates});
+                    }
+                    catch(Exception e){errors.Add(r.GetProperty("path").GetString()+": "+e.Message);}
+                }
+            }
+            catch(Exception e){errors.Add("Package: "+e.Message);}
+            if(errors.Count>0||expected.Length!=l.GetProperty("landscape_components").GetInt32())failed++;
+            rows.Add(new{x,y,package=path,expected_components=expected.Length,roots=rootRows,components,errors});
+            Console.WriteLine($"[{x},{y}] components={components.Count}/{expected.Length}, roots={rootRows.Count}, errors={errors.Count}");
+        }
+        int suitable=textures.Values.Count(t=>t.Format=="PF_B8G8R8A8"&&t.FullSizeMip);
+        var summary=new{status=failed==0&&total>0&&rectOk==total&&textures.Count>0&&suitable==textures.Count&&roots==levels.Length?
+            "heightmap_metadata_compatible":"heightmap_metadata_review_required",
+            levels=levels.Length,levels_with_errors=failed,components=total,atlas_rectangles_nonoverlapping_with_prior=rectOk,
+            atlas_overlap_pairs=overlapPairs,unique_heightmap_textures=textures.Count,bgra8_full_size_mip_textures=suitable,
+            root_transforms_reported=roots,components_with_layer_allocations=layerRecords,visibility_name_candidates=visibilityCandidates,
+            mounted_containers=provider.MountedVfs.Count,height_data_decoded=false,shared_heights_validated=false,visibility_resolved=false,placement_resolved=false};
+        var report=new{schema="ai3d.heightmap-metadata-audit.v1",engine=game.ToString(),source_report=args[3],summary,
+            caveats=new[]{"Mip metadata does not prove bulk payload availability or linear layout; no bulk data explicitly read.",
+                "Atlas bounds and overlap checks are per owning level; pixel values and shared component heights remain untested on source.",
+                "Visibility-name matches are candidates, not verified visibility masks. Root transforms are serialized local properties only."},
+            textures=textures.Select(kv=>new{path=kv.Key,metadata=kv.Value}),levels=rows};
+        var options=new JsonSerializerOptions{WriteIndented=true,PropertyNamingPolicy=JsonNamingPolicy.SnakeCaseLower};
+        using(var output=new FileStream(args[4],FileMode.CreateNew,FileAccess.Write))JsonSerializer.Serialize(output,report,options);
+        Console.WriteLine(JsonSerializer.Serialize(summary,options));Console.WriteLine($"Report: {args[4]}");
+        return summary.status=="heightmap_metadata_compatible"?0:3;
+    }
+    public static int SelfTest()
+    {
+        var a=Rectangle(16,16,[1.0/16,1.0/16,0.25,0.5],3,1);
+        if(a!=new AtlasRect(4,8,4))throw new Exception("Atlas offset");
+        if(Overlap(a,new(8,8,4))||!Overlap(a,new(7,8,4)))throw new Exception("Overlap");
+        try{Rectangle(16,16,[1.0/16,1.0/16,0.9,0],3,1);throw new Exception("Invalid offset accepted");}catch(InvalidDataException){}
+        try{Rectangle(16,16,[1.0/8,1.0/16,0,0],3,1);throw new Exception("Invalid scale accepted");}catch(InvalidDataException){}
+        // Two original decoded heightfields, one shared edge on each axis.
+        ushort[,] Field(int ox,int oy)
+        {
+            var pixels=new byte[4*4*4];
+            for(int y=0;y<4;y++)for(int x=0;x<4;x++)
+            {
+                int v=32768+ox+x+10*(oy+y),i=(y*4+x)*4;
+                pixels[i+1]=(byte)(v&255);pixels[i+2]=(byte)(v>>8);
+            }
+            return Heightfield.Decode(pixels,4,4,0,0,3,1);
+        }
+        var f=Field(0,0);var east=Field(3,0);var south=Field(0,3);
+        if(Edge(f,east,true)!=(4,0,0)||Edge(f,south,false)!=(4,0,0))throw new Exception("Shared edge");
+        east[2,0]+=7;
+        if(Edge(f,east,true)!=(4,1,7))throw new Exception("Mismatch");
+        Console.WriteLine("Heightmap audit self-test: 6 checks passed");
+        return 0;
+    }
+}
