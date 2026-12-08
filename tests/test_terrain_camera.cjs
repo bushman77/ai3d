@@ -106,3 +106,15 @@ test("shared grid axes and interpolated seam corrections are identical on either
  close(cam.normalize.gridDelta(grid,10,0),10);
  close(cam.normalize.gridDelta(grid,20,10),30);
 });
+
+test("environment fixture uses one valid reusable mesh and six anchors",()=>{
+ const e=require("../tools/unreal/terrain_viewer_3d.js").environment;
+ const s=e.fixtureSamples(1016,1);
+ const p=s.map(v=>({grid_m:[v.sx,v.sy],elevation_m:42}));
+ const d=e.fixture(s,p);
+ assert.equal(d.meshes.length,1);assert.equal(d.placements.length,6);
+ assert.equal(d.placements[0].position_m[2],39);
+ assert.ok(d.meshes[0].indices.every(i=>i<d.meshes[0].positions.length/3));
+ assert.throws(()=>e.validate({...d,placements:[{...d.placements[0],rotation_xyzw:[0,0,0,2]}]}));
+ assert.throws(()=>e.validate({...d,placements:[{...d.placements[0],mesh:"missing"}]}));
+});

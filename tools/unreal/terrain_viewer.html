@@ -70,6 +70,14 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;color:#c
 <small>Interior pass scans every native sample in the normalization scope, not just visible tiles. It locally averages steep regions and preserves exact tile edges; real cliffs may also be affected.</small>
 <div class="muted" id="normalStatus" aria-live="polite">Good edges anchor vertical alignment. Large ambiguous seams remain unresolved. Before = current manual edits.</div>
 </details>
+<div class="toolbar">
+<label><input type="checkbox" id="terrainVisible" checked> Terrain surface</label>
+<label><input type="checkbox" id="environmentVisible" checked> Environmental geometry</label>
+<button id="fixture3d">Show original hoodoo test</button>
+<button id="environmentLoad">Load supplied environment</button>
+<button id="environmentClear">Clear environment</button>
+<span class="muted" id="environmentStatus">No environmental layer loaded. Test geometry is original, not extracted game geometry.</span>
+</div>
 <canvas id="terrain3d" aria-label="Interactive three-dimensional terrain"></canvas>
 <small>Click a tile to select it · Left drag to pan · Ctrl + left drag to orbit around the terrain under the cursor · Middle/right drag also pans · Wheel to zoom at cursor · Select a tile below. Red = major edge mismatch, amber = small mismatch, yellow = selected tile outline. Temporary Z offsets and optional localized edge blending; original source unchanged. Gray seams = native check pending. Vertical exaggeration is visual only.</small>
 <details open><summary>Native edge comparison (selected tile)</summary>

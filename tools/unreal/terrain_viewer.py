@@ -327,7 +327,14 @@ class Terrain:
                                            for dx,dy in offsets),default=0)}
 
 
-def serve(terrain,port):
+def serve(terrain,port,environment=None):
+    environment_data=None
+    if environment is not None:
+        path=Path(environment)
+        require(path.is_file() and path.stat().st_size<=16*1024*1024,"Environment JSON exceeds 16 MiB or is missing")
+        environment_data=json.loads(path.read_text())
+        require(isinstance(environment_data,dict) and environment_data.get("schema")=="ai3d.environment-preview.v1",
+                "Invalid environment preview schema")
     html=Path(__file__).with_name("terrain_viewer.html").read_bytes()
     js=Path(__file__).with_name("terrain_viewer_3d.js").read_bytes()
     class Handler(BaseHTTPRequestHandler):
@@ -356,6 +363,8 @@ def serve(terrain,port):
                     send(html,"text/html; charset=utf-8")
                 elif url.path=="/terrain_viewer_3d.js":
                     send(js,"text/javascript; charset=utf-8")
+                elif url.path=="/environment":
+                    send_json(environment_data)
                 elif url.path=="/info":
                     send_json(terrain.info)
                 elif url.path in ("/tile","/sample","/metadata","/mesh","/profile","/slope-preview"):
@@ -396,11 +405,12 @@ def main():
     p.add_argument("--manifest",required=True)
     p.add_argument("--audit",required=True)
     p.add_argument("--metadata")
+    p.add_argument("--environment",help="Optional authorized indexed-mesh preview JSON")
     p.add_argument("--port",type=int,default=8765)
     p.add_argument("--authorized",required=True,action="store_true",help="Assert permission to inspect input data")
     a=p.parse_args()
     require(1024<=a.port<=65535,"Invalid port")
-    serve(Terrain(a.manifest,a.audit,a.metadata),a.port)
+    serve(Terrain(a.manifest,a.audit,a.metadata),a.port,a.environment)
 
 
 if __name__=="__main__":

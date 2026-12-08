@@ -519,3 +519,22 @@ not combined with visual candidates. This is not a scene placement manifest.
 Optional final matching local mappings.usmap. Exit 3 indicates incomplete
 source metadata or missing/ambiguous/partial candidate packages. No geometry
 export or transform synthesis. Use only authorized source data.
+
+## EQ-007E: environmental viewer preview
+
+The 3D viewer has independent terrain and environment toggles and an
+original procedural hoodoo fixture. Select a tile and click "Show original
+hoodoo test" to place six instances of a reusable mesh at sampled native
+terrain heights. This is a synthetic preview, not reconstructed source
+placements. Geometry stays at fixed coordinates when terrain edits are
+previewed. Camera picking remains terrain-only.
+
+An optional --environment /path/to/authorized-preview.json flag serves a
+local JSON manifest, loaded using "Load supplied environment". Schema:
+ai3d.environment-preview.v1; coordinate_space: viewer_grid_m_z_up;
+meshes: [{id,positions:[x,y,z,...],indices:[a,b,c,...],color:[r,g,b]}];
+placements: [{mesh:mesh_id,position_m:[x,y,z],rotation_xyzw:[x,y,z,w],
+scale:[sx,sy,sz]}]. Coordinates are rebased viewer metres, not Unreal
+absolute coordinates or glTF axes. Only explicit placements are accepted;
+GLB conversion, source assembly transforms, collision and materials remain
+separate future tasks. The renderer uses indexed instanced draw calls.

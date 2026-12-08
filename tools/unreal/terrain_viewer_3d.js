@@ -281,7 +281,64 @@ const TerrainNormalize = {
  }
 };
 
-if(typeof module!=="undefined")module.exports=Object.assign(TerrainCamera,{normalize:TerrainNormalize});
+// Environmental geometry is separate from heightfields. Positions are viewer-grid metres,
+// Z up; quaternion is XYZW. Meshes use local coordinates, instances share GPU buffers.
+const TerrainEnvironment={
+ validate(d){
+  if(!d||d.schema!=="ai3d.environment-preview.v1"||d.coordinate_space!=="viewer_grid_m_z_up"||
+     !Array.isArray(d.meshes)||!Array.isArray(d.placements)||d.meshes.length>128||d.placements.length>20000)
+   throw Error("Invalid environmental manifest");
+  const ids=new Set();let vertices=0,indices=0;
+  const vec=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(v=>Number.isFinite(v)&&Math.abs(v)<=1e7);
+  for(const m of d.meshes){
+   if(typeof m.id!=="string"||!m.id||ids.has(m.id)||!Array.isArray(m.positions)||!Array.isArray(m.indices)||
+      m.positions.length<9||m.positions.length%3||m.indices.length<3||m.indices.length%3||
+      !m.positions.every(v=>Number.isFinite(v)&&Math.abs(v)<=1e7)||
+      !m.indices.every(i=>Number.isInteger(i)&&i>=0&&i<m.positions.length/3)||
+      !vec(m.color,3)||m.color.some(v=>v<0||v>1))throw Error("Invalid environmental mesh");
+   ids.add(m.id);vertices+=m.positions.length/3;indices+=m.indices.length;
+   if(vertices>500000||indices>3000000)throw Error("Environmental geometry budget exceeded");
+  }
+  for(const p of d.placements){
+   if(!ids.has(p.mesh)||!vec(p.position_m,3)||!vec(p.rotation_xyzw,4)||!vec(p.scale,3)||
+      p.scale.some(v=>v<=0||v>1000)||Math.abs(Math.hypot(...p.rotation_xyzw)-1)>1e-4)
+    throw Error("Invalid environmental placement");
+  }
+  return d;
+ },
+ // Original procedural rock: asymmetrical, stratified rings with a wider cap.
+ fixtureMesh(){
+  const positions=[],indices=[],n=16;
+  const rings=[[0,.72],[.04,.87],[.14,.76],[.29,.63],[.40,.69],[.54,.53],[.67,.58],[.76,.77],[.82,1.02],[.90,.94],[.97,.62],[1,.30]];
+  for(let j=0;j<rings.length;j++){
+   const [z,r]=rings[j];
+   for(let i=0;i<n;i++){
+    const a=i*Math.PI*2/n,noise=1+.14*Math.sin(3*a+j*.55)+.10*Math.cos(5*a-j*.71);
+    positions.push(12*r*noise*Math.cos(a)+3*z,10*r*noise*Math.sin(a)-2*z,95*z+Math.sin(a*3+j)*.65*(j===0?0:1));
+   }
+  }
+  for(let j=0;j<rings.length-1;j++)for(let i=0;i<n;i++){
+   const a=j*n+i,b=j*n+(i+1)%n,c=a+n,d=b+n;indices.push(a,b,d,a,d,c);
+  }
+  const top=positions.length/3;positions.push(3,-2,95.2);
+  const bottom=positions.length/3;positions.push(0,0,0);
+  for(let i=0;i<n;i++){indices.push(top,(rings.length-1)*n+i,(rings.length-1)*n+(i+1)%n);indices.push(bottom,(i+1)%n,i);}
+  return {id:"original-hoodoo",positions,indices,color:[.77,.49,.29]};
+ },
+ fixtureSamples(q,spacing){
+  const center=Math.floor(q/2), offsets=[[-70,-40],[0,0],[65,35],[-30,65],[70,-50],[-65,50]];
+  return offsets.map(([dx,dy],i)=>({sx:Math.max(0,Math.min(q,center+Math.round(dx/spacing))),
+   sy:Math.max(0,Math.min(q,center+Math.round(dy/spacing))),angle:i*1.17,scale:[.8+i*.10,.85+i*.07,[1.3,1.65,.85,.65,1.05,.48][i]]}));
+ },
+ fixture(samples,points){
+  if(samples.length!==points.length||points.some(p=>!Array.isArray(p.grid_m)||p.grid_m.length!==2||!Number.isFinite(p.elevation_m)))throw Error("Invalid fixture anchors");
+  return this.validate({schema:"ai3d.environment-preview.v1",coordinate_space:"viewer_grid_m_z_up",
+   meshes:[this.fixtureMesh()],placements:samples.map((s,i)=>({mesh:"original-hoodoo",
+    position_m:[...points[i].grid_m,points[i].elevation_m-3],
+    rotation_xyzw:[0,0,Math.sin(s.angle/2),Math.cos(s.angle/2)],scale:s.scale}))});
+ }
+};
+if(typeof module!=="undefined")module.exports=Object.assign(TerrainCamera,{normalize:TerrainNormalize,environment:TerrainEnvironment});
 
 class Terrain3D {
  constructor(info){
@@ -289,19 +346,31 @@ class Terrain3D {
   this.gl=this.cv.getContext("webgl2",{antialias:true});
   if(!this.gl)throw Error("WebGL2 unavailable; 2D inspection remains available.");
   this.meshes=new Map();this.generation=0;this.profileGeneration=0;this.selected=null;this.offsets=new Map();this.edgeCache=new Map();this.history=[];this.normalPlan=null;this.normalBusy=false;
+  this.environmentGroups=[];this.environmentGeneration=0;this.environmentLabel="";
   this.yaw=-.65;this.pitch=.75;this.zoom=1;this.pan=[0,0];this.center=[0,0,0];this.homeCenter=[0,0,0];this.extent=1;
   this.tileSize=(info.samples-1)*info.spacing_m;
   const gl=this.gl;
   const vs=`#version 300 es
   precision highp float;
   layout(location=0) in vec3 pos;
+  layout(location=1) in vec3 instancePosition;
+  layout(location=2) in vec3 instanceScale;
+  layout(location=3) in vec4 instanceRotation;
+  uniform int environmentMode;
   uniform vec3 center;
   uniform vec2 rotation,pan,viewport;
   uniform float zoom,extent,exaggeration,zOffset;
   out vec3 world;
   out float elev;
   void main(){
-   vec3 p=pos+vec3(0.,0.,zOffset)-center;p.z*=exaggeration;world=p;elev=pos.z+zOffset;
+   vec3 v=pos;
+   if(environmentMode==1){
+    v*=instanceScale;
+    vec3 q=instanceRotation.xyz;
+    v+=2.*cross(q,cross(q,v)+instanceRotation.w*v);
+    v+=instancePosition;
+   }
+   vec3 p=v+vec3(0.,0.,zOffset)-center;p.z*=exaggeration;world=p;elev=v.z+zOffset;
    float c=cos(rotation.x),s=sin(rotation.x),cp=cos(rotation.y),sp=sin(rotation.y);
    float a=c*p.x-s*p.y,b=s*p.x+c*p.y;
    float vertical=cp*p.z-sp*b;
@@ -323,6 +392,7 @@ class Terrain3D {
    float t=clamp((elev-heights.x)/max(.00001,heights.y-heights.x),0.,1.);
    vec3 low=vec3(.15,.28,.40),mid=vec3(.42,.52,.33),high=vec3(.83,.72,.52);
    vec3 base=t<.5?mix(low,mid,t*2.):mix(mid,high,(t-.5)*2.);
+   if(lineMode==2)base=tint;
    vec3 n=normalize(cross(dFdx(world),dFdy(world)));
    if(n.z<0.)n=-n;
    float lit=.38+.62*max(0.,dot(n,normalize(vec3(-.45,-.35,1.))));
@@ -333,12 +403,17 @@ class Terrain3D {
   gl.attachShader(this.program,v);gl.attachShader(this.program,f);gl.linkProgram(this.program);
   gl.deleteShader(v);gl.deleteShader(f);
   if(!gl.getProgramParameter(this.program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(this.program));
-  this.uniform={};for(const k of ["center","rotation","pan","viewport","zoom","extent","exaggeration","heights","tint","lineMode","zOffset"])this.uniform[k]=gl.getUniformLocation(this.program,k);
+  this.uniform={};for(const k of ["center","rotation","pan","viewport","zoom","extent","exaggeration","heights","tint","lineMode","zOffset","environmentMode"])this.uniform[k]=gl.getUniformLocation(this.program,k);
   this.line=gl.createBuffer();
   this.el("scope3d").onchange=()=>this.load();
   this.el("detail3d").onchange=()=>this.load();
   this.el("height3d").oninput=()=>{this.el("heightlabel").textContent=this.el("height3d").value+"×";this.draw();};
   this.el("seams3d").onchange=()=>this.draw();
+  this.el("terrainVisible").onchange=()=>this.draw();
+  this.el("environmentVisible").onchange=()=>this.draw();
+  this.el("fixture3d").onclick=()=>this.makeFixture();
+  this.el("environmentLoad").onclick=()=>this.loadEnvironment();
+  this.el("environmentClear").onclick=()=>{this.environmentGeneration++;this.clearEnvironment();this.el("environmentStatus").textContent="No environmental layer loaded.";this.draw();};
   this.el("reset3d").onclick=()=>{this.reset();this.draw();};
   this.el("full3d").onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else this.el("scene3d").requestFullscreen().catch(e=>this.status(String(e)));};
   this.el("edge3d").onchange=()=>this.profile();
@@ -626,6 +701,72 @@ class Terrain3D {
   for(const m of this.meshes.values()){gl.deleteBuffer(m.vbo);gl.deleteBuffer(m.ibo);}
   this.meshes.clear();
  }
+ clearEnvironment(){
+  const gl=this.gl;for(const g of this.environmentGroups){gl.deleteBuffer(g.vbo);gl.deleteBuffer(g.ibo);gl.deleteBuffer(g.instances);}
+  this.environmentGroups=[];this.environmentLabel="";
+ }
+ installEnvironment(data,label){
+  TerrainEnvironment.validate(data);
+  this.clearEnvironment();
+  const gl=this.gl,by=new Map();
+  for(const p of data.placements){if(!by.has(p.mesh))by.set(p.mesh,[]);by.get(p.mesh).push(p);}
+  for(const m of data.meshes){
+   const placements=by.get(m.id)||[];if(!placements.length)continue;
+   const vbo=gl.createBuffer(),ibo=gl.createBuffer(),instances=gl.createBuffer();
+   gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(m.positions),gl.STATIC_DRAW);
+   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(m.indices),gl.STATIC_DRAW);
+   gl.bindBuffer(gl.ARRAY_BUFFER,instances);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(placements.flatMap(p=>[...p.position_m,...p.scale,...p.rotation_xyzw])),gl.STATIC_DRAW);
+   this.environmentGroups.push({vbo,ibo,instances,count:m.indices.length,placements:placements.length,color:m.color});
+  }
+  this.environmentLabel=label;
+  this.el("environmentVisible").checked=true;
+  this.el("environmentStatus").textContent=label+" · "+this.environmentGroups.length+" unique meshes · "+data.placements.length+" placements · fixed source coordinates";
+  this.draw();
+ }
+ async makeFixture(){
+  if(!this.selected||this.lost)return;
+  const gen=++this.environmentGeneration,t=this.selected;
+  const samples=TerrainEnvironment.fixtureSamples(this.info.samples-1,this.info.spacing_m);
+  this.el("environmentStatus").textContent="Sampling original terrain for synthetic fixture…";
+  try{
+   const points=[];
+   for(const s of samples){
+    points.push(await this.json("/sample?x="+t.x+"&y="+t.y+"&sx="+s.sx+"&sy="+s.sy));
+    if(gen!==this.environmentGeneration||this.lost)return;
+   }
+   const data=TerrainEnvironment.fixture(samples,points);
+   this.installEnvironment(data,"ORIGINAL TEST ASSEMBLY (not game geometry)");
+   this.center=[...points[1].grid_m,points[1].elevation_m+60];this.pan=[0,0];
+   this.zoom=Math.max(.2,Math.min(60,this.extent/(210*Math.max(1,Number(this.el("height3d").value)/1.5))));
+   this.draw();
+  }catch(e){if(gen===this.environmentGeneration)this.el("environmentStatus").textContent=String(e);}
+ }
+ async loadEnvironment(){
+  const gen=++this.environmentGeneration;
+  try{
+   const data=await this.json("/environment");
+   if(gen!==this.environmentGeneration||this.lost)return;
+   if(!data)throw Error("Restart viewer with --environment path/to/authorized-preview.json");
+   this.installEnvironment(data,"User-supplied environmental preview");
+  }catch(e){if(gen===this.environmentGeneration)this.el("environmentStatus").textContent=String(e);}
+ }
+ drawEnvironment(){
+  if(!this.el("environmentVisible").checked||!this.environmentGroups.length)return;
+  const gl=this.gl,u=this.uniform;
+  gl.uniform1i(u.environmentMode,1);gl.uniform1i(u.lineMode,2);gl.uniform1f(u.zOffset,0);
+  for(const g of this.environmentGroups){
+   gl.uniform3fv(u.tint,g.color);
+   gl.bindBuffer(gl.ARRAY_BUFFER,g.vbo);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+   gl.bindBuffer(gl.ARRAY_BUFFER,g.instances);
+   for(const [loc,size,offset] of [[1,3,0],[2,3,12],[3,4,24]]){
+    gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,size,gl.FLOAT,false,40,offset);gl.vertexAttribDivisor(loc,1);
+   }
+   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,g.ibo);
+   gl.drawElementsInstanced(gl.TRIANGLES,g.count,gl.UNSIGNED_INT,0,g.placements);
+  }
+  for(const loc of [1,2,3]){gl.vertexAttribDivisor(loc,0);gl.disableVertexAttribArray(loc);}
+  gl.uniform1i(u.environmentMode,0);
+ }
  async load(){
   if(!this.selected||this.lost)return;
   const gen=++this.generation;this.loading=true;this.clear();
@@ -676,11 +817,12 @@ class Terrain3D {
   gl.useProgram(this.program);gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);
   gl.uniform3fv(u.center,this.center);gl.uniform2f(u.rotation,this.yaw,this.pitch);gl.uniform2fv(u.pan,this.pan);gl.uniform2f(u.viewport,w,h);
   gl.uniform1f(u.zoom,this.zoom);gl.uniform1f(u.extent,this.extent);gl.uniform1f(u.exaggeration,Number(this.el("height3d").value));gl.uniform2f(u.heights,this.info.min_m,this.info.max_m);
-  gl.uniform1i(u.lineMode,0);gl.enableVertexAttribArray(0);
-  for(const m of this.meshes.values()){
+  gl.uniform1i(u.environmentMode,0);gl.uniform1i(u.lineMode,0);gl.enableVertexAttribArray(0);
+  if(this.el("terrainVisible").checked)for(const m of this.meshes.values()){
    gl.uniform1f(u.zOffset,m.offset||0);
    gl.bindBuffer(gl.ARRAY_BUFFER,m.vbo);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,m.ibo);gl.drawElements(gl.TRIANGLES,m.count,gl.UNSIGNED_INT,0);
   }
+  this.drawEnvironment();
   // Diagnostic outlines are deliberately visible even behind surfaces.
   gl.disable(gl.DEPTH_TEST);gl.uniform1i(u.lineMode,1);
   const line=(a,color,mode=gl.LINE_STRIP,offset=0)=>{if(!a||!a.length)return;gl.uniform1f(u.zOffset,offset);gl.uniform3fv(u.tint,color);gl.bindBuffer(gl.ARRAY_BUFFER,this.line);gl.bufferData(gl.ARRAY_BUFFER,a,gl.STREAM_DRAW);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);gl.drawArrays(mode,0,a.length/3);};
