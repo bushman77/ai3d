@@ -324,3 +324,21 @@ SHA-256. No geometry is moved, no seam is altered, and no source is changed.
 Candidate matches do not prove correct spatial registration. This is a
 diagnostic step toward a bounded-memory heightfield converter, not a
 replacement for the existing stitcher.
+
+## EQ-006D: local terrain diagnostic viewer
+
+    python3 -m unittest discover -s tests -p test_terrain_viewer.py
+    python3 tools/unreal/terrain_viewer.py --manifest /path/to/authorized/atlases.json --audit /path/to/spatial-report.json --metadata /path/to/heightmap_audit.json --port 8765 --authorized
+
+Open http://127.0.0.1:8765/ in a local browser. Metadata is optional. The
+viewer uses Python's standard library only, binds loopback, rejects foreign
+Host headers and does not upload or modify source data. It checks each
+atlas against the audit SHA-256 when loaded, verifies duplicate component
+edges, and retains only one decoded tile. Overview elevation uses nearest
+samples and slope uses max-pooled native neighboring rises (logarithmic
+color ramp). Native tile inspection supports zoom, largest jump markers,
+sample values, seam metrics, and serialized source placement metadata.
+The audit's all-grid elevation range is shared by every tile. Source
+coordinates are relative native grid coordinates, not resolved runtime
+world positions. This is an inspection tool, not an automatic repair,
+visibility-mask reconstruction or proof of source reuse permission.

@@ -1,0 +1,259 @@
+"""Local, read-only terrain diagnostics for authorized AI3D heightfield atlases."""
+import argparse
+from array import array
+import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import math
+from pathlib import Path
+import struct
+import sys
+from urllib.parse import parse_qs, urlsplit
+import zlib
+
+MAX_ATLAS = 64 * 1024 * 1024
+THUMB = 128
+
+
+def require(ok, msg):
+    if not ok:
+        raise ValueError(msg)
+
+
+def decode(raw, c, q):
+    """Unreal RG height in BGRA storage; verify all duplicated component edges."""
+    side = c * (q + 1)
+    n = c * q + 1
+    require(len(raw) == side * side * 4, "Unexpected BGRA length")
+    packed = bytearray(side * side * 2)
+    packed[0::2], packed[1::2] = raw[1::4], raw[2::4]
+    stored = array("H")
+    stored.frombytes(packed)
+    if sys.byteorder != "little":
+        stored.byteswap()
+    for k in range(1, c):
+        a = k * (q + 1)
+        require(stored[(a-1)*side:a*side] == stored[a*side:(a+1)*side],
+                "Component Y duplicate mismatch")
+        require(all(stored[y*side+a-1] == stored[y*side+a] for y in range(side)),
+                "Component X duplicate mismatch")
+    field = array("H")
+    for y in range(n):
+        cy = min(y // q, c - 1)
+        row = (y + cy) * side
+        for cx in range(c):
+            start = row + cx * (q + 1)
+            field.extend(stored[start:start + q + (cx == c-1)])
+    require(len(field) == n*n, "Logical heightfield length mismatch")
+    return field
+
+
+def png_rgb(w, h, pixels):
+    require(len(pixels) == w*h*3, "PNG geometry mismatch")
+    def chunk(kind, data):
+        return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data))
+    scan = bytearray()
+    for y in range(h):
+        scan.append(0)
+        scan.extend(pixels[y*w*3:(y+1)*w*3])
+    return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+
+            chunk(b"IDAT",zlib.compress(scan,4))+chunk(b"IEND",b""))
+
+
+def ramp(v, stops):
+    v=max(0,min(1,v))*(len(stops)-1)
+    k=min(int(v),len(stops)-2)
+    f=v-k
+    return tuple(round(a+(b-a)*f) for a,b in zip(stops[k],stops[k+1]))
+
+
+ELEVATION=((21,37,72),(48,111,133),(116,153,104),(192,160,107),(246,236,210))
+SLOPE=((26,53,67),(52,130,122),(220,180,67),(216,83,48),(255,232,231))
+
+
+def image(field,n,size,mode,unit,spacing,lo,hi):
+    require(1<=size<=n and mode in ("elevation","slope"),"Invalid image request")
+    pix=bytearray()
+    if mode=="elevation":
+        for y in range(size):
+            sy=round(y*(n-1)/max(1,size-1))
+            for x in range(size):
+                sx=round(x*(n-1)/max(1,size-1))
+                z=(field[sy*n+sx]-32768)*unit/128
+                pix.extend(ramp((z-lo)/max(hi-lo,1e-9),ELEVATION))
+    else:
+        # Max pooling, not sparse sampling: even a one-sample steep jump
+        # remains visible in the overview. Check both incident endpoints.
+        bins=array("H",[0])*(size*size)
+        mapping=[min(size-1,i*size//n) for i in range(n)]
+        for y in range(n):
+            row=y*n
+            br=mapping[y]*size
+            for x in range(n):
+                i=row+x
+                v=field[i]
+                if x+1<n:
+                    d=abs(v-field[i+1])
+                    a,b=br+mapping[x],br+mapping[x+1]
+                    if d>bins[a]: bins[a]=d
+                    if d>bins[b]: bins[b]=d
+                if y+1<n:
+                    d=abs(v-field[i+n])
+                    a,b=br+mapping[x],mapping[y+1]*size+mapping[x]
+                    if d>bins[a]: bins[a]=d
+                    if d>bins[b]: bins[b]=d
+        # Log scale: ratio 0..128, so the extreme jumps do not conceal
+        # the moderate ones. Exact ratio is available in sample inspector.
+        palette=[ramp(math.log1p(i*unit/(128*spacing))/math.log(129),SLOPE) for i in range(65536)]
+        for v in bins:
+            pix.extend(palette[v])
+    return png_rgb(size,size,pix)
+
+
+class Terrain:
+    def __init__(self, manifest, audit, metadata=None):
+        path=Path(manifest).resolve()
+        m=json.loads(path.read_text())
+        require(m["schema"]=="ai3d.heightfield-atlas-grid.v1","Unsupported atlas manifest")
+        self.w,self.h=m["width"],m["height"]
+        self.c,self.q=m["components_per_axis"],m["subsection_quads"]
+        self.unit,self.spacing=m["height_unit_m"],m["sample_spacing_m"]
+        require(all(type(v) is int and v>0 for v in (self.w,self.h,self.c,self.q)) and
+                self.w*self.h<=256 and self.c<=16 and self.q<=255 and (self.q & (self.q+1))==0,
+                "Unsupported grid dimensions")
+        require(all(math.isfinite(v) and v>0 for v in (self.unit,self.spacing)),"Invalid scale")
+        self.n=self.c*self.q+1
+        self.bytes=(self.c*(self.q+1))**2*4
+        require(self.bytes<=MAX_ATLAS and self.n<=2049,"Tile exceeds viewer budget")
+        self.paths={}
+        for row in m["tiles"]:
+            k=(row["x"],row["y"])
+            p=path.parent/row["file"]
+            require(type(k[0]) is int and type(k[1]) is int and 0<=k[0]<self.w and 0<=k[1]<self.h
+                    and k not in self.paths and p.parent==path.parent and not p.is_symlink()
+                    and p.suffix.lower()==".bgra" and p.stat().st_size==self.bytes,"Invalid atlas row")
+            self.paths[k]=p
+        require(len(self.paths)==self.w*self.h,"Incomplete grid")
+        a=json.loads(Path(audit).read_text())
+        require(a["schema"]=="ai3d.heightfield-spatial-audit.v1" and a["sample_spacing_m"]==self.spacing
+                and a["height_unit_m"]==self.unit,"Audit scale/schema mismatch")
+        self.stats={(r["x"],r["y"]):r for r in a["tiles"]}
+        require(len(a["tiles"])==len(self.paths) and self.stats.keys()==self.paths.keys(),
+                "Audit tile inventory mismatch")
+        self.lo=min(r["min_m"] for r in self.stats.values())
+        self.hi=max(r["max_m"] for r in self.stats.values())
+        require(math.isfinite(self.lo) and math.isfinite(self.hi) and self.hi>=self.lo,"Invalid elevation range")
+        self.metadata={}
+        if metadata:
+            meta=json.loads(Path(metadata).read_text())
+            require(meta["schema"]=="ai3d.heightmap-metadata-audit.v1","Unsupported source metadata")
+            for level in meta["levels"]:
+                k=(level["x"],level["y"])
+                require(k in self.paths and k not in self.metadata,"Source metadata coordinates mismatch")
+                rows=level["components"]
+                roots=level["roots"]
+                self.metadata[k]={"package":level["package"],"component_count":len(rows),
+                    "heightmap_references":sorted({r["heightmap"] for r in rows}),
+                    "root_transforms":[{k:r.get(k) for k in ("path","relative_location_cm","relative_rotation_deg","relative_scale")} for r in roots],
+                    "errors":level.get("errors",[])}
+            require(self.metadata.keys()==self.paths.keys(),"Incomplete source metadata")
+        self.info={"width":self.w,"height":self.h,"samples":self.n,"spacing_m":self.spacing,
+            "min_m":self.lo,"max_m":self.hi,"tolerance_m":a["seam_tolerance_m"],
+            "summary":a["summary"],"seams":a["seams"],
+            "orientations":a["suspect_orientations"],"candidates":a["suspect_edge_candidates"],
+            "tiles":list(self.stats.values()),"metadata_available":bool(self.metadata)}
+        self.cache=None
+
+    def field(self,k):
+        require(k in self.paths,"Unknown tile")
+        if self.cache is None or self.cache[0]!=k:
+            self.cache=None
+            p=self.paths[k]
+            require(not p.is_symlink() and p.stat().st_size==self.bytes,"Atlas changed")
+            raw=p.read_bytes()
+            require(hashlib.sha256(raw).hexdigest().upper()==self.stats[k]["source_sha256"].upper(),
+                    "Atlas hash differs from audit; rerun spatial audit")
+            self.cache=(k,decode(raw,self.c,self.q))
+        return self.cache[1]
+
+    def sample(self,k,x,y):
+        require(0<=x<self.n and 0<=y<self.n,"Sample outside tile")
+        f=self.field(k)
+        v=f[y*self.n+x]
+        offsets=[(dx,dy) for dx,dy in ((-1,0),(1,0),(0,-1),(0,1))
+                 if 0<=x+dx<self.n and 0<=y+dy<self.n]
+        return {"tile":list(k),"sample":[x,y],"grid_m":[(k[0]*(self.n-1)+x)*self.spacing,
+                 (k[1]*(self.n-1)+y)*self.spacing],"encoded":v,"elevation_m":(v-32768)*self.unit/128,
+                "max_local_rise_run":max((abs(v-f[(y+dy)*self.n+x+dx])*self.unit/(128*self.spacing)
+                                           for dx,dy in offsets),default=0)}
+
+
+def serve(terrain,port):
+    html=Path(__file__).with_name("terrain_viewer.html").read_bytes()
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            # Local only; reject foreign Host headers (DNS rebinding).
+            if self.headers.get("Host") not in (f"127.0.0.1:{port}",f"localhost:{port}"):
+                self.send_error(403)
+                return
+            try:
+                url=urlsplit(self.path)
+                query=parse_qs(url.query)
+                def one(name):
+                    return query[name][0]
+                def send(data,kind):
+                    self.send_response(200)
+                    self.send_header("Content-Type",kind)
+                    self.send_header("Content-Length",str(len(data)))
+                    self.send_header("Cache-Control","no-store")
+                    self.send_header("X-Content-Type-Options","nosniff")
+                    self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'")
+                    self.end_headers()
+                    self.wfile.write(data)
+                def send_json(obj):
+                    send(json.dumps(obj).encode(),"application/json")
+                if url.path=="/":
+                    send(html,"text/html; charset=utf-8")
+                elif url.path=="/info":
+                    send_json(terrain.info)
+                elif url.path in ("/tile","/sample","/metadata"):
+                    key=(int(one("x")),int(one("y")))
+                    require(key in terrain.paths,"Unknown tile")
+                    if url.path=="/tile":
+                        size=terrain.n if one("resolution")=="native" else min(THUMB,terrain.n)
+                        send(image(terrain.field(key),terrain.n,size,one("mode"),terrain.unit,
+                                   terrain.spacing,terrain.lo,terrain.hi),"image/png")
+                    elif url.path=="/sample":
+                        send_json(terrain.sample(key,int(one("sx")),int(one("sy"))))
+                    else:
+                        send_json(terrain.metadata.get(key,{}))
+                else:
+                    self.send_error(404)
+            except (BrokenPipeError,ConnectionResetError):
+                pass
+            except (ValueError,KeyError,OSError) as exc:
+                self.send_error(400,str(exc))
+        def log_message(self,*args):
+            pass
+    with HTTPServer(("127.0.0.1",port),Handler) as server:
+        print(f"Terrain viewer: http://127.0.0.1:{port}/ (Ctrl-C to stop)",flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--manifest",required=True)
+    p.add_argument("--audit",required=True)
+    p.add_argument("--metadata")
+    p.add_argument("--port",type=int,default=8765)
+    p.add_argument("--authorized",required=True,action="store_true",help="Assert permission to inspect input data")
+    a=p.parse_args()
+    require(1024<=a.port<=65535,"Invalid port")
+    serve(Terrain(a.manifest,a.audit,a.metadata),a.port)
+
+
+if __name__=="__main__":
+    main()

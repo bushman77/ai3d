@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI3D | Terrain diagnostics</title>
+<style>
+:root{color-scheme:dark;font:14px system-ui;color:#e5e9ef;background:#111820}
+*{box-sizing:border-box}body{margin:0}header{padding:18px 24px;border-bottom:1px solid #384450;display:flex;align-items:center;gap:16px;flex-wrap:wrap}h1{font-size:20px;margin:0}h2{font-size:16px;margin:0 0 12px}small,.muted{color:#a1b0bc}
+button,select{font:inherit;background:#23313d;color:inherit;border:1px solid #4a5b69;border-radius:5px;padding:6px 10px}button{cursor:pointer}button:focus-visible,select:focus-visible{outline:2px solid #92c5ff}
+main{display:grid;grid-template-columns:minmax(300px,1fr) minmax(320px,1fr);gap:16px;padding:16px;align-items:start}
+section{min-width:0;background:#19232d;border:1px solid #384450;padding:14px;border-radius:8px}
+#grid{display:grid;gap:0;background:#080d13;aspect-ratio:1;max-width:760px;margin:auto}
+.cell{position:relative;border:1px solid #303c48;border-radius:0;padding:0;min-width:0;overflow:hidden;background:#15212b}
+.cell img{width:100%;height:100%;object-fit:fill;display:block;image-rendering:pixelated}
+.cell span{position:absolute;left:3px;top:3px;background:#111b;color:white;font:11px monospace;padding:2px 4px}
+.cell.selected{outline:3px solid #f5df84;outline-offset:-3px;z-index:2}
+.cell.suspect span{background:#b54843}
+.seam{position:absolute;z-index:3;pointer-events:none}.east{right:0;top:0;height:100%;width:3px}.south{left:0;bottom:0;height:3px;width:100%}
+.legend{display:flex;flex-wrap:wrap;gap:12px;margin:10px 0;color:#becbd6;font-size:12px}.dot{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
+.toolbar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:12px}
+#viewport{overflow:auto;max-height:70vh;background:#0b1219;border:1px solid #384450}
+canvas{display:block;image-rendering:pixelated;cursor:crosshair;max-width:none}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;color:#c6d5df}
+#readout{min-height:45px;font:13px/1.6 monospace}details{margin-top:12px;border-top:1px solid #384450;padding-top:8px}summary{cursor:pointer}
+#gradient{height:12px;border-radius:3px;margin-top:12px}#range{display:flex;justify-content:space-between;gap:8px;font-size:12px}
+#error{color:#ff9995;margin:0 16px;white-space:pre-wrap}
+@media(max-width:850px){main{grid-template-columns:1fr}}
+</style>
+<header><h1>AI3D / Terrain diagnostics</h1><span class="muted" id="summary">Loading…</span></header>
+<div id="error" role="alert"></div>
+<main>
+<section><h2>World overview</h2>
+<div class="toolbar"><label>Overlay <select id="mode"><option value="elevation">Elevation</option><option value="slope">Slope / steep jumps</option></select></label>
+<label><input id="seams" type="checkbox" checked> Seam errors</label><span class="muted" id="progress"></span></div>
+<div id="grid"></div>
+<div id="gradient"></div><div id="range"></div>
+<div class="legend"><span><i class="dot" style="background:#e5b957"></i>Within tolerance</span><span><i class="dot" style="background:#f45f59"></i>Above tolerance</span><span>Unmarked = exact</span></div>
+<small>Native grid X increases right, Y down. Elevation overview samples nearest heights; slope overview max-pools all adjacent rises. Select a tile to inspect it at native resolution.</small>
+</section>
+<section><h2 id="tile-title">Tile inspection</h2>
+<div class="toolbar"><label>Zoom <select id="zoom"><option value="fit">Fit</option><option value="1">100%</option><option value="2">200%</option><option value="4">400%</option></select></label>
+<label><input type="checkbox" id="jumps" checked> Largest jumps</label></div>
+<div id="viewport"><canvas id="detail"></canvas></div><div id="readout" aria-live="polite">Click a sample to inspect elevation and slope.</div>
+<details open><summary>Tile statistics and neighboring edges</summary><pre id="stats"></pre></details>
+<details><summary>Source metadata (serialized placement)</summary><pre id="metadata"></pre></details>
+<details><summary>Suspect tile candidate orientations and edge matches</summary><pre id="candidates"></pre></details>
+</section>
+</main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+let info, selected, mode="elevation", generation=0, detailGeneration=0, sampleGeneration=0, detailImage;
+const cells=new Map(), key=(x,y)=>x+","+y;
+const query=(x,y)=>"x="+x+"&y="+y;
+function error(e){$("error").textContent=String(e);}
+async function get(url){const r=await fetch(url);if(!r.ok)throw Error(url+": "+r.statusText);return r.json();}
+async function bitmap(url){const r=await fetch(url);if(!r.ok)throw Error(url+": "+r.statusText);return createImageBitmap(await r.blob());}
+const number=v=>Number(v).toFixed(3);
+function legend(){
+ $("gradient").style.background=mode==="elevation"?"linear-gradient(90deg,#152548,#306f85,#749966,#c0a06b,#f6ecd2)":"linear-gradient(90deg,#1a3543,#34827a,#dcb443,#d85330,#ffe8e7)";
+ $("range").textContent="";
+ for(const s of mode==="elevation"?[number(info.min_m)+" m",number(info.max_m)+" m"]:["0 rise/run","log scale","128+ rise/run"]){const el=document.createElement("span");el.textContent=s;$("range").append(el);}
+}
+function showSeams(){
+ for(const el of document.querySelectorAll(".seam"))el.remove();
+ if(!$("seams").checked)return;
+ for(const s of info.seams){if(s.stats.exact===s.stats.samples)continue;
+  const cell=cells.get(key(...s.a)), el=document.createElement("i");
+  el.className="seam "+s.side;el.style.background=s.stats.over_tolerance?"#f45f59":"#e5b957";
+  el.title="Maximum edge difference "+number(s.stats.max_abs_m)+" m";cell.append(el);
+ }
+}
+async function overview(){
+ const gen=++generation, active=mode;
+ legend();
+ let n=0;
+ // Sequential image requests: server and browser do not enqueue the whole native grid.
+ for(const t of info.tiles){
+  if(gen!==generation)return;
+  const cell=cells.get(key(t.x,t.y)), img=cell.querySelector("img");
+  try{
+   const res=await fetch("/tile?"+query(t.x,t.y)+"&resolution=thumb&mode="+active);
+   if(!res.ok)throw Error("Tile "+key(t.x,t.y)+": "+res.statusText);
+   const blob=await res.blob();
+   if(gen!==generation)return;
+   if(img.dataset.url)URL.revokeObjectURL(img.dataset.url);
+   img.dataset.url=URL.createObjectURL(blob);img.src=img.dataset.url;
+  }catch(e){error(e);cell.title=String(e);}
+  $("progress").textContent=(++n)+"/"+info.tiles.length;
+ }
+}
+function drawDetail(){
+ if(!detailImage||!selected)return;
+ const cv=$("detail"),n=info.samples;
+ cv.width=cv.height=n;
+ const ctx=cv.getContext("2d");ctx.drawImage(detailImage,0,0);
+ if($("jumps").checked){
+  ctx.strokeStyle="#ff5b55";ctx.lineWidth=Math.max(2,n/450);
+  for(const p of selected.slopes.largest){ctx.beginPath();ctx.arc(p.x+.5,p.y+.5,Math.max(4,n/140),0,Math.PI*2);ctx.stroke();}
+ }
+ resize();
+}
+function resize(){
+ const zoom=$("zoom").value, cv=$("detail");
+ cv.style.width=zoom==="fit"?"100%":info.samples*Number(zoom)+"px";
+ cv.style.height="auto";
+}
+async function select(t){
+ selected=t;const gen=++detailGeneration;sampleGeneration++;
+ detailImage?.close();detailImage=null;
+ const cv=$("detail");cv.width=cv.height=info.samples;
+ $("readout").textContent="Click a sample to inspect elevation and slope.";
+ for(const [k,c] of cells)c.classList.toggle("selected",k===key(t.x,t.y));
+ $("tile-title").textContent="Tile ("+t.x+","+t.y+") · "+info.samples+" × "+info.samples+" samples";
+ const seams=info.seams.filter(s=>[s.a,s.b].some(p=>key(...p)===key(t.x,t.y)));
+ $("stats").textContent=JSON.stringify({min_m:t.min_m,max_m:t.max_m,slopes:t.slopes,neighbor_seams:seams},null,2);
+ $("metadata").textContent="Loading…";
+ try{
+  const img=await bitmap("/tile?"+query(t.x,t.y)+"&resolution=native&mode="+mode);
+  if(gen!==detailGeneration){img.close();return;}
+  detailImage=img;drawDetail();
+  const m=await get("/metadata?"+query(t.x,t.y));
+  if(gen===detailGeneration)$("metadata").textContent=info.metadata_available?JSON.stringify(m,null,2):"No source metadata supplied.";
+ }catch(e){error(e);}
+}
+async function init(){
+ info=await get("/info");
+ $("summary").textContent=info.width+" × "+info.height+" tiles | "+info.spacing_m+" m native spacing | "+info.summary.large_mismatch_seams+" major seams";
+ $("grid").style.gridTemplateColumns="repeat("+info.width+",minmax(0,1fr))";
+ $("grid").style.aspectRatio=info.width+"/"+info.height;
+ for(const t of info.tiles.slice().sort((a,b)=>a.y-b.y||a.x-b.x)){
+  const el=document.createElement("button");el.className="cell";el.type="button";el.title="Tile "+key(t.x,t.y);
+  if(key(t.x,t.y)===key(...info.summary.suspect))el.classList.add("suspect");
+  const img=document.createElement("img");img.alt="";el.append(img);
+  const label=document.createElement("span");label.textContent=key(t.x,t.y);el.append(label);
+  el.onclick=()=>select(t);cells.set(key(t.x,t.y),el);$("grid").append(el);
+ }
+ $("candidates").textContent=JSON.stringify({orientations:info.orientations,edge_candidates:info.candidates},null,2);
+ showSeams();
+ $("seams").onchange=showSeams;
+ $("zoom").onchange=resize;
+ $("jumps").onchange=drawDetail;
+ $("mode").onchange=()=>{mode=$("mode").value;select(selected);overview();};
+ $("detail").onclick=async e=>{
+  if(!selected||!detailImage)return;
+  const gen=++sampleGeneration,t=selected,r=e.currentTarget.getBoundingClientRect(),n=info.samples;
+  const x=Math.max(0,Math.min(n-1,Math.floor((e.clientX-r.left)*n/r.width)));
+  const y=Math.max(0,Math.min(n-1,Math.floor((e.clientY-r.top)*n/r.height)));
+  try{const s=await get("/sample?"+query(t.x,t.y)+"&sx="+x+"&sy="+y);
+   if(gen===sampleGeneration)$("readout").textContent="Sample "+s.sample.join(", ")+" | grid "+s.grid_m.join(", ")+" m | elevation "+number(s.elevation_m)+" m | max local rise/run "+number(s.max_local_rise_run)+" | encoded "+s.encoded;
+  }catch(e){error(e);}
+ };
+ await select(info.tiles.find(t=>key(t.x,t.y)===key(...info.summary.suspect))||info.tiles[0]);
+ await overview();
+}
+init().catch(error);
+</script></html>
