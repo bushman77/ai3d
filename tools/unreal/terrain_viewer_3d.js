@@ -1,11 +1,91 @@
 /* Local WebGL2 terrain rendering. No third-party scripts or network dependencies. */
+// These functions mirror the orthographic vertex shader. All screen
+// coordinates are normalized device coordinates (NDC), with Y up.
+const TerrainCamera = {
+ project(p,c){
+  const x=p[0]-c.center[0],y=p[1]-c.center[1],z=(p[2]-c.center[2])*c.exaggeration;
+  const a=Math.cos(c.yaw)*x-Math.sin(c.yaw)*y,b=Math.sin(c.yaw)*x+Math.cos(c.yaw)*y;
+  return [a*c.zoom/c.extent*c.aspect+c.pan[0],
+   (Math.cos(c.pitch)*z-Math.sin(c.pitch)*b)*c.zoom/c.extent+c.pan[1]];
+ },
+ ray(screen,c){
+  const a=(screen[0]-c.pan[0])*c.extent/(c.zoom*c.aspect);
+  const v=(screen[1]-c.pan[1])*c.extent/c.zoom;
+  const cy=Math.cos(c.yaw),sy=Math.sin(c.yaw),cp=Math.cos(c.pitch),sp=Math.sin(c.pitch);
+  const b=-sp*v;
+  return {origin:[c.center[0]+cy*a+sy*b,c.center[1]-sy*a+cy*b,c.center[2]+cp*v/c.exaggeration],
+   direction:[sy*cp,cy*cp,sp/c.exaggeration]};
+ },
+ zoomPan(pan,screen,oldZoom,newZoom){
+  const k=newZoom/oldZoom;
+  return [screen[0]+(pan[0]-screen[0])*k,screen[1]+(pan[1]-screen[1])*k];
+ },
+ point(ray,t){return ray.origin.map((v,i)=>v+ray.direction[i]*t);},
+ // Intersect only cells touched by the XY projection of the ray. Each tile
+ // contributes at most O(axis length) cells, rather than every triangle.
+ hit(ray,mesh){
+  const {origin:o,direction:d}=ray,{axis,xyz}=mesh,n=axis.length;
+  const x0=xyz[0],y0=xyz[1],x1=xyz[(n-1)*3],y1=xyz[(n-1)*n*3+1];
+  let lo=-Infinity,hi=Infinity;
+  for(const [i,a,b] of [[0,x0,x1],[1,y0,y1],[2,mesh.minZ,mesh.maxZ]]){
+   if(Math.abs(d[i])<1e-12){if(o[i]<a-1e-7||o[i]>b+1e-7)return null;continue;}
+   const t0=(a-o[i])/d[i],t1=(b-o[i])/d[i];
+   lo=Math.max(lo,Math.min(t0,t1));hi=Math.min(hi,Math.max(t0,t1));
+  }
+  if(lo>hi+1e-7||!Number.isFinite(lo)||!Number.isFinite(hi))return null;
+  const cuts=[lo,hi];
+  for(let i=1;i<n-1;i++)for(const [j,v] of [[0,xyz[i*3]],[1,xyz[i*n*3+1]]]){
+   if(Math.abs(d[j])<1e-12)continue;
+   const t=(v-o[j])/d[j];if(t>lo&&t<hi)cuts.push(t);
+  }
+  cuts.sort((a,b)=>b-a);
+  function cell(v,start,stride,component){
+   let a=0,b=n-1;
+   while(b-a>1){const m=(a+b)>>1;if(xyz[start+m*stride+component]<=v)a=m;else b=m;}
+   return a;
+  }
+  // The upload uses triangles a,b,e and a,e,c, so solve the same piecewise
+  // linear surface analytically. The frontmost intersection has largest t.
+  for(let i=0;i<cuts.length-1;i++){
+   const upper=cuts[i],lower=cuts[i+1],p=this.point(ray,(upper+lower)/2);
+   const x=cell(p[0],0,3,0),y=cell(p[1],0,n*3,1),a=(y*n+x)*3;
+   const b=a+3,c=a+n*3,e=c+3;
+   const wx=xyz[b]-xyz[a],wy=xyz[c+1]-xyz[a+1];
+   const z=xyz[a+2],u0=(o[0]-xyz[a])/wx,v0=(o[1]-xyz[a+1])/wy;
+   const du=d[0]/wx,dv=d[1]/wy;
+   let best=null;
+   for(const [gx,gy,first] of [[xyz[b+2]-z,xyz[e+2]-xyz[b+2],true],[xyz[e+2]-xyz[c+2],xyz[c+2]-z,false]]){
+    const denom=d[2]-gx*du-gy*dv,num=z+gx*u0+gy*v0-o[2];
+    let t;
+    if(Math.abs(denom)<1e-12){if(Math.abs(num)>1e-7)continue;t=upper;}
+    else t=num/denom;
+    if(t<lower-1e-6||t>upper+1e-6)continue;
+    const u=u0+du*t,v=v0+dv*t;
+    if(u< -1e-7||u>1+1e-7||v< -1e-7||v>1+1e-7||(first?v>u+1e-7:u>v+1e-7))continue;
+    if(best===null||t>best)best=t;
+   }
+   if(best!==null)return best;
+  }
+  return null;
+ },
+ pick(screen,c,meshes){
+  const ray=this.ray(screen,c);let best=null;
+  for(const m of meshes){const t=this.hit(ray,m);if(t!==null&&(best===null||t>best))best=t;}
+  if(best!==null)return this.point(ray,best);
+  // Empty space: use the current pivot's horizontal plane rather than
+  // jumping back to the map center.
+  return this.point(ray,(c.center[2]-ray.origin[2])/ray.direction[2]);
+ }
+};
+if(typeof module!=="undefined")module.exports=TerrainCamera;
+
 class Terrain3D {
  constructor(info){
   this.info=info;this.cv=document.getElementById("terrain3d");this.el=id=>document.getElementById(id);
   this.gl=this.cv.getContext("webgl2",{antialias:true});
   if(!this.gl)throw Error("WebGL2 unavailable; 2D inspection remains available.");
   this.meshes=new Map();this.generation=0;this.profileGeneration=0;this.selected=null;
-  this.yaw=-.65;this.pitch=.75;this.zoom=1;this.pan=[0,0];this.center=[0,0,0];this.extent=1;
+  this.yaw=-.65;this.pitch=.75;this.zoom=1;this.pan=[0,0];this.center=[0,0,0];this.homeCenter=[0,0,0];this.extent=1;
   this.tileSize=(info.samples-1)*info.spacing_m;
   const gl=this.gl;
   const vs=`#version 300 es
@@ -59,15 +139,34 @@ class Terrain3D {
   this.el("full3d").onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else this.el("scene3d").requestFullscreen().catch(e=>this.status(String(e)));};
   this.el("edge3d").onchange=()=>this.profile();
   let drag=null;
-  this.cv.onpointerdown=e=>{this.cv.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY];};
-  this.cv.onpointerup=this.cv.onpointercancel=()=>{drag=null;};
+  this.cv.onpointerdown=e=>{
+   if(drag||![0,1,2].includes(e.button))return;
+   e.preventDefault();this.cv.setPointerCapture(e.pointerId);
+   drag={id:e.pointerId,x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button!==0};
+   if(!drag.pan){
+    const screen=this.screen(e),camera=this.camera();
+    const point=TerrainCamera.pick(screen,camera,this.meshes.values());
+    // Rebase the camera without any visual jump. The picked world point
+    // stays exactly under the initial cursor throughout the orbit.
+    this.center=point;this.pan=TerrainCamera.project(point,camera);
+   }
+  };
+  this.cv.oncontextmenu=e=>e.preventDefault();
+  this.cv.onpointerup=this.cv.onpointercancel=this.cv.onlostpointercapture=e=>{if(drag?.id===e.pointerId)drag=null;};
   this.cv.onpointermove=e=>{
-   if(!drag)return;const dx=e.clientX-drag[0],dy=e.clientY-drag[1];drag=[e.clientX,e.clientY];
-   if(e.shiftKey){this.pan[0]+=2*dx/this.cv.clientWidth;this.pan[1]-=2*dy/this.cv.clientHeight;}
+   if(!drag||drag.id!==e.pointerId)return;
+   const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;
+   if(drag.pan){this.pan[0]+=2*dx/this.cv.clientWidth;this.pan[1]-=2*dy/this.cv.clientHeight;}
    else{this.yaw+=dx*.008;this.pitch=Math.max(.04,Math.min(1.56,this.pitch+dy*.008));}
    this.draw();
   };
-  this.cv.addEventListener("wheel",e=>{e.preventDefault();this.zoom=Math.max(.2,Math.min(60,this.zoom*Math.exp(-e.deltaY*.001)));this.draw();},{passive:false});
+  this.cv.addEventListener("wheel",e=>{
+   e.preventDefault();
+   const screen=this.screen(e),delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?this.cv.clientHeight:1);
+   const next=Math.max(.2,Math.min(60,this.zoom*Math.exp(-delta*.001)));
+   this.pan=TerrainCamera.zoomPan(this.pan,screen,this.zoom,next);
+   this.zoom=next;this.draw();
+  },{passive:false});
   this.observer=new ResizeObserver(()=>{this.draw();this.drawProfile();});this.observer.observe(this.cv);
   this.cv.addEventListener("webglcontextlost",e=>{e.preventDefault();this.status("WebGL context lost; reload the page to restore 3D.");this.lost=true;});
  }
@@ -86,7 +185,16 @@ class Terrain3D {
   this.profile();
   if(this.el("scope3d").value!=="world"||!this.meshes.size&&!this.loading)this.load();else this.draw();
  }
- reset(){this.yaw=-.65;this.pitch=.75;this.zoom=1;this.pan=[0,0];}
+ screen(e){
+  const r=this.cv.getBoundingClientRect();
+  return [2*(e.clientX-r.left)/r.width-1,1-2*(e.clientY-r.top)/r.height];
+ }
+ camera(){
+  return {center:this.center.slice(),pan:this.pan.slice(),yaw:this.yaw,pitch:this.pitch,
+   zoom:this.zoom,extent:this.extent,aspect:this.cv.clientHeight/this.cv.clientWidth,
+   exaggeration:Number(this.el("height3d").value)};
+ }
+ reset(){this.center=this.homeCenter.slice();this.yaw=-.65;this.pitch=.75;this.zoom=1;this.pan=[0,0];}
  clear(){
   const gl=this.gl;
   for(const m of this.meshes.values()){gl.deleteBuffer(m.vbo);gl.deleteBuffer(m.ibo);}
@@ -101,7 +209,7 @@ class Terrain3D {
   const step=Math.max(1,Math.ceil(span/target));
   const xs=list.map(p=>p.x),ys=list.map(p=>p.y);
   const minx=Math.min(...xs),maxx=Math.max(...xs)+1,miny=Math.min(...ys),maxy=Math.max(...ys)+1;
-  this.center=[(minx+maxx)*.5*this.tileSize,(miny+maxy)*.5*this.tileSize,(this.info.min_m+this.info.max_m)/2];
+  this.homeCenter=[(minx+maxx)*.5*this.tileSize,(miny+maxy)*.5*this.tileSize,(this.info.min_m+this.info.max_m)/2];
   this.extent=Math.hypot(maxx-minx,maxy-miny)*this.tileSize*.62;
   this.reset();this.draw();
   try{
@@ -119,9 +227,9 @@ class Terrain3D {
  upload(d){
   const gl=this.gl,n=d.axis.length,q=d.sample_spacing_m,unit=d.height_unit_m;
   if(n<2||n>257||d.heights.length!==n*n)throw Error("Invalid mesh response");
-  const xyz=new Float32Array(n*n*3);
+  const xyz=new Float32Array(n*n*3);let minZ=Infinity,maxZ=-Infinity;
   for(let y=0;y<n;y++)for(let x=0;x<n;x++){
-   const k=y*n+x;xyz[k*3]=d.tile[0]*this.tileSize+d.axis[x]*q;xyz[k*3+1]=d.tile[1]*this.tileSize+d.axis[y]*q;xyz[k*3+2]=(d.heights[k]-32768)*unit/128;
+   const k=y*n+x;xyz[k*3]=d.tile[0]*this.tileSize+d.axis[x]*q;xyz[k*3+1]=d.tile[1]*this.tileSize+d.axis[y]*q;xyz[k*3+2]=(d.heights[k]-32768)*unit/128;minZ=Math.min(minZ,xyz[k*3+2]);maxZ=Math.max(maxZ,xyz[k*3+2]);
   }
   const idx=new Uint32Array((n-1)*(n-1)*6);let j=0;
   for(let y=0;y<n-1;y++)for(let x=0;x<n-1;x++){
@@ -130,7 +238,7 @@ class Terrain3D {
   const vbo=gl.createBuffer(),ibo=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferData(gl.ARRAY_BUFFER,xyz,gl.STATIC_DRAW);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.STATIC_DRAW);
   const edge=(side)=>{const out=new Float32Array(n*3);for(let i=0;i<n;i++){const k=side==="west"?i*n:side==="east"?i*n+n-1:side==="north"?i:(n-1)*n+i;out.set(xyz.subarray(k*3,k*3+3),i*3);}return out;};
-  this.meshes.set(this.key(...d.tile),{vbo,ibo,count:idx.length,edges:Object.fromEntries(["west","east","north","south"].map(s=>[s,edge(s)]))});
+  this.meshes.set(this.key(...d.tile),{vbo,ibo,count:idx.length,axis:d.axis,xyz,minZ,maxZ,edges:Object.fromEntries(["west","east","north","south"].map(s=>[s,edge(s)]))});
  }
  draw(){
   if(this.lost)return;

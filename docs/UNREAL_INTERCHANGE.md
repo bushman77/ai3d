@@ -357,3 +357,17 @@ The 3D surface is decimated for interactive viewing and does not capture
 every narrow native feature; the original 2D slope overlay and sample
 inspector remain available. No correction or source changes are made.
 WebGL2 required for 3D; no CDN dependencies.
+
+## EQ-006F: cursor-anchored 3D navigation
+
+Left-drag orbits around the actual rendered terrain intersection under the
+initial mouse position; the pivot remains at that screen location. Scroll
+zoom preserves the point beneath the cursor even off-center. Shift-drag,
+middle-drag or right-drag pans. Reset camera restores the scope center and
+initial zoom/orientation. Picking intersects the displayed piecewise linear
+surface using a bounded traversal of grid cells crossed by the orthographic
+ray; it does not read back GPU buffers or load native atlases. Empty-space
+orbit uses the current pivot elevation plane. The additional CPU copy is
+the sampled display vertex buffer only, not full-resolution heightfields.
+
+    node --test tests/test_terrain_camera.cjs

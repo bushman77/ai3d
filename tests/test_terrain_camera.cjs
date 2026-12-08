@@ -1,0 +1,43 @@
+// Run: node --test tests/test_terrain_camera.cjs
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const cam=require("../tools/unreal/terrain_viewer_3d.js");
+const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-6, a+" != "+b);
+const near=(a,b)=>a.forEach((v,i)=>close(v,b[i]));
+const camera=()=>({center:[500,500,10],pan:[.1,-.2],yaw:-.65,pitch:.75,zoom:1.2,extent:900,aspect:.6,exaggeration:3});
+function mesh(z=0){
+ const axis=[0,400,1000],xyz=new Float32Array(axis.flatMap(y=>axis.flatMap(x=>[x,y,z])));
+ return {axis,xyz,minZ:z,maxZ:z};
+}
+test("projection and ray inversion at arbitrary elevation",()=>{
+ const c=camera(),p=[222,345,49],s=cam.project(p,c),r=cam.ray(s,c);
+ near(cam.point(r,(p[2]-r.origin[2])/r.direction[2]),p);
+});
+test("wheel zoom preserves cursor anchor",()=>{
+ const c=camera(),p=[120,650,22],s=cam.project(p,c);
+ c.pan=cam.zoomPan(c.pan,s,c.zoom,9);c.zoom=9;
+ near(cam.project(p,c),s);
+});
+test("pick and orbit preserve cursor anchor with no initial camera jump",()=>{
+ const c=camera(),p=[333,222,0],s=cam.project(p,c),hit=cam.pick(s,c,[mesh()]);
+ near(hit,p);
+ const other=[100,700,29],before=cam.project(other,c);
+ c.pan=cam.project(hit,c);c.center=hit;
+ near(cam.project(other,c),before);
+ c.yaw+=1;c.pitch=.2;
+ near(cam.project(hit,c),s);
+});
+test("pick frontmost visible surface",()=>{
+ const c=camera(),s=cam.project([400,400,50],c);
+ near(cam.pick(s,c,[mesh(0),mesh(50)]),[400,400,50]);
+});
+test("empty-space fallback retains requested screen location",()=>{
+ const c=camera(),s=[-.9,.9],p=cam.pick(s,c,[]);
+ near(cam.project(p,c),s);close(p[2],c.center[2]);
+});
+test("pick interpolates actual triangle and final unequal grid interval",()=>{
+ const c=camera(),m=mesh();
+ m.xyz[8*3+2]=100;m.maxZ=100;
+ const p=[850,700,50]; // final cell, u=.75 v=.5 => z=50
+ near(cam.pick(cam.project(p,c),c,[m]),p);
+});
