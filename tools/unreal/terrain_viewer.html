@@ -80,6 +80,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;color:#c
 <button id="environmentClear">Clear environment</button>
 <span class="muted" id="environmentStatus">No environmental layer loaded. Test geometry is original, not extracted game geometry.</span>
 </div>
+<div class="toolbar" id="worldPageControls" hidden><label>Environment cell <select id="worldCell"></select></label><label>Detail page <select id="worldPage"></select></label><button id="worldSelectedCell">Load selected terrain cell</button><button id="worldOverview">World overview</button><span class="muted" id="worldPageStatus"></span></div>
 <canvas id="terrain3d" aria-label="Interactive three-dimensional terrain"></canvas>
 <small>Click a tile to select it · Left drag to pan · Ctrl + left drag to orbit around the terrain under the cursor · Middle/right drag also pans · Wheel to zoom at cursor · Select a tile below. Red = major edge mismatch, amber = small mismatch, yellow = selected tile outline. Temporary Z offsets and optional localized edge blending; original source unchanged. Gray seams = native check pending. Vertical exaggeration is visual only.</small>
 <details class="diagnostic-controls"><summary>Native edge comparison (selected tile)</summary>

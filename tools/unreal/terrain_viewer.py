@@ -340,7 +340,14 @@ class Terrain:
                                            for dx,dy in offsets),default=0)}
 
 
-def serve(terrain,port,environment=None):
+def serve(terrain,port,environment=None,world_pages=None):
+    pages=None
+    if world_pages is not None:
+        if __package__:
+            from .world_scene_pages import ScenePages
+        else:
+            from world_scene_pages import ScenePages
+        pages=ScenePages(world_pages)
     environment_data=None
     if environment is not None:
         path=Path(environment)
@@ -378,6 +385,11 @@ def serve(terrain,port,environment=None):
                     send(js,"text/javascript; charset=utf-8")
                 elif url.path=="/environment":
                     send_json(environment_data)
+                elif url.path=="/world-pages":
+                    send_json(pages.info() if pages else None)
+                elif url.path=="/world-page":
+                    require(pages is not None,"No world pages supplied")
+                    send(pages.page(one("id")),"application/json")
                 elif url.path=="/info":
                     send_json(terrain.info)
                 elif url.path in ("/tile","/sample","/metadata","/mesh","/profile","/slope-preview"):
@@ -418,12 +430,14 @@ def main():
     p.add_argument("--manifest",required=True)
     p.add_argument("--audit",required=True)
     p.add_argument("--metadata")
-    p.add_argument("--environment",help="Optional authorized indexed-mesh preview JSON")
+    group=p.add_mutually_exclusive_group()
+    group.add_argument("--environment",help="Optional authorized indexed-mesh preview JSON")
+    group.add_argument("--world-pages",help="Optional authorized world preview page directory")
     p.add_argument("--port",type=int,default=8765)
     p.add_argument("--authorized",required=True,action="store_true",help="Assert permission to inspect input data")
     a=p.parse_args()
     require(1024<=a.port<=65535,"Invalid port")
-    serve(Terrain(a.manifest,a.audit,a.metadata),a.port,a.environment)
+    serve(Terrain(a.manifest,a.audit,a.metadata),a.port,a.environment,a.world_pages)
 
 
 if __name__=="__main__":

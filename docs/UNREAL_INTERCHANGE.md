@@ -750,3 +750,17 @@ Primary base/visual candidates remain distinct from unclassified and conflicting
 roles. Counts are candidate placements before mesh availability filtering, not
 verified active objects. Root cells are not geometry bounds. This index is not
 yet a viewer streaming implementation. Test with `python3 -m unittest discover -s tests -p test_world_scene_index.py`.
+
+## EQ-011C: bounded world geometry pages
+
+    python3 -m tools.unreal.world_scene_pages /path/to/scene.json /path/to/local /path/to/library /new/pages --provisional --authorized
+    python3 tools/unreal/terrain_viewer.py --manifest /path/to/atlases.json --audit /path/to/spatial.json --world-pages /path/to/pages --authorized
+
+Composes available primary candidate geometry at provisional world roots. Stores
+each mesh once; splits root cells into detail pages with explicit geometry, JSON,
+instance and draw-triangle budgets. The overview uses a round-robin selection of
+large actual meshes from root cells, not fabricated proxies. No guarantee that
+all cells fit in the overview; all accepted detail placements are retained in
+pages. Select a cell/page to load its geometry; automatic continuous camera
+streaming, source streaming offsets, active variants and missing assets are not
+resolved. Test with `python3 -m unittest discover -s tests -p test_world_scene_pages.py`.

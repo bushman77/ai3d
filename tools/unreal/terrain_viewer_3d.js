@@ -486,7 +486,7 @@ class Terrain3D {
   },{passive:false});
   this.observer=new ResizeObserver(()=>{this.draw();this.drawProfile();});this.observer.observe(this.cv);
   this.cv.addEventListener("webglcontextlost",e=>{e.preventDefault();this.status("WebGL context lost; reload the page to restore 3D.");this.lost=true;});
-  this.loadEnvironment(true);
+  this.initWorldPages();
  }
  status(s){this.el("status3d").textContent=s;}
  async json(url){const r=await fetch(url);if(!r.ok)throw Error(url+": "+r.statusText);return r.json();}
@@ -771,6 +771,54 @@ class Terrain3D {
    this.zoom=Math.max(.2,Math.min(60,this.extent/(210*Math.max(1,Number(this.el("height3d").value)/1.5))));
    this.draw();
   }catch(e){if(gen===this.environmentGeneration)this.el("environmentStatus").textContent=String(e);}
+ }
+ async initWorldPages(){
+  try{
+   const index=await this.json("/world-pages");
+   if(!index){this.loadEnvironment(true);return;}
+   this.worldPages=index;
+   const controls=this.el("worldPageControls"),cell=this.el("worldCell");
+   controls.hidden=false;cell.replaceChildren();
+   const add=(value,label)=>{const o=document.createElement("option");o.value=value;o.textContent=label;cell.append(o);};
+   add("overview","World overview (subset)");
+   for(const c of index.cells)if(c.pages.length)add(c.x+","+c.y,"("+c.x+","+c.y+") · "+c.pages.length+" pages");
+   cell.onchange=()=>this.chooseWorldCell();
+   this.el("worldPage").onchange=()=>this.loadWorldPage(this.el("worldPage").value);
+   this.el("worldOverview").onclick=()=>{cell.value="overview";this.chooseWorldCell();};
+   this.el("worldSelectedCell").onclick=()=>{
+    if(!this.selected)return;
+    const key=this.key(this.selected.x,this.selected.y);
+    if(!Array.from(cell.options).some(o=>o.value===key)){this.el("worldPageStatus").textContent="No available primary geometry in this root cell.";return;}
+    cell.value=key;this.chooseWorldCell();
+   };
+   this.el("environmentLoad").onclick=()=>this.chooseWorldCell();
+   this.chooseWorldCell();
+  }catch(e){this.el("environmentStatus").textContent=String(e);}
+ }
+ chooseWorldCell(){
+  const cell=this.el("worldCell").value,page=this.el("worldPage"),index=this.worldPages;
+  const ids=cell==="overview"?(index.overview?[index.overview]:[]):index.cells.find(c=>c.x+","+c.y===cell)?.pages||[];
+  page.replaceChildren();
+  for(const [i,id] of ids.entries()){
+   const o=document.createElement("option");o.value=id;
+   o.textContent=(cell==="overview"?"Overview":(i+1)+"/"+ids.length)+" · "+index.pages[id].placements+" placements";page.append(o);
+  }
+  if(ids.length)this.loadWorldPage(ids[0]);
+  else{this.environmentGeneration++;this.clearEnvironment();this.draw();}
+ }
+ async loadWorldPage(id){
+  const gen=++this.environmentGeneration;
+  this.el("worldPageStatus").textContent="Loading "+id+"…";
+  try{
+   const data=await this.json("/world-page?id="+encodeURIComponent(id));
+   if(gen!==this.environmentGeneration||this.lost)return;
+   const overview=id==="overview";
+   this.installEnvironment(data,overview?"WORLD OVERVIEW · budgeted subset, registration unverified":"WORLD DETAIL PAGE · registration unverified");
+   const s=this.worldPages.summary;
+   this.el("worldPageStatus").textContent=overview?
+    s.overview_cells+"/"+s.cells_with_geometry+" cells represented · "+s.paged_placements+" placements accessible in "+s.detail_pages+" pages":
+    "Root-cell page "+id+" · select another page to access remaining geometry";
+  }catch(e){if(gen===this.environmentGeneration)this.el("worldPageStatus").textContent=String(e);}
  }
  async loadEnvironment(quiet=false){
   const gen=++this.environmentGeneration;
