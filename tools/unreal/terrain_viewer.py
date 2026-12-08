@@ -340,7 +340,7 @@ class Terrain:
                                            for dx,dy in offsets),default=0)}
 
 
-def serve(terrain,port,environment=None,world_pages=None,visibility=None):
+def serve(terrain,port,environment=None,world_pages=None,visibility=None,spatial_index=None,scene_index=None):
     masks=None
     if visibility is not None:
         if __package__:
@@ -356,6 +356,15 @@ def serve(terrain,port,environment=None,world_pages=None,visibility=None):
         else:
             from world_scene_pages import ScenePages
         pages=ScenePages(world_pages)
+    probe=None
+    if spatial_index or scene_index:
+        require(spatial_index and scene_index and pages,"Local probe requires spatial index, scene index and world pages")
+        if __package__:
+            from .local_world_probe import LocalProbe
+        else:
+            from local_world_probe import LocalProbe
+        probe=LocalProbe(spatial_index,scene_index,pages,terrain,masks)
+        terrain.info["local_probe"]=True
     environment_data=None
     if environment is not None:
         path=Path(environment)
@@ -395,6 +404,11 @@ def serve(terrain,port,environment=None,world_pages=None,visibility=None):
                     send_json(environment_data)
                 elif url.path=="/world-pages":
                     send_json(pages.info() if pages else None)
+                elif url.path=="/page-spatial":
+                    send_json(probe.spatial if probe else None)
+                elif url.path=="/local-probe":
+                    require(probe is not None,"No local probe index supplied")
+                    send_json(probe.probe([float(one(k)) for k in ("x","y","z")],float(one("radius"))))
                 elif url.path=="/world-page":
                     require(pages is not None,"No world pages supplied")
                     send(pages.page(one("id")),"application/json")
@@ -443,11 +457,13 @@ def main():
     group=p.add_mutually_exclusive_group()
     group.add_argument("--environment",help="Optional authorized indexed-mesh preview JSON")
     group.add_argument("--world-pages",help="Optional authorized world preview page directory")
+    p.add_argument("--spatial-index",help="Optional local page spatial index JSON")
+    p.add_argument("--scene-index",help="Optional source world scene candidate index JSON")
     p.add_argument("--port",type=int,default=8765)
     p.add_argument("--authorized",required=True,action="store_true",help="Assert permission to inspect input data")
     a=p.parse_args()
     require(1024<=a.port<=65535,"Invalid port")
-    serve(Terrain(a.manifest,a.audit,a.metadata),a.port,a.environment,a.world_pages,a.visibility)
+    serve(Terrain(a.manifest,a.audit,a.metadata),a.port,a.environment,a.world_pages,a.visibility,a.spatial_index,a.scene_index)
 
 
 if __name__=="__main__":
