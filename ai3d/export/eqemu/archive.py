@@ -22,7 +22,7 @@ def filename_crc(name):
     return crc
 
 
-def inspect_archive(path, zone=None, required_textures=()):
+def read_archive(path):
     path = Path(path)
     require(path.stat().st_size <= MAX_PAYLOAD, "Archive exceeds inspection limit")
     data = path.read_bytes()
@@ -81,6 +81,11 @@ def inspect_archive(path, zone=None, required_textures=()):
         require(crc in entries, "Filename CRC mismatch: " + name)
         named[name] = entries.pop(crc)
     require(pos == len(directory) and not entries, "Filename directory mismatch")
+    return named, version, count, len(data)
+
+
+def inspect_archive(path, zone=None, required_textures=()):
+    named, version, count, size = read_archive(path)
     terrain = None
     if zone is not None:
         for extension, signature in (("ter", b"EQGT"), ("zon", b"EQGZ")):
@@ -95,7 +100,7 @@ def inspect_archive(path, zone=None, required_textures=()):
             require(named.get(name, b"").startswith(b"\x89PNG\r\n\x1a\n"),
                     "Missing or invalid PNG: " + name)
     return {"archive": str(path), "format": "PFS", "version": version,
-            "archive_bytes": len(data), "directory_entries": count, "terrain": terrain,
+            "archive_bytes": size, "directory_entries": count, "terrain": terrain,
             "files": [{"name": name, "bytes": len(payload),
                        "signature_hex": payload[:12].hex()}
                       for name, payload in named.items()]}

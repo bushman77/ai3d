@@ -36,11 +36,21 @@ def main(argv=None):
     export.add_argument("--wine", default="wine")
     export.add_argument("--source-only", action="store_true")
     export.add_argument("--output-root", type=Path, default=REPO_ROOT / "outputs" / "eqemu")
+    light = sub.add_parser("light", help="Create a separate white vertex-lit EQ Sage preview archive")
+    light.add_argument("archive", type=Path)
+    light.add_argument("--zone", required=True)
+    light.add_argument("--output", required=True, type=Path)
+    for command in (generate, export):
+        command.add_argument("--white-lighting", action="store_true", help="Add EQGZ v2 white vertex lighting for EQ Sage preview")
     inspect = sub.add_parser("inspect", help="Validate and list PFS archive entries")
     inspect.add_argument("archive", type=Path)
     inspect.add_argument("--zone", help="Also require matching TER and ZON signatures")
     options = parser.parse_args(argv)
     try:
+        if options.command == "light":
+            from .lighting import white_light_archive
+            print(json.dumps(white_light_archive(options.archive.expanduser(), options.output.expanduser(), zone_name(options.zone)), indent=2))
+            return 0
         if options.command == "inspect":
             zone = zone_name(options.zone) if options.zone else None
             print(json.dumps(inspect_archive(options.archive.expanduser(), zone), indent=2))
@@ -69,7 +79,8 @@ def main(argv=None):
                                     options.compiler, options.wine,
                                     required_textures=report.get("textures", ["terrain.png"]),
                                     expected_triangles=report["triangles"],
-                                    expected_materials=report.get("material_count", 1))
+                                    expected_materials=report.get("material_count", 1),
+                                    white_lighting=options.white_lighting)
                 info["archive"] = f"{zone}.eqg"
                 report.update(status="archive_validated", archive=info)
             (stage / "report.json").write_text(json.dumps(report, indent=2) + "\n")

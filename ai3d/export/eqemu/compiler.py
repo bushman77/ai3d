@@ -10,7 +10,7 @@ from .generate import zone_name
 
 
 def compile_zone(source, target, zone, compiler, wine="wine", *, required_textures=("terrain.png",),
-                 expected_triangles=None, expected_materials=None):
+                 expected_triangles=None, expected_materials=None, white_lighting=False):
     zone_name(zone)
     source, target = Path(source).resolve(), Path(target).resolve()
     compiler = Path(compiler).expanduser().resolve()
@@ -42,5 +42,8 @@ def compile_zone(source, target, zone, compiler, wine="wine", *, required_textur
         for key, expected in (("triangles", expected_triangles), ("materials", expected_materials)):
             if expected is not None and info["terrain"][key] != expected:
                 raise ValueError(f"Compiled {key} count {info['terrain'][key]} != {expected}")
+        if white_lighting:
+            from .lighting import white_light_archive
+            return white_light_archive(compiled, target, zone, required_textures)
         shutil.copyfile(compiled, target)
     return inspect_archive(target, zone, required_textures)

@@ -64,3 +64,21 @@ No general baking yet. Original scene files are not edited.
 Archive inspection with --zone now reports EQGT v2 counts; compilation
 requires matching triangle and material counts and all expected textures.
 These checks are not full semantic validation or client rendering tests.
+
+## EQ-003B: opt-in EQ Sage white vertex lighting
+
+Use a separate preview directory to avoid stale EQ Sage GLB caches:
+
+    mkdir -p ~/EQSage-terrain-lit
+    python3 -m ai3d eqemu light outputs/eqemu/terrain_fixture/terrain_fixture.eqg \
+        --zone terrain_fixture --output ~/EQSage-terrain-lit/terrain_fixture.eqg
+
+Or pass --white-lighting to eqemu generate/export for new archives.
+The default unmodified EQGZI output is retained for compatibility.
+Only single-terrain placeables with no regions or lights are supported.
+Repacking preserves all named payloads except the ZON lighting fields.
+Existing nonwhite lighting is rejected. The compiled TER vertex count determines
+lighting count, not the source mesh count. This is an EQ Sage preview workaround,
+not confirmation of EverQuest client compatibility or real lighting simulation.
+
+    python3 -m unittest discover -s tests -p 'test_eqemu*.py' -v
