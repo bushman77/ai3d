@@ -850,3 +850,9 @@ Uses the existing atlas rectangle and Heightfield.Decode checks for one- and two
 ## EQ-015D: block landscape section and seam validation
 
 Rerun `audit-block-heightmaps` to a new report path. Each block-local component is checked against its declared root and parser section base. Explicit relative translations must agree; omitted zero translations remain labelled provisional. Adjacent equal-resolution components under the same root are compared using their decoded edge heights, without averaging or modifying them. Duplicate section keys are reported and excluded from edge pairing. This is a diagnostic of parser section coordinates, not proof that every expected neighbor or runtime variant is present; `shared_heights_validated` remains false pending full topology/registration validation. Existing grid audit results retain their original meaning.
+
+## EQ-015E: block-local visibility candidates
+
+`decode-block-visibility <authorized-paks> <EGame> <block-heightmap-audit.json> <new-report.json> --authorized [mappings.usmap]`
+
+Reads only exact DataLayer allocations with existing BGRA8 checks. Two-subsection masks require the serialized UV stride to match the stored subsection dimension, and duplicate mask edges must agree before collapse. Output retains exact component path and section base, not atlas-derived world cells. The original world-grid decoder remains single-subsection only. No triangle omission, world registration, threshold verification or cross-component mask seam verification is performed. A failed mask is reported rather than substituted.
