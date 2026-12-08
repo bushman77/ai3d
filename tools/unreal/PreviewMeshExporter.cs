@@ -35,10 +35,24 @@ internal static class PreviewMeshExporter
         if(indices.Count==0)throw new InvalidDataException("No nondegenerate indexed triangles");
         return indices.ToArray();
     }
+    internal static string ValidateObjectPath(string path)
+    {
+        if(string.IsNullOrWhiteSpace(path))
+            throw new ArgumentException("Mesh reference is empty. Set AUTHORIZED_MESH_REFERENCE to an exact authorized object path.");
+        var dot=path.LastIndexOf('.');
+        var slash=path.LastIndexOf('/');
+        if(path!=path.Trim()||!path.StartsWith("/")||slash<=0||dot<=slash+1||dot==path.Length-1||
+           path.Contains(':')||path.Contains('\\')||path.Any(char.IsWhiteSpace)||
+           path.Split('/').Skip(1).Any(p=>p is "" or "." or "..")||
+           path.EndsWith(".uasset",StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Expected a full object reference, e.g. /Game/Models/SM_Rock.SM_Rock, not a package filename.");
+        return path;
+    }
     public static int Run(string[] args)
     {
         if(args.Length is not (7 or 8)||args[6]!="--authorized")
             throw new ArgumentException("export-preview-mesh <authorized-paks> <EGame> <exact-object-path> <lod-index> <new.glb> --authorized [mappings.usmap]");
+        var objectPath=ValidateObjectPath(args[3]);
         if(!Directory.Exists(args[1]))throw new DirectoryNotFoundException(args[1]);
         if(!Enum.TryParse<EGame>(args[2],out var game)||!Enum.IsDefined(game))throw new ArgumentException("Unknown engine profile");
         if(!int.TryParse(args[4],out int level)||level<0||level>16)throw new ArgumentException("Invalid LOD index");
@@ -47,9 +61,9 @@ internal static class PreviewMeshExporter
         using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));
         if(args.Length==8)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[7]);
         provider.Initialize();provider.Mount();
-        var mesh=provider.LoadPackageObject(args[3]) as UStaticMesh
+        var mesh=provider.LoadPackageObject(objectPath) as UStaticMesh
             ??throw new InvalidDataException("Selected object is not a readable static mesh");
-        if(mesh.GetPathName()!=args[3])throw new InvalidDataException("Selected object path mismatch");
+        if(mesh.GetPathName()!=objectPath)throw new InvalidDataException("Selected object path mismatch");
         var lods=mesh.RenderData?.LODs??throw new InvalidDataException("No conventional LODs");
         if(level>=lods.Length||lods[level].SkipLod)throw new InvalidDataException("Selected conventional LOD unavailable");
         var lod=lods[level];
@@ -75,7 +89,15 @@ internal static class PreviewMeshExporter
         bool rejected=false;
         try{Sections(source,[(0L,2L),(3L,1L)],4);}catch(InvalidDataException){rejected=true;}
         if(!rejected)throw new Exception("Overlapping sections accepted");
-        Console.WriteLine("Preview mesh exporter self-test: section assembly, degenerate filtering, overlap rejection passed");
+        if(ValidateObjectPath("/Game/Test/SM_Rock.SM_Rock")!="/Game/Test/SM_Rock.SM_Rock")
+            throw new Exception("Valid object path rejected");
+        foreach(var bad in new[]{""," ","SM_Rock","/Game/Test/SM_Rock","/Game/Test/SM_Rock.uasset"})
+        {
+            bool invalid=false;
+            try{ValidateObjectPath(bad);}catch(ArgumentException){invalid=true;}
+            if(!invalid)throw new Exception("Invalid object path accepted: "+bad);
+        }
+        Console.WriteLine("Preview mesh exporter self-test: section assembly, degenerate filtering, overlap rejection and object path validation passed");
         return 0;
     }
 }
