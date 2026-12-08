@@ -17,6 +17,10 @@ try
         uint[] indices = [0,2,1,0,3,2,4,6,5,4,7,6];
         Glb.Write(args[1], p, n, uv, indices);
     }
+    else if (args.Length == 2 && args[0] == "grid-fixture")
+    {
+        GridFixture.Generate(args[1]);
+    }
     else if (args.Length == 6 && args[0] == "export" && args[5] == "--authorized")
     {
         if (!Directory.Exists(args[1])) throw new ArgumentException("Container directory not found");
@@ -43,7 +47,7 @@ try
     }
     else
     {
-        Console.Error.WriteLine("Usage: fixture <out.glb> | export <paks-dir> <EGame> <asset-path> <out.glb> --authorized");
+        Console.Error.WriteLine("Usage: fixture <out.glb> | grid-fixture <new-directory> | export <paks-dir> <EGame> <asset-path> <out.glb> --authorized");
         return 2;
     }
     return 0;

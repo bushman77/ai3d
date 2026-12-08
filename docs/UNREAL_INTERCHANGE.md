@@ -36,5 +36,29 @@ The existing EQG tool can compile the resulting Blender scene:
 
     python3 -m ai3d eqemu export --scene outputs/unreal/fixture/terrain.blend --zone terrain_fixture --blender ~/opt/blender-4.5.17-linux-x64/blender --checkerboard
 
-EQ scale is provisional, and the EQ Sage white-vertex-lighting workaround
-is not yet automated. The generated fixture is original and can be reused.
+EQ scale is provisional; opt-in EQ Sage white vertex lighting is now
+available (see EQEMU.md). The generated fixture is original and can be reused.
+
+## EQ-003C: independent terrain tiles
+
+    dotnet build tools/unreal/UnrealInterchange.csproj
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- grid-fixture outputs/unreal/grid003c
+    ~/opt/blender-4.5.17-linux-x64/blender --background --python-exit-code 1 --python tools/unreal/assemble_terrain.py -- outputs/unreal/grid003c/manifest.json outputs/unreal/grid003c/assembled.blend
+    python3 -m ai3d eqemu export --scene outputs/unreal/grid003c/assembled.blend --zone grid003c --blender ~/opt/blender-4.5.17-linux-x64/blender --checkerboard --white-lighting
+
+Original fixture: 64 independent 100 m square GLBs, 81 vertices and 128 triangles
+per source tile, 8192 triangles in total, 112 adjacent boundaries. Bounds in
+Blender: X 0..800 m, Y -800..0 m; elevation varies smoothly. The JSON manifest
+specifies Blender-space metre translation, XYZ Euler degrees, positive local
+scale, tile size, origin and tolerance. Tile indices increase along +X/-Y.
+GLB internal transforms are applied first, then the manifest transform.
+Each tile must occupy its declared rectangle with complete nonoverlapping
+boundary segments; neighboring segments must match in XY and Z within 1 mm
+for the fixture. A mismatched segmentation is rejected, not resampled.
+No welding, interior overlap/hole detection, collision or automatic Unreal
+streaming transform extraction. This is a strict regular-grid assembler, not
+a general mesh repair engine. Source GLBs must be authorized and local to
+the manifest directory. Neutral material / checkerboard are diagnostic.
+The report contains actual Blender geometry counts and seam statistics.
+
+    python3 -m unittest discover -s tests -p 'test_terrain_grid.py' -v
