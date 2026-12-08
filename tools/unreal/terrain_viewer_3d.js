@@ -373,6 +373,103 @@ const TerrainStream={
   return result;
  }
 };
+// Diagnostic collision uses displayed triangles, never inferred invisible floors.
+const WalkCollision={
+ sub:(a,b)=>a.map((v,i)=>v-b[i]),
+ dot:(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0),
+ cross:(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],
+ rotate(q,v){const t=this.cross(q,v),u=this.cross(q,t.map((x,i)=>x+q[3]*v[i]));return v.map((x,i)=>x+2*u[i]);},
+ triangle(o,d,a,b,c,max){
+  const e=this.sub(b,a),f=this.sub(c,a),p=this.cross(d,f),det=this.dot(e,p);
+  if(Math.abs(det)<1e-9)return null;
+  const v=this.sub(o,a),u=this.dot(v,p)/det;if(u< -1e-7||u>1+1e-7)return null;
+  const q=this.cross(v,e),w=this.dot(d,q)/det;if(w< -1e-7||u+w>1+1e-7)return null;
+  const t=this.dot(f,q)/det;if(t<0||t>max)return null;
+  const n=this.cross(e,f),len=Math.hypot(...n);return len>1e-10?{t,n:n.map(x=>x/len)}:null;
+ },
+ box(o,d,lo,hi,max){
+  let a=0,b=max;
+  for(let i=0;i<3;i++){
+   if(Math.abs(d[i])<1e-12){if(o[i]<lo[i]||o[i]>hi[i])return false;continue;}
+   const x=(lo[i]-o[i])/d[i],y=(hi[i]-o[i])/d[i];a=Math.max(a,Math.min(x,y));b=Math.min(b,Math.max(x,y));if(a>b)return false;
+  }return true;
+ },
+ // Local-space BVH is built lazily for meshes actually approached.
+ tree(mesh){
+  if(mesh.tree)return mesh.tree;
+  const p=mesh.p,idx=mesh.i;
+  const build=(ids,depth)=>{
+   const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
+   for(const t of ids)for(let j=0;j<3;j++)for(let k=0;k<3;k++){const v=p[idx[t*3+j]*3+k];lo[k]=Math.min(lo[k],v);hi[k]=Math.max(hi[k],v);}
+   if(ids.length<=24||depth>=24)return {lo,hi,ids};
+   const k=hi.map((v,i)=>v-lo[i]).indexOf(Math.max(...hi.map((v,i)=>v-lo[i]))),mid=(lo[k]+hi[k])/2;
+   const left=[],right=[];
+   for(const t of ids){const c=(p[idx[t*3]*3+k]+p[idx[t*3+1]*3+k]+p[idx[t*3+2]*3+k])/3;(c<mid?left:right).push(t);}
+   if(!left.length||!right.length)return {lo,hi,ids};
+   return {lo,hi,left:build(left,depth+1),right:build(right,depth+1)};
+  };
+  return mesh.tree=build(Array.from({length:idx.length/3},(_,i)=>i),0);
+ },
+ meshRay(mesh,o,d,max,normalTransform,accept){
+  if(!this.box(o,d,mesh.lo,mesh.hi,max))return null;
+  let best=null;
+  const vertex=i=>Array.from(mesh.p.subarray(i*3,i*3+3));
+  const visit=node=>{
+   if(!this.box(o,d,node.lo,node.hi,best?best.t:max))return;
+   if(node.ids){for(const t of node.ids){
+    const i=t*3,h=this.triangle(o,d,vertex(mesh.i[i]),vertex(mesh.i[i+1]),vertex(mesh.i[i+2]),best?best.t:max);
+    if(h){const n=normalTransform(h.n);if(accept(n))best={t:h.t,n};}
+   }}else{visit(node.left);visit(node.right);}
+  };
+  visit(this.tree(mesh));return best;
+ },
+ prepare(m,placements){
+  const p=new Float32Array(m.positions),i=new Uint32Array(m.indices),lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
+  for(let j=0;j<p.length;j++){lo[j%3]=Math.min(lo[j%3],p[j]);hi[j%3]=Math.max(hi[j%3],p[j]);}
+  const center=lo.map((v,j)=>(v+hi[j])/2),extent=hi.map((v,j)=>(v-lo[j])/2);
+  const instances=placements.map(r=>{
+   const q=r.rotation_xyzw,s=r.scale,t=r.position_m;
+   const c=this.rotate(q,center.map((v,j)=>v*s[j])).map((v,j)=>v+t[j]);
+   const radius=Math.hypot(...extent.map((v,j)=>v*s[j]));
+   return {q,s,t,c,radius};
+  });
+  return {p,i,lo,hi,instances};
+ },
+ nearby(groups,pos,radius){
+  const result=[];
+  for(const g of groups){const m=g.collider;if(!m)continue;for(const r of m.instances)
+   if(Math.abs(r.c[0]-pos[0])<=r.radius+radius&&Math.abs(r.c[1]-pos[1])<=r.radius+radius&&Math.abs(r.c[2]-pos[2])<=r.radius+radius)result.push([m,r]);}
+  return result;
+ },
+ envRay(candidates,o,d,max,accept){
+  let best=null;
+  for(const [m,r] of candidates){
+   const inv=[-r.q[0],-r.q[1],-r.q[2],r.q[3]],a=this.rotate(inv,this.sub(o,r.t)).map((v,i)=>v/r.s[i]),b=this.rotate(inv,d).map((v,i)=>v/r.s[i]);
+   const h=this.meshRay(m,a,b,best?best.t:max,n=>{const v=this.rotate(r.q,n.map((x,i)=>x/r.s[i])),l=Math.hypot(...v);return v.map(x=>x/l);},accept);
+   if(h)best={...h,source:"mesh"};
+  }return best;
+ },
+ terrainRay(meshes,o,d,max,masked,accept){
+  let best=null;
+  for(const m of meshes){
+   const n=m.axis.length,p=m.xyz,off=m.offset||0,x0=p[0],x1=p[(n-1)*3],y0=p[1],y1=p[(n-1)*n*3+1];
+   if(!this.box(o,d,[x0,y0,m.minZ+off],[x1,y1,m.maxZ+off],best?best.t:max))continue;
+   const cell=(v,start,stride,k)=>{let a=0,b=n-1;while(b-a>1){const i=(a+b)>>1;if(p[start+i*stride+k]<=v)a=i;else b=i;}return a;};
+   const end=o.map((v,i)=>v+d[i]*max);
+   const xa=cell(Math.min(o[0],end[0]),0,3,0),xb=cell(Math.max(o[0],end[0]),0,3,0);
+   const ya=cell(Math.min(o[1],end[1]),0,n*3,1),yb=cell(Math.max(o[1],end[1]),0,n*3,1);
+   const vert=i=>[p[i*3],p[i*3+1],p[i*3+2]+off];
+   for(let y=ya;y<=yb;y++)for(let x=xa;x<=xb;x++){
+    if(masked&&m.hiddenQuads?.[y*(n-1)+x])continue;
+    const a=y*n+x,b=a+1,c=a+n,e=c+1;
+    for(const tri of [[a,b,e],[a,e,c]]){
+     const h=this.triangle(o,d,...tri.map(vert),best?best.t:max);
+     if(h&&accept(h.n))best={...h,source:"terrain"};
+    }
+   }
+  }return best;
+ }
+};
 class Terrain3D {
  constructor(info){
   this.info=info;this.cv=document.getElementById("terrain3d");this.el=id=>document.getElementById(id);
@@ -380,6 +477,7 @@ class Terrain3D {
   if(!this.gl)throw Error("WebGL2 unavailable; 2D inspection remains available.");
   this.meshes=new Map();this.generation=0;this.profileGeneration=0;this.selected=null;this.offsets=new Map();this.edgeCache=new Map();this.history=[];this.normalPlan=null;this.normalBusy=false;
   this.environmentGroups=[];this.environmentGeneration=0;this.environmentLabel="";
+  this.walk=null;this.walkKeys=new Set();
   this.streamGroups=new Map();this.streamEpoch=0;this.streamSignature="";this.streamTimer=null;
   this.yaw=-.65;this.pitch=.75;this.zoom=1;this.pan=[0,0];this.center=[0,0,0];this.homeCenter=[0,0,0];this.extent=1;
   this.tileSize=(info.samples-1)*info.spacing_m;
@@ -390,7 +488,7 @@ class Terrain3D {
   layout(location=1) in vec3 instancePosition;
   layout(location=2) in vec3 instanceScale;
   layout(location=3) in vec4 instanceRotation;
-  uniform int environmentMode;
+  uniform int environmentMode,firstPerson;
   uniform vec3 center;
   uniform vec2 rotation,pan,viewport;
   uniform float zoom,extent,exaggeration,zOffset;
@@ -411,7 +509,8 @@ class Terrain3D {
    float depth=cp*b+sp*p.z;
    vec2 screen=vec2(a,vertical)*zoom/extent;
    screen.x*=viewport.y/viewport.x;
-   gl_Position=vec4(screen+pan,clamp(-depth/(extent*20.0),-.99,.99),1.);
+   if(firstPerson==1){float z=-depth;float near=.05,far=5000.;float f=1.428148;gl_Position=vec4(a*f*viewport.y/viewport.x,vertical*f,((far+near)*z-2.*far*near)/(far-near),z);}
+   else gl_Position=vec4(screen+pan,clamp(-depth/(extent*20.0),-.99,.99),1.);
   }`;
   const fs=`#version 300 es
   precision highp float;
@@ -437,10 +536,10 @@ class Terrain3D {
   gl.attachShader(this.program,v);gl.attachShader(this.program,f);gl.linkProgram(this.program);
   gl.deleteShader(v);gl.deleteShader(f);
   if(!gl.getProgramParameter(this.program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(this.program));
-  this.uniform={};for(const k of ["center","rotation","pan","viewport","zoom","extent","exaggeration","heights","tint","lineMode","zOffset","environmentMode"])this.uniform[k]=gl.getUniformLocation(this.program,k);
+  this.uniform={};for(const k of ["center","rotation","pan","viewport","zoom","extent","exaggeration","heights","tint","lineMode","zOffset","environmentMode","firstPerson"])this.uniform[k]=gl.getUniformLocation(this.program,k);
   this.line=gl.createBuffer();
-  this.el("scope3d").onchange=()=>this.load();
-  this.el("detail3d").onchange=()=>this.load();
+  this.el("scope3d").onchange=()=>{this.exitWalk();this.load();};
+  this.el("detail3d").onchange=()=>{this.exitWalk();this.load();};
   this.el("height3d").oninput=()=>{this.el("heightlabel").textContent=this.el("height3d").value+"×";this.draw();};
   this.el("seams3d").onchange=()=>this.draw();
   this.el("terrainVisible").onchange=()=>this.draw();
@@ -448,8 +547,17 @@ class Terrain3D {
   this.el("fixture3d").onclick=()=>{this.stopStream();this.makeFixture();};
   this.el("autoStream").onchange=()=>{if(this.el("autoStream").checked){this.environmentGeneration++;this.clearEnvironment();this.el("environmentVisible").checked=true;this.scheduleStream(true);}else{this.stopStream();if(this.worldPages)this.chooseWorldCell();}};
   this.el("streamCandidates").onchange=()=>this.scheduleStream(true);
-  this.el("cameraDown").onclick=()=>this.moveCameraZ(-50);
-  this.el("cameraUp").onclick=()=>this.moveCameraZ(50);
+  this.el("walkStart").onclick=()=>this.startWalk(false);
+  this.el("walkSurface").onclick=()=>this.startWalk(true);
+  this.el("walkStop").onclick=()=>this.exitWalk();
+  this.el("walkRespawn").onclick=()=>{if(this.walk){this.walk.feet=this.walk.spawn.slice();this.walk.vz=0;this.walk.grounded=false;this.walk.fell=false;this.walk.falls=0;}};
+  document.addEventListener("keydown",e=>{if(this.walk&&document.pointerLockElement===this.cv&&["KeyW","KeyA","KeyS","KeyD","ShiftLeft","ShiftRight"].includes(e.code)){e.preventDefault();this.walkKeys.add(e.code);}});
+  document.addEventListener("keyup",e=>this.walkKeys.delete(e.code));
+  document.addEventListener("pointerlockchange",()=>this.walkKeys.clear());
+  window.addEventListener("blur",()=>this.walkKeys.clear());
+  document.addEventListener("mousemove",e=>{if(this.walk&&document.pointerLockElement===this.cv){this.yaw-=e.movementX*.002;this.pitch=Math.max(-1.5,Math.min(1.5,this.pitch+e.movementY*.002));}});
+  this.el("cameraDown").onclick=()=>{if(!this.walk)this.moveCameraZ(-50);};
+  this.el("cameraUp").onclick=()=>{if(!this.walk)this.moveCameraZ(50);};
   this.el("cameraZ").onchange=()=>{const z=this.el("cameraZ").valueAsNumber;if(Number.isFinite(z))this.moveCameraZ(z-this.center[2]);};
   this.cv.onkeydown=e=>{if(e.key==="PageDown"||e.key==="PageUp"){e.preventDefault();this.moveCameraZ(e.key==="PageDown"?-25:25);}};
   const vi=this.info.visibility_preview;
@@ -461,8 +569,8 @@ class Terrain3D {
   this.el("environmentLoad").onclick=()=>this.loadEnvironment();
   this.el("environmentFocus").onclick=()=>this.focusEnvironment();
   this.el("environmentClear").onclick=()=>{this.stopStream();this.environmentGeneration++;this.clearEnvironment();this.el("environmentStatus").textContent="No environmental layer loaded.";this.draw();};
-  this.el("reset3d").onclick=()=>{this.reset();this.draw();};
-  this.el("world3d").onclick=()=>{const scope=this.el("scope3d");if(scope.value!=="world"){scope.value="world";this.load();}else{this.reset();this.draw();}};
+  this.el("reset3d").onclick=()=>{this.exitWalk();this.reset();this.draw();};
+  this.el("world3d").onclick=()=>{this.exitWalk();const scope=this.el("scope3d");if(scope.value!=="world"){scope.value="world";this.load();}else{this.reset();this.draw();}};
   this.el("viewOnly3d").onclick=()=>{const b=this.el("viewOnly3d"),active=this.el("scene3d").classList.toggle("view-only");b.setAttribute("aria-pressed",String(active));b.textContent=active?"Show diagnostics":"Hide diagnostics";};
   this.el("full3d").onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else this.el("scene3d").requestFullscreen().catch(e=>this.status(String(e)));};
   this.el("edge3d").onchange=()=>this.profile();
@@ -477,6 +585,7 @@ class Terrain3D {
   this.el("discard3d").onclick=()=>{this.normalPlan=null;this.showNormalization();this.el("normalStatus").textContent="Preview discarded; manual offsets restored.";};
   let drag=null;
   this.cv.onpointerdown=e=>{
+   if(this.walk){e.preventDefault();this.cv.requestPointerLock();return;}
    if(drag||![0,1,2].includes(e.button))return;
    e.preventDefault();this.cv.focus({preventScroll:true});this.cv.setPointerCapture(e.pointerId);
    drag={id:e.pointerId,x:e.clientX,y:e.clientY,button:e.button,
@@ -520,7 +629,7 @@ class Terrain3D {
    this.draw();
   };
   this.cv.addEventListener("wheel",e=>{
-   e.preventDefault();
+   e.preventDefault();if(this.walk)return;
    const screen=this.screen(e),delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?this.cv.clientHeight:1);
    if(e.shiftKey){this.moveCameraZ(-delta*.25);return;}
    const next=Math.max(.02,Math.min(4096,this.zoom*Math.exp(-delta*.001)));
@@ -532,8 +641,84 @@ class Terrain3D {
   this.initWorldPages();
  }
  status(s){this.el("status3d").textContent=s;}
+ walkGroups(){return this.el("environmentVisible").checked&&this.el("walkMeshes").checked?(this.el("autoStream").checked?[...this.streamGroups.values()].flatMap(e=>e.groups):this.environmentGroups):[];}
+ walkRay(candidates,o,d,max,accept){
+  const a=this.el("terrainVisible").checked?WalkCollision.terrainRay(this.meshes.values(),o,d,max,this.el("visibility3d").checked,accept):null;
+  const b=WalkCollision.envRay(candidates,o,d,a?a.t:max,accept);
+  return b||a;
+ }
+ startWalk(surface){
+  if(this.walk||this.loading||!this.meshes.size){this.el("walkStatus").textContent="Wait until terrain loading is complete, or exit the current walk.";return;}
+  const c=this.camera(),ray=TerrainCamera.ray([0,0],c);
+  let feet=this.center.slice();
+  if(Math.abs(ray.direction[2])>.05)feet=TerrainCamera.point(ray,(this.center[2]-ray.origin[2])/ray.direction[2]);
+  if(surface){
+   const top=this.info.max_m+500;
+   const hit=WalkCollision.terrainRay(this.meshes.values(),[feet[0],feet[1],top],[0,0,-1],top-this.info.min_m+500,this.el("visibility3d").checked,n=>Math.abs(n[2])>.5);
+   if(!hit){this.el("walkStatus").textContent="No visible terrain below the view centre. Use Walk from pivot at an interior floor.";return;}
+   feet[2]=top-hit.t+.03;
+  }else feet[2]+=.08;
+  this.walk={feet,spawn:feet.slice(),vz:0,grounded:false,fell:false,falls:0,contacts:0,source:"none",last:performance.now(),acc:0};
+  this.pan=[0,0];this.pitch=0;this.el("freePivot").checked=true;
+  this.el("walkStart").disabled=this.el("walkSurface").disabled=true;
+  this.el("walkStop").disabled=this.el("walkRespawn").disabled=false;
+  this.center=[feet[0],feet[1],feet[2]+1.7];
+  this.cv.focus({preventScroll:true});
+  try{const lock=this.cv.requestPointerLock();if(lock?.catch)lock.catch(()=>{});}catch(e){}
+  this.scheduleStream(true);this.draw();
+  const state=this.walk;
+  const loop=now=>{
+   if(this.walk!==state||this.lost)return;
+   const dt=Math.min(.05,Math.max(0,(now-state.last)/1000));state.last=now;
+   // Freeze while required pages are in flight, not on an invented floor.
+   const ready=!this.loading&&(!this.el("autoStream").checked||!this.worldPages||this.streamPlan().every(id=>this.streamGroups.has(id)));
+   if(ready&&!state.fell&&document.pointerLockElement===this.cv){
+    state.acc+=dt;while(state.acc>=1/60){this.walkStep(1/60);state.acc-=1/60;if(state.fell)break;}
+   }else state.acc=0;
+   this.center=[state.feet[0],state.feet[1],state.feet[2]+1.7];
+   this.el("walkStatus").textContent=(state.fell?"FALL DETECTED — respawn":!ready?"Waiting for streamed geometry":document.pointerLockElement!==this.cv?"Paused — click view to resume":state.grounded?"Grounded: "+state.source:"Airborne")+" · XYZ "+state.feet.map(v=>v.toFixed(2)).join(", ")+" · wall contacts "+state.contacts+" · falls "+state.falls;
+   this.draw();requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+ }
+ exitWalk(){
+  if(!this.walk)return;
+  this.walk=null;this.walkKeys.clear();
+  if(document.pointerLockElement===this.cv)document.exitPointerLock();
+  this.el("walkStart").disabled=this.el("walkSurface").disabled=false;
+  this.el("walkStop").disabled=this.el("walkRespawn").disabled=true;
+  this.el("walkStatus").textContent="Walking ended. Free camera available.";
+  this.draw();
+ }
+ walkStep(dt){
+  const w=this.walk,p=w.feet,k=this.walkKeys;
+  const forward=Number(k.has("KeyW"))-Number(k.has("KeyS")),side=Number(k.has("KeyD"))-Number(k.has("KeyA")),len=Math.hypot(forward,side)||1;
+  const speed=k.has("ShiftLeft")||k.has("ShiftRight")?4.5:2.2;
+  const dx=(side*Math.cos(this.yaw)-forward*Math.sin(this.yaw))*speed*dt/len;
+  const dy=(-side*Math.sin(this.yaw)-forward*Math.cos(this.yaw))*speed*dt/len;
+  const candidates=WalkCollision.nearby(this.walkGroups(),p,4+Math.abs(w.vz)*dt);
+  // Three-height forward probes with lateral offsets. Diagnostic, not a swept capsule.
+  const wall=n=>Math.abs(n[2])<.75, floor=n=>Math.abs(n[2])>=.55;
+  for(const [ax,ay] of [[dx,0],[0,dy]]){
+   const distance=Math.hypot(ax,ay);if(!distance)continue;
+   const d=[ax/distance,ay/distance,0];let blocked=false;
+   for(const h of [.35,.95,1.55])for(const lateral of [-.18,0,.18]){
+    const o=[p[0]-d[1]*lateral,p[1]+d[0]*lateral,p[2]+h];
+    if(this.walkRay(candidates,o,d,distance+.30,wall)){blocked=true;break;}
+   }
+   if(blocked)w.contacts++;else{p[0]+=ax;p[1]+=ay;}
+  }
+  w.vz=Math.max(-55,w.vz-9.81*dt);
+  const drop=-w.vz*dt,step=w.grounded ? .30 : .025;
+  const origin=[p[0],p[1],p[2]+step];
+  const hit=this.walkRay(candidates,origin,[0,0,-1],step+drop+(w.grounded ? .12 : .015),floor);
+  if(hit){p[2]=origin[2]-hit.t+.005;w.vz=0;w.grounded=true;w.source=hit.source;}
+  else{p[2]-=drop;w.grounded=false;w.source="none";}
+  // Stop and report a runaway fall, without masking the opening.
+  if(p[2]<Math.min(-1500,w.spawn[2]-500)){w.fell=true;w.falls++;}
+ }
  moveCameraZ(delta){
-  if(!Number.isFinite(delta))return;
+  if(this.walk||!Number.isFinite(delta))return;
   this.el("freePivot").checked=true;
   this.center[2]=Math.max(-100000,Math.min(100000,this.center[2]+delta));
   this.draw();
@@ -557,7 +742,8 @@ class Terrain3D {
    const t=(camera.center[2]-ray.origin[2])/ray.direction[2];
    focus=TerrainCamera.point(ray,t);
   }
-  const span=2*this.extent/this.zoom/Math.min(1,Math.max(.1,camera.aspect));
+  if(this.walk)focus=this.walk.feet;
+  const span=this.walk?800:2*this.extent/this.zoom/Math.min(1,Math.max(.1,camera.aspect));
   return TerrainStream.plan(this.worldPages,focus,span,this.tileSize,this.el("streamCandidates").checked);
  }
  scheduleStream(force=false){
@@ -826,7 +1012,7 @@ class Terrain3D {
    gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(m.positions),gl.STATIC_DRAW);
    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(m.indices),gl.STATIC_DRAW);
    gl.bindBuffer(gl.ARRAY_BUFFER,instances);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(placements.flatMap(p=>[...p.position_m,...p.scale,...p.rotation_xyzw])),gl.STATIC_DRAW);
-   groups.push({vbo,ibo,instances,count:m.indices.length,placements:placements.length,color:m.color});
+   groups.push({vbo,ibo,instances,count:m.indices.length,placements:placements.length,color:m.color,collider:WalkCollision.prepare(m,placements)});
   }
   return groups;
  }
@@ -889,7 +1075,7 @@ class Terrain3D {
      const o=document.createElement("option");o.value=g.id;o.textContent=g.label+" · "+g.page_ids.length+" pages";o.disabled=!g.page_ids.length;select.append(o);
     }
     const focus=()=>{
-     const g=index.facilities.find(g=>g.id===select.value);
+     this.exitWalk();const g=index.facilities.find(g=>g.id===select.value);
      if(!g){this.el("facilityStatus").textContent="Normal world streaming";this.scheduleStream(true);return;}
      this.center=g.root_position_m.slice();this.pan=[0,0];this.zoom=Math.max(.02,Math.min(4096,this.extent/600));
      this.el("freePivot").checked=true;this.el("autoStream").checked=true;this.el("environmentVisible").checked=true;
@@ -921,7 +1107,7 @@ class Terrain3D {
   }catch(e){this.el("environmentStatus").textContent=String(e);}
  }
  chooseWorldCell(){
-  this.stopStream();
+  this.exitWalk();this.stopStream();
   const cell=this.el("worldCell").value,page=this.el("worldPage"),index=this.worldPages;
   const ids=cell==="overview"?(index.overview?[index.overview]:[]):index.cells.find(c=>c.x+","+c.y===cell)?.pages||[];
   page.replaceChildren();
@@ -933,7 +1119,7 @@ class Terrain3D {
   else{this.environmentGeneration++;this.clearEnvironment();this.draw();}
  }
  async loadWorldPage(id){
-  this.stopStream();
+  this.exitWalk();this.stopStream();
   const gen=++this.environmentGeneration;
   this.el("worldPageStatus").textContent="Loading "+id+"…";
   try{
@@ -963,7 +1149,7 @@ class Terrain3D {
   }catch(e){if(gen===this.environmentGeneration)this.el("environmentStatus").textContent=String(e);}
  }
  focusEnvironment(){
-  if(!this.environmentFocus)return;
+  this.exitWalk();if(!this.environmentFocus)return;
   const {lo,hi}=this.environmentFocus,ex=Number(this.el("height3d").value);
   this.center=lo.map((v,i)=>(v+hi[i])/2);this.pan=[0,0];
   this.zoom=TerrainCamera.fitZoom(lo,hi,this.extent,this.cv.clientHeight/Math.max(1,this.cv.clientWidth),ex);
@@ -1033,7 +1219,7 @@ class Terrain3D {
    maskCount=k;maskIbo=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,maskIbo);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,filtered.subarray(0,k),gl.STATIC_DRAW);
   }
   const edge=(side)=>{const out=new Float32Array(n*3);for(let i=0;i<n;i++){const k=side==="west"?i*n:side==="east"?i*n+n-1:side==="north"?i:(n-1)*n+i;out.set(xyz.subarray(k*3,k*3+3),i*3);}return out;};
-  this.meshes.set(this.key(...d.tile),{vbo,ibo,count:idx.length,maskIbo,maskCount,axis:d.axis,xyz,rawXYZ:xyz,minZ,maxZ,key:this.key(...d.tile),offset:this.offset(this.key(...d.tile)),edges:Object.fromEntries(["west","east","north","south"].map(s=>[s,edge(s)]))});
+  this.meshes.set(this.key(...d.tile),{vbo,ibo,count:idx.length,maskIbo,maskCount,hiddenQuads:d.hidden_quads,axis:d.axis,xyz,rawXYZ:xyz,minZ,maxZ,key:this.key(...d.tile),offset:this.offset(this.key(...d.tile)),edges:Object.fromEntries(["west","east","north","south"].map(s=>[s,edge(s)]))});
   if(this.normalActive())this.rebuildMesh(this.meshes.get(this.key(...d.tile)));
  }
  draw(){
@@ -1045,8 +1231,9 @@ class Terrain3D {
   if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}
   gl.viewport(0,0,w,h);gl.clearColor(.045,.07,.10,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   gl.useProgram(this.program);gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);
+  gl.uniform1i(u.firstPerson,this.walk?1:0);
   gl.uniform3fv(u.center,this.center);gl.uniform2f(u.rotation,this.yaw,this.pitch);gl.uniform2fv(u.pan,this.pan);gl.uniform2f(u.viewport,w,h);
-  gl.uniform1f(u.zoom,this.zoom);gl.uniform1f(u.extent,this.extent);gl.uniform1f(u.exaggeration,Number(this.el("height3d").value));gl.uniform2f(u.heights,this.info.min_m,this.info.max_m);
+  gl.uniform1f(u.zoom,this.zoom);gl.uniform1f(u.extent,this.extent);gl.uniform1f(u.exaggeration,this.walk?1:Number(this.el("height3d").value));gl.uniform2f(u.heights,this.info.min_m,this.info.max_m);
   gl.uniform1i(u.environmentMode,0);gl.uniform1i(u.lineMode,0);gl.enableVertexAttribArray(0);
   if(this.el("terrainVisible").checked)for(const m of this.meshes.values()){
    gl.uniform1f(u.zOffset,m.offset||0);
@@ -1054,6 +1241,7 @@ class Terrain3D {
    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,masked?m.maskIbo:m.ibo);gl.drawElements(gl.TRIANGLES,masked?m.maskCount:m.count,gl.UNSIGNED_INT,0);
   }
   this.drawEnvironment();
+  if(this.walk)return;
   // Diagnostic outlines are deliberately visible even behind surfaces.
   gl.disable(gl.DEPTH_TEST);gl.uniform1i(u.lineMode,1);
   const line=(a,color,mode=gl.LINE_STRIP,offset=0)=>{if(!a||!a.length)return;gl.uniform1f(u.zOffset,offset);gl.uniform3fv(u.tint,color);gl.bindBuffer(gl.ARRAY_BUFFER,this.line);gl.bufferData(gl.ARRAY_BUFFER,a,gl.STREAM_DRAW);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);gl.drawArrays(mode,0,a.length/3);};
