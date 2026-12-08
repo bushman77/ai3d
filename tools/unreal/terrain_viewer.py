@@ -305,7 +305,7 @@ class Terrain:
     def mesh(self,k,step):
         axis,heights=mesh_samples(self.field(k),self.n,step)
         return {"tile":list(k),"axis":axis,"heights":heights,"height_unit_m":self.unit,
-                sample_spacing_m":self.spacing,"step":step,"z_offset_m":self.z_offset(k)}
+                "sample_spacing_m":self.spacing,"step":step,"z_offset_m":self.z_offset(k)}
 
     def slope(self,k,threshold,radius,strength):
         return slope_preview(self.field(k),self.n,self.unit,self.spacing,threshold,radius,strength)
