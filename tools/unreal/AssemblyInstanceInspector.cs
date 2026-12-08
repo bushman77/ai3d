@@ -26,11 +26,39 @@ internal static class AssemblyInstanceInspector
         double[] q = [t.Rotation.X, t.Rotation.Y, t.Rotation.Z, t.Rotation.W];
         double[] s = [t.Scale3D.X, t.Scale3D.Y, t.Scale3D.Z];
         if (!p.Concat(q).Concat(s).All(double.IsFinite)) {reason="nonfinite_transform";return null;}
-        double norm = Math.Sqrt(q.Sum(v => v*v));
-        if (Math.Abs(norm-1)>1e-3) {reason="quaternion_not_unit";return null;}
+        var normalized=NormalizeNearUnit(q,out double norm);
+        if (normalized==null) {reason="quaternion_not_unit";return null;}
         if (s.Any(v=>v==0)) {reason="zero_scale";return null;}
-        reason="valid";
-        return new { translation_cm=p, rotation_xyzw=q, scale=s };
+        reason=Math.Abs(norm-1)>1e-8?"valid_normalized":"valid";
+        return new { translation_cm=p, rotation_xyzw=normalized, scale=s,
+            source_rotation_xyzw=q, source_quaternion_norm=norm };
+    }
+
+    // Preserve source values. Only correct a small magnitude deviation,
+    // not an arbitrary or degenerate rotation.
+    internal static double[]? NormalizeNearUnit(double[] q,out double norm)
+    {
+        norm=Math.Sqrt(q.Sum(v=>v*v));
+        if(q.Length!=4||!double.IsFinite(norm)||Math.Abs(norm-1)>0.005)return null;
+        double length=norm;
+        return q.Select(v=>v/length).ToArray();
+    }
+
+    public static int SelfTest()
+    {
+        double[] q=[0.019814793,-0.13465671,0.7829108,0.60427034];
+        var normalized=NormalizeNearUnit(q,out double norm);
+        if(normalized==null||Math.Abs(norm-0.9983070770709845)>1e-10||
+            Math.Abs(normalized.Sum(v=>v*v)-1)>1e-12||
+            Math.Abs(normalized[2]/normalized[3]-q[2]/q[3])>1e-12)
+            throw new Exception("Near-unit quaternion correction failed");
+        if(NormalizeNearUnit([0,0,0,0],out _)!=null||
+            NormalizeNearUnit([0,0,0,0.98],out _)!=null||
+            NormalizeNearUnit([0,0,0,double.NaN],out _)!=null||
+            NormalizeNearUnit([1,0,0],out _)!=null)
+            throw new Exception("Invalid quaternion accepted");
+        Console.WriteLine("Instance transform self-test: bounded normalization and invalid quaternion rejection passed");
+        return 0;
     }
 
     // Describe the actual installed parser's public API. Never infer a

@@ -643,3 +643,11 @@ records unresolved and unclassified indexed map references, and inspects each
 unique matched package once. Includes LOD and collision metadata without treating
 these as active art. Index reports component and unique mesh reference counts;
 no geometry export, recursive traversal, runtime activation or placement.
+
+### Instance quaternion precision
+
+Near-unit finite parser-derived quaternions (absolute magnitude error at most
+0.005) are normalized in double precision. Original quaternion and magnitude
+are retained per accepted instance. Larger deviations, nonfinite values and
+zero scales remain rejected. No component or world placement is inferred.
+Run `test-assembly-instances` for a numeric regression and invalid inputs.
