@@ -47,3 +47,20 @@ as a production zone. Source geometry must be appropriately licensed.
 
 Real material conversion, semantic archive geometry validation, client testing
 and server integration remain pending.
+
+## EQ-002C: diffuse material translation
+
+    python3 -m ai3d eqemu export --scene path/to/scene.blend --zone gateway_diffuse \
+        --materials --blender /path/to/blender
+
+Use --source-only to inspect generated materials first. Supports direct
+Principled base-color images, solid colors, explicit UV maps and static
+POINT mapping nodes. Packed PNGs are preserved and other images exported
+as PNG; unsupported base-color node graphs fail with a diagnostic rather
+than silently substituting a texture. Normal/roughness/metallic/emission
+and alpha are not translated, and transparency is exported opaque.
+No general baking yet. Original scene files are not edited.
+
+Archive inspection with --zone now reports EQGT v2 counts; compilation
+requires matching triangle and material counts and all expected textures.
+These checks are not full semantic validation or client rendering tests.

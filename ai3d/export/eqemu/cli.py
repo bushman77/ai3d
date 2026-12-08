@@ -24,12 +24,14 @@ def main(argv=None):
     generate.add_argument("--wine", default="wine")
     generate.add_argument("--source-only", action="store_true")
     generate.add_argument("--output-root", type=Path, default=REPO_ROOT / "outputs" / "eqemu")
-    export = sub.add_parser("export", help="Export static Blender geometry with a diagnostic texture")
+    export = sub.add_parser("export", help="Export static Blender geometry and optional diffuse textures")
     export.add_argument("--scene", type=Path, required=True)
     export.add_argument("--zone", required=True)
     export.add_argument("--blender", default=os.environ.get("AI3D_BLENDER", "blender"))
     export.add_argument("--scale", type=float, default=2.0, help="EQ units per Blender unit (provisional)")
-    export.add_argument("--checkerboard", action="store_true", required=True, help="Explicitly replace scene materials for geometry testing")
+    mode = export.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--checkerboard", action="store_true", help="Replace scene materials for geometry testing")
+    mode.add_argument("--materials", action="store_true", help="Translate diffuse materials; full PBR and transparency are unsupported")
     export.add_argument("--compiler", default=os.environ.get("AI3D_EQGZI", "~/opt/eqemu-tools/eqgzi"))
     export.add_argument("--wine", default="wine")
     export.add_argument("--source-only", action="store_true")
@@ -55,7 +57,8 @@ def main(argv=None):
             if options.command == "export":
                 from .scene import export_scene
                 source, report = export_scene(stage / "source", options.scene, zone,
-                                              options.blender, options.scale)
+                                              options.blender, options.scale,
+                                              "diffuse" if options.materials else "checkerboard")
             else:
                 source = generate_sources(stage / "source", zone, options.width, options.length)
                 report = {"zone": zone, "width_eq_units": options.width,
@@ -63,7 +66,10 @@ def main(argv=None):
             report["status"] = "source_only"
             if not options.source_only:
                 info = compile_zone(source, stage / f"{zone}.eqg", zone,
-                                    options.compiler, options.wine)
+                                    options.compiler, options.wine,
+                                    required_textures=report.get("textures", ["terrain.png"]),
+                                    expected_triangles=report["triangles"],
+                                    expected_materials=report.get("material_count", 1))
                 info["archive"] = f"{zone}.eqg"
                 report.update(status="archive_validated", archive=info)
             (stage / "report.json").write_text(json.dumps(report, indent=2) + "\n")

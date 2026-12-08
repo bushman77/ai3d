@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 def fixture_archive(path):
-    files = {"ai3d_test.ter": b"EQGT" + bytes(12),
+    files = {"ai3d_test.ter": struct.pack("<4s5I", b"EQGT", 2, 0, 1, 4, 2),
              "terrain.png": checkerboard(),
              "ai3d_test.zon": b"EQGZ" + bytes(12)}
     directory = struct.pack("<I", len(files))
@@ -60,6 +60,7 @@ class EQEmuTests(unittest.TestCase):
             report = inspect_archive(path, "ai3d_test", ("terrain.png",))
             self.assertEqual(report["directory_entries"], 4)
             self.assertEqual(len(report["files"]), 3)
+            self.assertEqual(report["terrain"]["triangles"], 2)
             with self.assertRaises(ValueError):
                 inspect_archive(path, "wrong")
             path.write_bytes(path.read_bytes()[:-5])

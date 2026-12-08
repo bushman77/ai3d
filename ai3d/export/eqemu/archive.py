@@ -81,15 +81,21 @@ def inspect_archive(path, zone=None, required_textures=()):
         require(crc in entries, "Filename CRC mismatch: " + name)
         named[name] = entries.pop(crc)
     require(pos == len(directory) and not entries, "Filename directory mismatch")
+    terrain = None
     if zone is not None:
         for extension, signature in (("ter", b"EQGT"), ("zon", b"EQGZ")):
             name = f"{zone}.{extension}"
             require(named.get(name, b"").startswith(signature), "Missing or invalid " + name)
+        raw = named[f"{zone}.ter"]
+        require(len(raw) >= 24, "Truncated EQGT header")
+        _, ver, strings, mats, verts, tris = struct.unpack_from("<4s5I", raw)
+        require(ver == 2 and 24 + strings <= len(raw), "Invalid EQGT v2 header")
+        terrain = {"version": ver, "materials": mats, "vertices": verts, "triangles": tris}
         for name in required_textures:
             require(named.get(name, b"").startswith(b"\x89PNG\r\n\x1a\n"),
                     "Missing or invalid PNG: " + name)
     return {"archive": str(path), "format": "PFS", "version": version,
-            "archive_bytes": len(data), "directory_entries": count,
+            "archive_bytes": len(data), "directory_entries": count, "terrain": terrain,
             "files": [{"name": name, "bytes": len(payload),
                        "signature_hex": payload[:12].hex()}
                       for name, payload in named.items()]}

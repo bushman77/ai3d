@@ -9,7 +9,8 @@ from .archive import inspect_archive
 from .generate import zone_name
 
 
-def compile_zone(source, target, zone, compiler, wine="wine"):
+def compile_zone(source, target, zone, compiler, wine="wine", *, required_textures=("terrain.png",),
+                 expected_triangles=None, expected_materials=None):
     zone_name(zone)
     source, target = Path(source).resolve(), Path(target).resolve()
     compiler = Path(compiler).expanduser().resolve()
@@ -37,6 +38,9 @@ def compile_zone(source, target, zone, compiler, wine="wine"):
         compiled = work / "out" / f"{zone}.eqg"
         if not compiled.is_file():
             raise RuntimeError("EQGZI did not produce the expected archive")
-        inspect_archive(compiled, zone, ("terrain.png",))
+        info = inspect_archive(compiled, zone, required_textures)
+        for key, expected in (("triangles", expected_triangles), ("materials", expected_materials)):
+            if expected is not None and info["terrain"][key] != expected:
+                raise ValueError(f"Compiled {key} count {info['terrain'][key]} != {expected}")
         shutil.copyfile(compiled, target)
-    return inspect_archive(target, zone, ("terrain.png",))
+    return inspect_archive(target, zone, required_textures)
