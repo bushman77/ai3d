@@ -62,3 +62,25 @@ the manifest directory. Neutral material / checkerboard are diagnostic.
 The report contains actual Blender geometry counts and seam statistics.
 
     python3 -m unittest discover -s tests -p 'test_terrain_grid.py' -v
+
+## EQ-004A: read-only Unreal level inspection
+
+    dotnet build tools/unreal/UnrealInterchange.csproj
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- inspect-level /path/to/paks GAME_UE5_2 'full/indexed/level.umap' /new/path/level.json
+
+Optional final argument: a local, authorized .usmap matching the cooked build.
+Inspect a persistent world and one streamed level separately. The command mounts
+readable containers, loads only the selected package's exports, and reports
+world/level references, actor roots, scene component relative transforms,
+attachment/template references, static mesh references, and streaming transforms.
+Reference resolution can consult package metadata but does not load mesh geometry.
+The report preserves serialized field presence and values rather than assuming
+missing fields are zero or identity. Rotations retain Unreal pitch/yaw/roll or
+quaternion XYZW; translation is in native centimetres. No world-space
+composition or conversion to Blender is claimed. Origin and partition metadata
+may require additional inspection; instanced meshes and streamed cells are not
+expanded. The inspector reports per-export failures; exit 3 means partial or
+failed package inspection, but a diagnostic JSON may still be written.
+Existing output is not replaced. A complete export pass does not prove schema
+coverage or world placement. Unversioned properties may require matching mappings.
+Use only assets you are authorized to inspect or convert; no archive key submission.

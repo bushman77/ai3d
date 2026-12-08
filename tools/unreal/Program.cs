@@ -5,6 +5,8 @@ using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 
 try
 {
+    if (args.Length > 0 && args[0] == "inspect-level")
+        return LevelInspector.Run(args);
     if (args.Length == 2 && args[0] == "fixture")
     {
         // Two original 100m square tiles, duplicate shared-edge vertices.
@@ -47,7 +49,7 @@ try
     }
     else
     {
-        Console.Error.WriteLine("Usage: fixture <out.glb> | grid-fixture <new-directory> | export <paks-dir> <EGame> <asset-path> <out.glb> --authorized");
+        Console.Error.WriteLine("Usage: inspect-level <paks-dir> <EGame> <level.umap> <report.json> [mappings.usmap] | fixture <out.glb> | grid-fixture <new-directory> | export <paks-dir> <EGame> <asset-path> <out.glb> --authorized");
         return 2;
     }
     return 0;
