@@ -664,3 +664,13 @@ and applies a 100,000 instance inspection budget per package. Unavailable,
 invalid, inherited and over-budget buffers remain unresolved. All roles are
 inventory candidates, not active world geometry. No source world placement,
 attachment resolution, or mesh conversion is claimed.
+
+## EQ-010A: component transform provenance
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- inspect-component-transform-sources /path/to/authorized/paks GAME_UE5_2 /indexed/level.umap /new/report.json --authorized
+
+Inspects a selected level’s scene components and bounded template chains.
+Retains first explicitly serialized transform and attachment properties with
+source path/depth, separate public parser fields, and unresolved template
+status. No default substitution, template attachment remapping, socket,
+streaming, runtime activation or world transform resolution is claimed.
