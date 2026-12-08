@@ -89,7 +89,8 @@ internal static class HeightmapAudit
     }
     public static int Run(string[] args)
     {
-        bool localBlocks=args[0]=="audit-block-heightmaps";
+        bool exportSamples=args[0]=="prepare-block-height-samples";
+        bool localBlocks=exportSamples||args[0]=="audit-block-heightmaps";
         if(localBlocks ? (args.Length is not (6 or 7)||args[5]!="--authorized") : args.Length is not (5 or 6))
             throw new ArgumentException("audit-block-heightmaps <authorized-paks> <EGame> <landscape-package-inspection.json> <new-report.json> --authorized [mappings.usmap]");
         if(!Directory.Exists(args[1]))throw new DirectoryNotFoundException(args[1]);
@@ -200,7 +201,15 @@ internal static class HeightmapAudit
                                 var field=Heightfield.Decode(bytes,tex.Width,tex.Height,rect.X,rect.Y,q,n);
                                 ushort min=ushort.MaxValue,max=ushort.MinValue;
                                 foreach(ushort v in field){min=Math.Min(min,v);max=Math.Max(max,v);}
+                                string? encoded=null;
+                                if(exportSamples)
+                                {
+                                    byte[] packed=new byte[field.Length*2];int offset=0;
+                                    foreach(ushort v in field){packed[offset++]=(byte)(v&255);packed[offset++]=(byte)(v>>8);}
+                                    encoded=Convert.ToBase64String(packed);
+                                }
                                 sampleAudit=new{status="decoded",logical_side=field.GetLength(0),min_encoded=min,max_encoded=max,
+                                    samples_u16le_base64=encoded,
                                     min_local_height=Heightfield.LocalHeight(min),max_local_height=Heightfield.LocalHeight(max),
                                     duplicated_subsection_edges_validated=n==2};
                                 decoded++;
@@ -264,8 +273,8 @@ internal static class HeightmapAudit
             atlas_overlap_pairs=overlapPairs,unique_heightmap_textures=textures.Count,bgra8_full_size_mip_textures=suitable,
             root_transforms_reported=roots,components_with_layer_allocations=layerRecords,visibility_name_candidates=visibilityCandidates,
             mounted_containers=provider.MountedVfs.Count,height_data_decoded=localBlocks&&decoded==total&&total>0,decoded_components=decoded,decode_failures=decodeFailures,section_serialized_matches=sectionVerified,section_provisional_zero_defaults=sectionDefaults,section_review_required=sectionReview,duplicate_section_keys=duplicateSections,neighbor_edges_checked=seamPairs,neighbor_edges_with_mismatch=seamMismatchPairs,neighbor_edge_samples=seamSamples,neighbor_edge_sample_mismatches=seamMismatches,shared_heights_validated=false,visibility_resolved=false,placement_resolved=false};
-        var report=new{schema=localBlocks?"ai3d.block-heightmap-audit.v1":"ai3d.heightmap-metadata-audit.v1",engine=game.ToString(),source_report=args[3],sparse_grid=sparse,summary,
-            caveats=new[]{localBlocks?"Native sample ranges are in landscape-local units; no geometry or raw texture payload is exported.":"Mip metadata does not prove bulk payload availability or linear layout; no bulk data explicitly read.",
+        var report=new{schema=localBlocks?"ai3d.block-heightmap-audit.v1":"ai3d.heightmap-metadata-audit.v1",engine=game.ToString(),source_report=args[3],sparse_grid=sparse,samples_included=exportSamples,summary,
+            caveats=new[]{exportSamples?"Authorized local component samples are row-major little-endian uint16; no world registration implied.":localBlocks?"Native sample ranges are in landscape-local units; no geometry or raw texture payload is exported.":"Mip metadata does not prove bulk payload availability or linear layout; no bulk data explicitly read.",
                 "Atlas bounds and overlap checks are per owning level; pixel values and shared component heights remain untested on source.",
                 "Visibility-name matches are candidates, not verified visibility masks. Root transforms are serialized local properties only."},
             textures=textures.Select(kv=>new{path=kv.Key,metadata=kv.Value}),levels=rows};
