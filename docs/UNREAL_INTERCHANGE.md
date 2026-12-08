@@ -674,3 +674,14 @@ Retains first explicitly serialized transform and attachment properties with
 source path/depth, separate public parser fields, and unresolved template
 status. No default substitution, template attachment remapping, socket,
 streaming, runtime activation or world transform resolution is claimed.
+
+## EQ-010B: provisional assembly-local composition
+
+`python3 -m tools.unreal.assembly_local <assembly.json> <sources.json> <instances.json> <new.json> --allow-parser-defaults --authorized`
+
+Only matching visual packages are considered. Explicit transform values must
+agree with parser fields; absent properties are allowed only when the observed
+single-object template chain ended and parser values equal standard defaults.
+Checks actor roots and parent links, rejects sockets, absolute flags, nonpositive
+scales and potential shear. Results are provisional assembly-local metres, not
+world registration or runtime activation. Test with `python3 -m unittest discover -s tests -p test_assembly_local.py`.
