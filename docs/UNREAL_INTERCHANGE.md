@@ -469,3 +469,20 @@ partial/failed packages, not necessarily that the report was unwritten.
 
 Optional final matching local mappings.usmap. Use only sources you have
 permission to inspect; authorization flag is caller assertion.
+
+## EQ-007B: content-block candidate metadata
+
+Given an environment v1 report, revisit only packages whose export classes
+include terrain block actor candidates. Record standard and event actors
+separately, preserve property names and bounded typed metadata probes,
+and link explicitly referenced roots within the package when unique.
+Manager records are retained for context. No recursive reference traversal,
+instance buffer decoding, template inheritance, runtime placement or geometry
+export is performed. A successful scan is not a placement manifest.
+Use authorized sources only; unknown nested properties remain unresolved.
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- test-content-block-inspector
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- inspect-content-blocks /path/to/authorized/paks GAME_UE5_2 /path/to/environment.json /new/path/blocks.json --authorized
+
+Optional final matching local mappings.usmap. Exit 3 indicates partial
+package reads; inspect the report rather than interpreting unknowns as empty.

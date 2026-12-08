@@ -67,7 +67,7 @@ internal static class LevelInspector
     }
 
     internal static (object Report, object Summary, string Status) Inspect(
-        DefaultFileProvider provider,EGame game,string path,bool mappingsSupplied)
+        DefaultFileProvider provider,EGame game,string path,bool mappingsSupplied,bool inspectBlocks=false)
     {
         var records=new List<Dictionary<string,object?>>();
         var errors=new List<object>();
@@ -90,9 +90,11 @@ internal static class LevelInspector
                     var meshKind=EnvironmentInspector.MeshKind(type,obj.GetType().Name);
                     bool scene=meshKind!=null || obj is USceneComponent ||
                         obj.Properties.Any(p=>p.Name.Text is "RelativeLocation" or "RelativeRotation" or "RelativeScale3D" or "StaticMesh");
-                    bool actor=obj is AActor || obj.Properties.Any(p=>p.Name.Text=="RootComponent");
+                    var blockKind=inspectBlocks?ContentBlockInspector.Kind(type):null;
+                    bool actor=obj is AActor || obj.Properties.Any(p=>p.Name.Text=="RootComponent") ||
+                        blockKind is "standard" or "event";
                     bool stream=obj is ULevelStreaming || obj.Properties.Any(p=>p.Name.Text is "LevelTransform" or "WorldAsset");
-                    if (!scene && !actor && !stream && obj is not UWorld && obj is not ULevel &&
+                    if (blockKind==null && !scene && !actor && !stream && obj is not UWorld && obj is not ULevel &&
                         !type.Contains("WorldComposition",StringComparison.OrdinalIgnoreCase) &&
                         !type.Contains("WorldPartition",StringComparison.OrdinalIgnoreCase)) continue;
 
@@ -102,6 +104,36 @@ internal static class LevelInspector
                         ["outer"]=obj.Outer?.GetPathName(), ["template"]=obj.Template?.GetPathName(),
                         ["property_names"]=obj.Properties.Select(p=>p.Name.Text).Distinct().Order().ToArray()
                     };
+                    if(blockKind!=null)
+                    {
+                        row["block_kind"]=blockKind;
+                        var properties=new Dictionary<string,object?>();
+                        foreach(var name in obj.Properties.Select(p=>p.Name.Text).Distinct())
+                        {
+                            if(!ContentBlockInspector.RelevantProperty(name))continue;
+                            // A failed typed probe must not drop the whole export.
+                            var decoded=new Dictionary<string,object?>();
+                            var probeErrors=new List<string>();
+                            void Probe<T>(string kind,Func<T,object?> formatter)
+                            {
+                                try
+                                {
+                                    if(obj.TryGetValue<T>(out var value,name))
+                                        decoded[kind]=formatter(value);
+                                }
+                                catch(Exception ex){probeErrors.Add(kind+": "+ex.GetType().Name);}
+                            }
+                            Probe<FPackageIndex>("object_reference",v=>Ref(v));
+                            Probe<FSoftObjectPath>("soft_object_path",v=>v.ToString());
+                            Probe<FName>("name",v=>v.Text);
+                            Probe<FVector>("vector",v=>Vec(v));
+                            Probe<FRotator>("rotator",v=>Rot(v));
+                            Probe<FTransform>("transform",v=>Transform(v));
+                            // Keep complex or unknown structures opaque; no raw payloads.
+                            properties[name]=new { decoded=decoded.Count>0, interpretations=decoded, probe_errors=probeErrors };
+                        }
+                        row["block_property_probes"]=properties;
+                    }
                     if(obj is UWorld world)
                     {
                         worlds++;
