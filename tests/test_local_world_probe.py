@@ -8,4 +8,4 @@ class LocalProbeTests(unittest.TestCase):
     def test_nearby(self):
         d=dict(broad=["far"],bins={"0,0":["p","high"]},pages={"p":dict(lo=[0,0,-5],hi=[20,20,5]),"high":dict(lo=[0,0,300],hi=[20,20,400]),"far":dict(lo=[1000,1000,0],hi=[2000,2000,100])})
         self.assertEqual(nearby(d,[10,10,0],30),["p"])
-        self.assertEqual(distance(d["high"],[10,10,0]),300)
+        self.assertEqual(distance(d["pages"]["high"],[10,10,0]),300)
