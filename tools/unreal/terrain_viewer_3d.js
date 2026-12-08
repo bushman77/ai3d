@@ -24,6 +24,10 @@ const TerrainCamera = {
   return {origin:[c.center[0]+cy*a+sy*b,c.center[1]-sy*a+cy*b,c.center[2]+cp*v/c.exaggeration],
    direction:[sy*cp,cy*cp,sp/c.exaggeration]};
  },
+ fitZoom(lo,hi,extent,aspect,exaggeration){
+  const span=Math.max(.1,Math.hypot(hi[0]-lo[0],hi[1]-lo[1],(hi[2]-lo[2])*exaggeration));
+  return Math.max(.02,Math.min(4096,1.7*extent/(span*Math.max(1,aspect))));
+ },
  zoomPan(pan,screen,oldZoom,newZoom){
   const k=newZoom/oldZoom;
   return [screen[0]+(pan[0]-screen[0])*k,screen[1]+(pan[1]-screen[1])*k];
@@ -416,6 +420,8 @@ class Terrain3D {
   this.el("environmentFocus").onclick=()=>this.focusEnvironment();
   this.el("environmentClear").onclick=()=>{this.environmentGeneration++;this.clearEnvironment();this.el("environmentStatus").textContent="No environmental layer loaded.";this.draw();};
   this.el("reset3d").onclick=()=>{this.reset();this.draw();};
+  this.el("world3d").onclick=()=>{const scope=this.el("scope3d");if(scope.value!=="world"){scope.value="world";this.load();}else{this.reset();this.draw();}};
+  this.el("viewOnly3d").onclick=()=>{const b=this.el("viewOnly3d"),active=this.el("scene3d").classList.toggle("view-only");b.setAttribute("aria-pressed",String(active));b.textContent=active?"Show diagnostics":"Hide diagnostics";};
   this.el("full3d").onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else this.el("scene3d").requestFullscreen().catch(e=>this.status(String(e)));};
   this.el("edge3d").onchange=()=>this.profile();
   this.el("offset3d").onchange=()=>this.setOffset(this.el("offset3d").valueAsNumber);
@@ -474,7 +480,7 @@ class Terrain3D {
   this.cv.addEventListener("wheel",e=>{
    e.preventDefault();
    const screen=this.screen(e),delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?this.cv.clientHeight:1);
-   const next=Math.max(.2,Math.min(60,this.zoom*Math.exp(-delta*.001)));
+   const next=Math.max(.02,Math.min(4096,this.zoom*Math.exp(-delta*.001)));
    this.pan=TerrainCamera.zoomPan(this.pan,screen,this.zoom,next);
    this.zoom=next;this.draw();
   },{passive:false});
@@ -696,7 +702,7 @@ class Terrain3D {
    zoom:this.zoom,extent:this.extent,aspect:this.cv.clientHeight/this.cv.clientWidth,
    exaggeration:Number(this.el("height3d").value)};
  }
- reset(){this.center=this.homeCenter.slice();this.yaw=-.65;this.pitch=.75;this.zoom=1;this.pan=[0,0];}
+ reset(){this.center=this.homeCenter.slice();this.yaw=-.65;this.pitch=.75;this.pan=[0,0];this.zoom=this.homeBounds?TerrainCamera.fitZoom(...this.homeBounds,this.extent,this.cv.clientHeight/Math.max(1,this.cv.clientWidth),Number(this.el("height3d").value)):1;}
  clear(){
   const gl=this.gl;
   for(const m of this.meshes.values()){gl.deleteBuffer(m.vbo);gl.deleteBuffer(m.ibo);}
@@ -772,16 +778,14 @@ class Terrain3D {
    if(!data)throw Error("Restart viewer with --environment path/to/authorized-preview.json");
    const label=data.placement_status==="manual_grounded_preview_not_source_placement"?
      "IMPORTED MESH · manual preview, not source placement":"Imported mesh · user-supplied placement (unverified)";
-   this.installEnvironment(data,label);
-   this.focusEnvironment();
+   this.installEnvironment(data,data.placement_status==="diagnostic_gallery_not_source_placement"?"DIAGNOSTIC GALLERY · not source placement":label);
   }catch(e){if(gen===this.environmentGeneration)this.el("environmentStatus").textContent=String(e);}
  }
  focusEnvironment(){
   if(!this.environmentFocus)return;
   const {lo,hi}=this.environmentFocus,ex=Number(this.el("height3d").value);
   this.center=lo.map((v,i)=>(v+hi[i])/2);this.pan=[0,0];
-  const span=Math.max(20,Math.hypot(hi[0]-lo[0],hi[1]-lo[1],(hi[2]-lo[2])*ex));
-  this.zoom=Math.max(.2,Math.min(60,this.extent*.95/span));
+  this.zoom=TerrainCamera.fitZoom(lo,hi,this.extent,this.cv.clientHeight/Math.max(1,this.cv.clientWidth),ex);
   this.draw();
  }
  drawEnvironment(){
@@ -812,6 +816,7 @@ class Terrain3D {
   const minx=Math.min(...xs),maxx=Math.max(...xs)+1,miny=Math.min(...ys),maxy=Math.max(...ys)+1;
   this.homeCenter=[(minx+maxx)*.5*this.tileSize,(miny+maxy)*.5*this.tileSize,(this.info.min_m+this.info.max_m)/2];
   this.extent=Math.hypot(maxx-minx,maxy-miny)*this.tileSize*.62;
+  this.homeBounds=[[minx*this.tileSize,miny*this.tileSize,this.info.min_m],[maxx*this.tileSize,maxy*this.tileSize,this.info.max_m]];
   this.reset();this.draw();
   try{
    for(const p of list){

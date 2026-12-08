@@ -561,3 +561,18 @@ records. Start the viewer with --environment preview.json and click
 "Load supplied environment". "Focus environment" frames the imported mesh.
 Manual or user-supplied placement is not a verified source arrangement.
 No source assets are included.
+
+## EQ-007G: larger viewport and diagnostic multi-mesh gallery
+
+The viewer defaults to 1× vertical exaggeration, collapses terrain diagnostics,
+provides a whole-grid fit and uses a larger viewport. Loading an environmental
+manifest preserves the camera; Focus environment explicitly frames its bounds.
+Existing terrain coverage is unchanged.
+
+    python3 -m tools.unreal.assembly_preview audit /path/to/authorized-report.json --authorized
+    python3 -m tools.unreal.assembly_preview gallery /path/to/authorized-glbs /new/gallery.json --origin 0 0 0 --authorized
+
+The audit reports visual-layer transform blockers; --paths prints unique exact
+visual mesh references. The gallery shows supplied AI3D GLBs in an explicitly
+diagnostic layout, retaining local geometry and scale, not source placements.
+It rejects manifests exceeding existing viewer budgets.

@@ -22,9 +22,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;color:#c
 #readout{min-height:45px;font:13px/1.6 monospace}details{margin-top:12px;border-top:1px solid #384450;padding-top:8px}summary{cursor:pointer}
 #gradient{height:12px;border-radius:3px;margin-top:12px}#range{display:flex;justify-content:space-between;gap:8px;font-size:12px}
 #error{color:#ff9995;margin:0 16px;white-space:pre-wrap}
-#scene3d{margin:16px 16px 0}#terrain3d{width:100%;height:min(60vh,640px);min-height:320px;touch-action:none;cursor:grab;background:#0b1219;border:1px solid #384450}
+#scene3d{margin:8px 8px 0;padding:8px}#scene3d .toolbar{margin-bottom:6px;gap:6px}#scene3d details{margin-top:5px}#terrain3d{width:100%;height:calc(100dvh - 190px);min-height:420px;touch-action:none;cursor:grab;background:#0b1219;border:1px solid #384450}
 #terrain3d:active{cursor:grabbing}#edgeplot{width:100%;height:180px;background:#0b1219;border:1px solid #384450}
-#scene3d:fullscreen{overflow:auto;background:#19232d}#scene3d:fullscreen #terrain3d{height:75vh}
+#scene3d:fullscreen{overflow:auto;background:#19232d;padding:8px}#scene3d:fullscreen #terrain3d{height:calc(100dvh - 105px)}
+#scene3d.view-only #terrain3d{height:calc(100dvh - 110px)}#scene3d.view-only .diagnostic-controls{display:none}#scene3d.view-only:fullscreen #terrain3d{height:calc(100dvh - 80px)}
 @media(max-width:850px){main{grid-template-columns:1fr}}
 </style>
 <header><h1>AI3D / Terrain diagnostics</h1><span class="muted" id="summary">Loading…</span></header>
@@ -33,11 +34,11 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;color:#c
 <div class="toolbar">
 <label>Scope <select id="scope3d"><option value="world">Whole grid</option><option value="near">Selected + neighbors</option><option value="single">Selected tile</option></select></label>
 <label>Detail <select id="detail3d"><option value="normal">Normal</option><option value="high">High</option></select></label>
-<label>Vertical exaggeration <input id="height3d" type="range" min="1" max="12" step=".5" value="3"><span id="heightlabel">3×</span></label>
+<label>Vertical exaggeration <input id="height3d" type="range" min="1" max="12" step=".5" value="1"><span id="heightlabel">1×</span></label>
 <label><input type="checkbox" id="seams3d" checked> Mismatched edges</label>
-<button id="reset3d">Reset camera</button><button id="full3d">Fullscreen</button>
+<button id="reset3d">Reset camera</button><button id="world3d">Fit whole grid</button><button id="full3d">Fullscreen</button><button id="viewOnly3d" aria-pressed="false">Hide diagnostics</button>
 <span class="muted" id="status3d">Loading…</span></div>
-<div class="toolbar" style="border-top:1px solid #384450;padding-top:12px">
+<div class="diagnostic-controls"><details><summary>Tile elevation adjustments</summary><div class="toolbar" style="padding-top:6px">
 <strong id="editTile">Select a tile</strong>
 <label>Z offset (m) <input id="offset3d" type="number" min="-2000" max="2000" step=".001" value="0" style="width:100px"></label>
 <label>Increment (m) <input id="step3d" type="number" min=".001" step="any" value="1" style="width:80px"></label>
@@ -45,7 +46,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;color:#c
 <button id="resetTile3d">Reset tile</button><button id="undo3d">Undo</button><button id="resetAll3d">Reset all</button>
 <span class="muted" id="editCount">Session preview</span></div>
 <div id="editSeams" class="muted" style="font:12px monospace;margin-bottom:8px" aria-live="polite"></div>
-<details open style="margin-bottom:10px"><summary><strong>Terrain normalization (non-destructive)</strong></summary>
+</details><details style="margin-bottom:6px"><summary><strong>Terrain normalization (non-destructive)</strong></summary>
 <div class="toolbar" style="margin-top:8px">
 <label>Scope <select id="normalScope"><option value="selected">Selected tile</option><option value="near">Selected + neighbors</option><option value="all" selected>Entire grid</option></select></label>
 <label><input id="normalAlign" type="checkbox" checked> Best-fit Z alignment</label>
@@ -69,7 +70,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;color:#c
 <br>
 <small>Interior pass scans every native sample in the normalization scope, not just visible tiles. It locally averages steep regions and preserves exact tile edges; real cliffs may also be affected.</small>
 <div class="muted" id="normalStatus" aria-live="polite">Good edges anchor vertical alignment. Large ambiguous seams remain unresolved. Before = current manual edits.</div>
-</details>
+</details></div>
 <div class="toolbar">
 <label><input type="checkbox" id="terrainVisible" checked> Terrain surface</label>
 <label><input type="checkbox" id="environmentVisible" checked> Environmental geometry</label>
@@ -81,7 +82,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;color:#c
 </div>
 <canvas id="terrain3d" aria-label="Interactive three-dimensional terrain"></canvas>
 <small>Click a tile to select it · Left drag to pan · Ctrl + left drag to orbit around the terrain under the cursor · Middle/right drag also pans · Wheel to zoom at cursor · Select a tile below. Red = major edge mismatch, amber = small mismatch, yellow = selected tile outline. Temporary Z offsets and optional localized edge blending; original source unchanged. Gray seams = native check pending. Vertical exaggeration is visual only.</small>
-<details open><summary>Native edge comparison (selected tile)</summary>
+<details class="diagnostic-controls"><summary>Native edge comparison (selected tile)</summary>
 <div class="toolbar"><label>Adjacent edge <select id="edge3d"></select></label><span id="edgeStats" class="muted"></span></div>
 <canvas id="edgeplot" aria-label="Overlaid native elevation profiles"></canvas>
 <small>Blue = selected tile · Orange = adjacent tile · same elevation axis and sample order.</small>

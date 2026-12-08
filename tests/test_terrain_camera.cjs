@@ -118,3 +118,12 @@ test("environment fixture uses one valid reusable mesh and six anchors",()=>{
  assert.throws(()=>e.validate({...d,placements:[{...d.placements[0],rotation_xyzw:[0,0,0,2]}]}));
  assert.throws(()=>e.validate({...d,placements:[{...d.placements[0],mesh:"missing"}]}));
 });
+
+test("fit zoom frames small meshes without clipping",()=>{
+ for(const aspect of [.5,2]){
+  const lo=[0,0,0],hi=[24,9,18],c={center:[12,4.5,9],pan:[0,0],yaw:.8,pitch:.7,extent:7100,aspect,exaggeration:1};
+  c.zoom=cam.fitZoom(lo,hi,c.extent,aspect,c.exaggeration);
+  assert.ok(c.zoom>60);
+  for(const x of [0,24])for(const y of [0,9])for(const z of [0,18])assert.ok(cam.project([x,y,z],c).every(v=>Math.abs(v)<=.851));
+ }
+});
