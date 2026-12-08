@@ -201,3 +201,24 @@ The default example stride 32 produces 131072 triangles across 8128 m square;
 GLBs use local positions, manifest places them in Blender metres. Full-resolution
 geometry is intentionally rejected by the budget. No cooked game texture
 extraction, custom world offsets, original material or collision conversion.
+
+## EQ-005D: native heightmap adapter (authorized desktop source)
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- prepare-native-heightfields /path/to/authorized/paks GAME_UE5_2 /path/to/heightmap_audit.json /new/path/native_atlases --authorized
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- stitch-heightfields /new/path/native_atlases/atlases.json /new/path/native_mesh 16 --authorized
+
+Uses the successful EQ-005B metadata report and current native landscape
+component/texture references. Restricted to regular square-component tiles,
+one subsection per component, one full-size linear desktop BGRA8 atlas per
+tile, consistent axis-aligned root placement/scale and no XY-offset maps.
+Calls CUE4Parse GetMip(0), checks payload length and writes native atlas bytes
+and an EQ-005C-compatible manifest; no synthetic heights or fallback mips.
+Fails closed on incompatible layouts or missing payloads. Output is staged
+and published only after all tiles succeed. The existing stitcher validates
+all duplicate heights and tile seams before exporting geometry. Root origin
+is recorded but rebased in the preview. Root transform checks use the audit
+report (rerun if packages change). Visibility/occlusion, runtime offsets,
+materials, static rocks and collision are not reconstructed. Omitted local
+transform properties use standard defaults. Authorization flag is the user's
+assertion of rights, not a license check. Do not use on sources without
+permission or other applicable legal basis. No access-control bypass.
