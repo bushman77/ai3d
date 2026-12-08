@@ -764,3 +764,14 @@ all cells fit in the overview; all accepted detail placements are retained in
 pages. Select a cell/page to load its geometry; automatic continuous camera
 streaming, source streaming offsets, active variants and missing assets are not
 resolved. Test with `python3 -m unittest discover -s tests -p test_world_scene_pages.py`.
+
+## Landscape visibility allocation audit
+
+`audit-visibility-weightmaps <authorized-paks> <EGame> <heightmap-audit.json> <new-report.json> --authorized [mappings.usmap]`
+
+Recognizes the exact Unreal EditorLandscapeResources/DataLayer visibility reference
+(documented in Epic UE-93414). Verifies allocation index/channel against the
+previous audit, reads only supported full-resolution BGRA8 channels, and records
+histograms and component mapping metadata. Histograms describe the whole texture
+channel, not a resolved component mask. No geometry is modified or texture data
+written. `test-visibility-weightmaps` checks synthetic channel ordering.
