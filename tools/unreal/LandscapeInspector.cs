@@ -154,7 +154,7 @@ internal static class LandscapeInspector
                 "Absent serialized properties are not proven defaults; component ownership, XY offsets, visibility and transforms require further validation.",
                 "No native components in the inspected packages does not establish their absence in other packages."},levels};
         var options=new JsonSerializerOptions{WriteIndented=true};
-        using(var output=new FileStream(output,FileMode.CreateNew,FileAccess.Write))JsonSerializer.Serialize(output,report,options);
+        using(var stream=new FileStream(output,FileMode.CreateNew,FileAccess.Write))JsonSerializer.Serialize(stream,report,options);
         Console.WriteLine(JsonSerializer.Serialize(summary,options));Console.WriteLine($"Report: {output}");
         return complete==jobs.Count&&componentTotal>0&&heightmapResolvedTotal==componentTotal?0:3;
     }
