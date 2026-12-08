@@ -88,10 +88,14 @@ internal static class PreviewMeshExporter
         Console.WriteLine("Neutral geometry preview only; material sections merged, original local pivot retained.");
     }
 
-    public static int RunAssemblyBatch(string[] args)
+    public static int RunAssemblyBatch(string[] args)=>RunLibraryBatch(args,false);
+    public static int RunWorldBatch(string[] args)=>RunLibraryBatch(args,true);
+
+    private static int RunLibraryBatch(string[] args,bool world)
     {
         if(args.Length is not (7 or 8)||args[6]!="--authorized")
-            throw new ArgumentException("export-assembly-preview-meshes <authorized-paks> <EGame> <assembly-local.json> <lod-index> <new-directory> --authorized [mappings.usmap]");
+            throw new ArgumentException((world?"export-world-preview-meshes":"export-assembly-preview-meshes")+
+                " <authorized-paks> <EGame> <local-report-or-index.json> <lod-index> <new-directory> --authorized [mappings.usmap]");
         if(!Directory.Exists(args[1]))throw new DirectoryNotFoundException(args[1]);
         if(!Enum.TryParse<EGame>(args[2],out var game)||!Enum.IsDefined(game))throw new ArgumentException("Unknown engine profile");
         if(!int.TryParse(args[4],out int level)||level<0||level>16)throw new ArgumentException("Invalid LOD index");
@@ -99,12 +103,14 @@ internal static class PreviewMeshExporter
         if(args.Length==8&&!File.Exists(args[7]))throw new FileNotFoundException("Mappings missing",args[7]);
         using var input=JsonDocument.Parse(File.ReadAllText(args[3]));
         var report=input.RootElement;
-        if(report.GetProperty("schema").GetString()!="ai3d.assembly-local-preview.v1")
-            throw new InvalidDataException("Expected assembly-local preview");
-        var paths=report.GetProperty("placements").EnumerateArray()
-            .Select(r=>ValidateObjectPath(r.GetProperty("mesh_path").GetString()??""))
+        if(report.GetProperty("schema").GetString()!=(world?"ai3d.world-assembly-local-batch.v1":"ai3d.assembly-local-preview.v1"))
+            throw new InvalidDataException("Unexpected local preview schema");
+        if(world&&report.GetProperty("engine").GetString()!=game.ToString())
+            throw new InvalidDataException("Engine profile mismatch");
+        var paths=(world?report.GetProperty("mesh_paths").EnumerateArray().Select(r=>r.GetString()??""):
+            report.GetProperty("placements").EnumerateArray().Select(r=>r.GetProperty("mesh_path").GetString()??""))
             .Distinct(StringComparer.Ordinal).OrderBy(p=>p,StringComparer.Ordinal).ToArray();
-        if(paths.Length is <1 or >128)throw new InvalidDataException("Expected 1–128 distinct mesh references");
+        if(paths.Length<1||paths.Length>(world?10000:128))throw new InvalidDataException("Mesh library count exceeds budget");
         using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));
         if(args.Length==8)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[7]);
         provider.Initialize();provider.Mount();
@@ -117,14 +123,14 @@ internal static class PreviewMeshExporter
             string outputPath=Path.Combine(args[5],file);
             string status;
             string? error=null;
-            try{Export(provider,path,level,outputPath);status="exported";ok++;}
+            try{Export(provider,ValidateObjectPath(path),level,outputPath);status="exported";ok++;}
             catch(Exception ex){status="unavailable";error=ex.GetType().Name+": "+ex.Message;
                 if(File.Exists(outputPath))File.Delete(outputPath);}
             records.Add(new{mesh_path=path,file,status,error});
             Console.WriteLine($"[{n}/{paths.Length}] {status}: {path}");
         }
-        var index=new{schema="ai3d.assembly-preview-mesh-library.v1",engine=game.ToString(),
-            source_package=report.GetProperty("package").GetString(),lod=level,
+        var index=new{schema=world?"ai3d.world-preview-mesh-library.v1":"ai3d.assembly-preview-mesh-library.v1",engine=game.ToString(),
+            source_package=world?null:report.GetProperty("package").GetString(),lod=level,
             unique_meshes=paths.Length,exported=ok,unavailable=paths.Length-ok,records};
         using(var output=new FileStream(Path.Combine(args[5],"index.json"),FileMode.CreateNew,FileAccess.Write))
             JsonSerializer.Serialize(output,index,new JsonSerializerOptions{WriteIndented=true});

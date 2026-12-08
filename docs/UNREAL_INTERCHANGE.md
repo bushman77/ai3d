@@ -735,3 +735,18 @@ can be composed without an instance buffer. Completed template chains may supply
 inherited local fields; parent remapping, sockets, nonpositive scales and shear
 remain review cases. Outputs per-package reports and deduplicated mesh references,
 not an active world scene. Unclassified variants are never automatically activated.
+
+## EQ-011B: global authorized geometry library and root spatial index
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- export-world-preview-meshes /path/to/authorized/paks GAME_UE5_2 /path/to/local/index.json 0 /new/library --authorized
+    python3 -m tools.unreal.world_scene_index /path/to/root-catalog.json /path/to/local/index.json /path/to/library/index.json /new/scene-index.json --cell-m 1016 --provisional --authorized
+
+Exports each distinct mesh referenced by composed package reports once, up to
+10,000 candidates, with the existing per-mesh conventional LOD validation.
+Failures remain in the library index. No automatic alternate LOD fallback.
+The spatial index groups provisional roots into signed cells and links their
+reusable package metadata without duplicating geometry or instance arrays.
+Primary base/visual candidates remain distinct from unclassified and conflicting
+roles. Counts are candidate placements before mesh availability filtering, not
+verified active objects. Root cells are not geometry bounds. This index is not
+yet a viewer streaming implementation. Test with `python3 -m unittest discover -s tests -p test_world_scene_index.py`.
