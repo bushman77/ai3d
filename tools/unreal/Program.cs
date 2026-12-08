@@ -11,6 +11,8 @@ try
         return PreviewMeshExporter.SelfTest();
     if (args.Length > 0 && args[0] == "inspect-assembly-instances")
         return AssemblyInstanceInspector.Run(args);
+    if (args.Length > 0 && args[0] == "inspect-assemblies")
+        return AssemblyInspector.RunBatch(args);
     if (args.Length > 0 && args[0] == "inspect-assembly")
         return AssemblyInspector.Run(args);
     if (args.Length == 1 && args[0] == "test-assembly-inspector")

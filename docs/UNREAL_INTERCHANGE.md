@@ -633,3 +633,13 @@ Mounts once; deduplicates exact standard definition references in the selected
 world report. Emits one bounded metadata report per definition and an index
 with complete, partial and failed outcomes. Does not resolve assembly geometry,
 placement, event activation or world coverage beyond the input report.
+
+## EQ-009B: batch assembly dependency metadata
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- inspect-assemblies /path/to/authorized/paks GAME_UE5_2 /path/to/definitions /path/to/indexed-maps.txt /new/assemblies --authorized
+
+Reads the definition batch index, retains definition-to-package links and roles,
+records unresolved and unclassified indexed map references, and inspects each
+unique matched package once. Includes LOD and collision metadata without treating
+these as active art. Index reports component and unique mesh reference counts;
+no geometry export, recursive traversal, runtime activation or placement.

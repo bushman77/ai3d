@@ -187,6 +187,108 @@ internal static class AssemblyInspector
         Console.WriteLine($"Report: {args[5]}");
         return sourceIncomplete||partial>0||missing>0?3:0;
     }
+    // Batch uses the same proven role classifier, but keeps every other
+    // exact indexed map reference visible as an unclassified candidate.
+    public static int RunBatch(string[] args)
+    {
+        if(args.Length is not (7 or 8)||args[6]!="--authorized")
+            throw new ArgumentException("inspect-assemblies <authorized-paks> <EGame> <definition-directory> <indexed-map-list.txt> <new-directory> --authorized [mappings.usmap]");
+        if(!Directory.Exists(args[1]))throw new DirectoryNotFoundException(args[1]);
+        if(!Enum.TryParse<EGame>(args[2],out var game)||!Enum.IsDefined(game))throw new ArgumentException("Unknown engine profile");
+        if(args.Length==8&&!File.Exists(args[7]))throw new FileNotFoundException("Mappings missing",args[7]);
+        if(Directory.Exists(args[5])||File.Exists(args[5]))throw new ArgumentException("Expected new output directory");
+        using var indexDoc=JsonDocument.Parse(File.ReadAllText(Path.Combine(args[3],"index.json")));
+        var index=indexDoc.RootElement;
+        if(S(index,"schema")!="ai3d.unreal-block-definition-batch.v1"||S(index,"engine")!=game.ToString())
+            throw new InvalidDataException("Definition index schema or engine mismatch");
+        var maps=File.ReadLines(args[4]).Select(p=>p.Trim().Replace('\\','/'))
+            .Where(p=>p.EndsWith(".umap",StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.Ordinal).ToArray();
+        if(maps.Length==0)throw new InvalidDataException("No indexed maps");
+        var links=new List<object>();
+        var selected=new Dictionary<string,HashSet<string>>(StringComparer.Ordinal);
+        var definitions=new HashSet<string>(StringComparer.Ordinal);
+        int unresolved=0,unread=0,unclassified=0;
+        foreach(var entry in index.GetProperty("records").EnumerateArray())
+        {
+            string name=S(entry,"asset_path")??throw new InvalidDataException("Missing definition path");
+            if(!definitions.Add(name))throw new InvalidDataException("Duplicate definition");
+            string file=S(entry,"file")??"";
+            if(Path.GetFileName(file)!=file||!Regex.IsMatch(file,@"^definition_\d+\.json$"))
+                throw new InvalidDataException("Invalid definition filename");
+            if(S(entry,"status")!="read"){unread++;continue;}
+            using var d=JsonDocument.Parse(File.ReadAllText(Path.Combine(args[3],file)));
+            var report=d.RootElement;
+            if(S(report,"schema")!="ai3d.unreal-block-definition-inspection.v1"||S(report,"engine")!=game.ToString()||
+               S(F(report,"summary"),"asset_path")!=name)throw new InvalidDataException("Definition identity mismatch");
+            var candidates=new List<(string Path,string Role,string Field,string[] Matches)>();
+            foreach(var reference in report.GetProperty("references").EnumerateArray())
+            {
+                string? path=S(reference,"path"),field=S(reference,"field");
+                if(path==null||field==null)continue;
+                string role=Role(field,path);
+                string? suffix=MapSuffix(path);
+                string[] matches=suffix==null?[]:maps.Where(p=>("/"+p.TrimStart('/')).EndsWith(suffix,StringComparison.OrdinalIgnoreCase)).ToArray();
+                if(role=="excluded"&&matches.Length==0)continue;
+                candidates.Add((path,role=="excluded"?"unclassified":role,field,matches));
+            }
+            foreach(var group in candidates.GroupBy(r=>(r.Path,r.Role)))
+            {
+                var matches=group.First().Matches;
+                if(matches.Length!=1)unresolved++;
+                if(group.Key.Role=="unclassified")unclassified++;
+                links.Add(new{definition=name,object_path=group.Key.Path,role=group.Key.Role,
+                    fields=group.Select(r=>r.Field).Distinct().ToArray(),indexed_matches=matches,
+                    status=matches.Length==1?"unique_index_match":matches.Length==0?"no_index_match":"ambiguous_index_match"});
+                if(matches.Length==1)
+                {
+                    if(!selected.TryGetValue(matches[0],out var roles)){roles=new(StringComparer.Ordinal);selected.Add(matches[0],roles);}
+                    roles.Add(group.Key.Role);
+                }
+            }
+        }
+        if(selected.Count is <1 or >4096)throw new InvalidDataException("Expected 1–4096 unique candidate packages");
+        using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));
+        if(args.Length==8)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[7]);
+        provider.Initialize();provider.Mount();
+        Directory.CreateDirectory(args[5]);
+        var packages=new List<object>();
+        var meshPaths=new HashSet<string>(StringComparer.Ordinal);
+        int complete=0,components=0,refs=0,instances=0,n=0;
+        foreach(var entry in selected.OrderBy(p=>p.Key,StringComparer.Ordinal))
+        {
+            string file=$"level_{++n:D4}.json";
+            var result=LevelInspector.Inspect(provider,game,entry.Key,args.Length==8);
+            var level=JsonSerializer.SerializeToElement(result.Report);
+            var rows=level.GetProperty("records").EnumerateArray().ToArray();
+            var meshes=rows.Where(r=>r.TryGetProperty("static_mesh",out _)).ToArray();
+            components+=meshes.Length;
+            foreach(var row in meshes)
+            {
+                var mesh=RefPath(row,"static_mesh");
+                if(mesh!=null){refs++;meshPaths.Add(mesh);}
+                if(S(row,"mesh_kind") is "ism" or "hism" or "foliage")instances++;
+            }
+            if(result.Status=="serialized_metadata_read")complete++;
+            var detail=new{schema="ai3d.unreal-assembly-package.v1",package=entry.Key,roles=entry.Value.Order().ToArray(),
+                status=result.Status,mesh_hierarchy_audit=meshes.Select(r=>AuditMesh(r,rows)).ToArray(),level_report=level};
+            using(var stream=new FileStream(Path.Combine(args[5],file),FileMode.CreateNew,FileAccess.Write))
+                JsonSerializer.Serialize(stream,detail);
+            packages.Add(new{package=entry.Key,roles=entry.Value.Order().ToArray(),file,status=result.Status,mesh_components=meshes.Length});
+            Console.WriteLine($"[{n}/{selected.Count}] {result.Status} meshes={meshes.Length}: {entry.Key}");
+        }
+        var summary=new{definitions=definitions.Count,unread_definitions=unread,dependency_links=links.Count,
+            unresolved_links=unresolved,unclassified_links=unclassified,unique_packages=selected.Count,
+            complete_packages=complete,mesh_components=components,explicit_mesh_references=refs,
+            unique_mesh_references=meshPaths.Count,instance_component_candidates=instances,
+            placement_resolved=false,runtime_activation_resolved=false};
+        using(var stream=new FileStream(Path.Combine(args[5],"index.json"),FileMode.CreateNew,FileAccess.Write))
+            JsonSerializer.Serialize(stream,new{schema="ai3d.unreal-assembly-batch.v1",engine=game.ToString(),summary,links,packages,
+                mesh_paths=meshPaths.Order().ToArray()},new JsonSerializerOptions{WriteIndented=true});
+        Console.WriteLine(JsonSerializer.Serialize(summary,new JsonSerializerOptions{WriteIndented=true}));
+        return unread>0||unresolved>0||complete!=selected.Count?3:0;
+    }
+
     public static int SelfTest()
     {
         using var d=JsonDocument.Parse("""
