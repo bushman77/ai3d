@@ -788,3 +788,14 @@ to produce grayscale diagnostic images and shared-edge comparisons. Images retai
 duplicate borders and source row order. Missing/failed masks display black with
 failures reported; not valid for terrain clipping. No mask threshold or terrain
 triangle removal is implemented.
+
+## EQ-012F: non-destructive visibility preview
+
+Launch the viewer with `--visibility /path/to/component-report.json`.
+Requires complete decoded candidate masks; rejects individual tiles with inconsistent
+component borders, reports cross-tile discrepancies, preserves source row order
+and uses the explicit provisional rule >=128 and at least half of native samples
+in a displayed quad. A toggle compares masked and original terrain with no height
+changes. This is a coarse visualization approximation, not source material or
+collision equivalence; camera picking and diagnostic profiles remain raw terrain.
+Test with `python3 -m unittest discover -s tests -p test_visibility_preview.py`.

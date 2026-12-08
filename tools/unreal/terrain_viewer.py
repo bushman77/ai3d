@@ -340,7 +340,15 @@ class Terrain:
                                            for dx,dy in offsets),default=0)}
 
 
-def serve(terrain,port,environment=None,world_pages=None):
+def serve(terrain,port,environment=None,world_pages=None,visibility=None):
+    masks=None
+    if visibility is not None:
+        if __package__:
+            from .visibility_preview import VisibilityPreview
+        else:
+            from visibility_preview import VisibilityPreview
+        masks=VisibilityPreview(visibility,terrain)
+        terrain.info["visibility_preview"]=masks.info()
     pages=None
     if world_pages is not None:
         if __package__:
@@ -400,7 +408,8 @@ def serve(terrain,port,environment=None,world_pages=None):
                         send(image(terrain.field(key),terrain.n,size,one("mode"),terrain.unit,
                                    terrain.spacing,terrain.lo,terrain.hi,terrain.z_offset(key)),"image/png")
                     elif url.path=="/mesh":
-                        send_json(terrain.mesh(key,int(one("step"))))
+                        mesh=terrain.mesh(key,int(one("step")))
+                        send_json(masks.apply(mesh) if masks else mesh)
                     elif url.path=="/slope-preview":
                         send_json(terrain.slope(key,float(one("threshold")),float(one("radius")),float(one("strength"))))
                     elif url.path=="/profile":
@@ -430,6 +439,7 @@ def main():
     p.add_argument("--manifest",required=True)
     p.add_argument("--audit",required=True)
     p.add_argument("--metadata")
+    p.add_argument("--visibility",help="Optional authorized component visibility candidate report")
     group=p.add_mutually_exclusive_group()
     group.add_argument("--environment",help="Optional authorized indexed-mesh preview JSON")
     group.add_argument("--world-pages",help="Optional authorized world preview page directory")
@@ -437,7 +447,7 @@ def main():
     p.add_argument("--authorized",required=True,action="store_true",help="Assert permission to inspect input data")
     a=p.parse_args()
     require(1024<=a.port<=65535,"Invalid port")
-    serve(Terrain(a.manifest,a.audit,a.metadata),a.port,a.environment,a.world_pages)
+    serve(Terrain(a.manifest,a.audit,a.metadata),a.port,a.environment,a.world_pages,a.visibility)
 
 
 if __name__=="__main__":

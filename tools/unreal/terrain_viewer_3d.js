@@ -416,6 +416,12 @@ class Terrain3D {
   this.el("terrainVisible").onchange=()=>this.draw();
   this.el("environmentVisible").onchange=()=>this.draw();
   this.el("fixture3d").onclick=()=>this.makeFixture();
+  const vi=this.info.visibility_preview;
+  if(vi){
+   this.el("visibilityControl").hidden=false;this.el("visibility3d").checked=true;
+   this.el("visibility3d").onchange=()=>this.draw();
+   this.el("visibilityStatus").textContent=vi.mask_tiles+" mask tiles · "+vi.rejected_tiles.length+" rejected · "+vi.cross_tile_edge_mismatches+" cross-tile edge mismatches · provisional";
+  }
   this.el("environmentLoad").onclick=()=>this.loadEnvironment();
   this.el("environmentFocus").onclick=()=>this.focusEnvironment();
   this.el("environmentClear").onclick=()=>{this.environmentGeneration++;this.clearEnvironment();this.el("environmentStatus").textContent="No environmental layer loaded.";this.draw();};
@@ -707,7 +713,7 @@ class Terrain3D {
  reset(){this.center=this.homeCenter.slice();this.yaw=-.65;this.pitch=.75;this.pan=[0,0];this.zoom=this.homeBounds?TerrainCamera.fitZoom(...this.homeBounds,this.extent,this.cv.clientHeight/Math.max(1,this.cv.clientWidth),Number(this.el("height3d").value)):1;}
  clear(){
   const gl=this.gl;
-  for(const m of this.meshes.values()){gl.deleteBuffer(m.vbo);gl.deleteBuffer(m.ibo);}
+  for(const m of this.meshes.values()){gl.deleteBuffer(m.vbo);gl.deleteBuffer(m.ibo);if(m.maskIbo)gl.deleteBuffer(m.maskIbo);}
   this.meshes.clear();
  }
  clearEnvironment(){
@@ -895,8 +901,15 @@ class Terrain3D {
   }
   const vbo=gl.createBuffer(),ibo=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferData(gl.ARRAY_BUFFER,xyz,gl.STATIC_DRAW);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.STATIC_DRAW);
+  let maskIbo=null,maskCount=idx.length;
+  if(d.hidden_quads){
+   if(d.hidden_quads.length!==(n-1)*(n-1)||d.hidden_quads.some(v=>v!==0&&v!==1))throw Error("Invalid visibility quad mask");
+   const filtered=new Uint32Array(idx.length);let k=0;
+   for(let i=0;i<d.hidden_quads.length;i++)if(!d.hidden_quads[i]){filtered.set(idx.subarray(i*6,i*6+6),k);k+=6;}
+   maskCount=k;maskIbo=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,maskIbo);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,filtered.subarray(0,k),gl.STATIC_DRAW);
+  }
   const edge=(side)=>{const out=new Float32Array(n*3);for(let i=0;i<n;i++){const k=side==="west"?i*n:side==="east"?i*n+n-1:side==="north"?i:(n-1)*n+i;out.set(xyz.subarray(k*3,k*3+3),i*3);}return out;};
-  this.meshes.set(this.key(...d.tile),{vbo,ibo,count:idx.length,axis:d.axis,xyz,rawXYZ:xyz,minZ,maxZ,key:this.key(...d.tile),offset:this.offset(this.key(...d.tile)),edges:Object.fromEntries(["west","east","north","south"].map(s=>[s,edge(s)]))});
+  this.meshes.set(this.key(...d.tile),{vbo,ibo,count:idx.length,maskIbo,maskCount,axis:d.axis,xyz,rawXYZ:xyz,minZ,maxZ,key:this.key(...d.tile),offset:this.offset(this.key(...d.tile)),edges:Object.fromEntries(["west","east","north","south"].map(s=>[s,edge(s)]))});
   if(this.normalActive())this.rebuildMesh(this.meshes.get(this.key(...d.tile)));
  }
  draw(){
@@ -911,7 +924,8 @@ class Terrain3D {
   gl.uniform1i(u.environmentMode,0);gl.uniform1i(u.lineMode,0);gl.enableVertexAttribArray(0);
   if(this.el("terrainVisible").checked)for(const m of this.meshes.values()){
    gl.uniform1f(u.zOffset,m.offset||0);
-   gl.bindBuffer(gl.ARRAY_BUFFER,m.vbo);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,m.ibo);gl.drawElements(gl.TRIANGLES,m.count,gl.UNSIGNED_INT,0);
+   gl.bindBuffer(gl.ARRAY_BUFFER,m.vbo);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);const masked=this.el("visibility3d").checked&&m.maskIbo;
+   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,masked?m.maskIbo:m.ibo);gl.drawElements(gl.TRIANGLES,masked?m.maskCount:m.count,gl.UNSIGNED_INT,0);
   }
   this.drawEnvironment();
   // Diagnostic outlines are deliberately visible even behind surfaces.
