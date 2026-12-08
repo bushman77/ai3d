@@ -651,3 +651,16 @@ Near-unit finite parser-derived quaternions (absolute magnitude error at most
 are retained per accepted instance. Larger deviations, nonfinite values and
 zero scales remain rejected. No component or world placement is inferred.
 Run `test-assembly-instances` for a numeric regression and invalid inputs.
+
+## EQ-009E: batch local instance decoding
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- inspect-world-instances /path/to/authorized/paks GAME_UE5_2 /path/to/assemblies /new/instances --authorized
+
+Uses the validated assembly index and individual package reports. Skips packages
+with no ISM/HISM/foliage candidates, checks export identity, and applies the
+same bounded quaternion normalization as the single assembly inspector.
+Writes separate instance reports and an aggregate index, retains source roles,
+and applies a 100,000 instance inspection budget per package. Unavailable,
+invalid, inherited and over-budget buffers remain unresolved. All roles are
+inventory candidates, not active world geometry. No source world placement,
+attachment resolution, or mesh conversion is claimed.

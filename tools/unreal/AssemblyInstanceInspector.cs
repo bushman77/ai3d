@@ -103,20 +103,40 @@ internal static class AssemblyInstanceInspector
         using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));
         if (args.Length==7) provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[6]);
         provider.Initialize();provider.Mount();
+        return Inspect(provider,deps.Select(dep=>(
+            Path:dep.GetProperty("indexed_matches").EnumerateArray().Single().GetString()!,
+            Detail:dep)),args[4]).ExitCode;
+    }
+
+    private sealed record ProbeResult(int ExitCode,int Buffers,int Instances,int Valid,int Invalid,
+        int Unresolved,int FailedPackages,int Candidates);
+
+    private static bool IsInstance(JsonElement row)=>
+        row.TryGetProperty("mesh_kind",out var k)&&k.ValueKind==JsonValueKind.String&&
+        k.GetString() is "ism" or "hism" or "foliage";
+
+    private static ProbeResult Inspect(DefaultFileProvider provider,
+        IEnumerable<(string Path,JsonElement Detail)> deps,string outputPath)
+    {
         var records=new List<Dictionary<string,object?>>();
         int buffers=0, instances=0, valid=0, unresolved=0, invalid=0, packagesFailed=0;
         var reasons=new Dictionary<string,int>(StringComparer.Ordinal);
         var examples=new Dictionary<string,object>(StringComparer.Ordinal);
-        foreach (var dep in deps)
+        int candidateCount=0;
+        foreach (var source in deps)
         {
+            var dep=source.Detail;
             if(dep.GetProperty("status").GetString()!="serialized_metadata_read")
-                throw new InvalidDataException("Visual dependency incomplete");
-            string path=dep.GetProperty("indexed_matches").EnumerateArray().Single().GetString()!;
+                throw new InvalidDataException("Assembly dependency incomplete");
+            string path=source.Path;
             var expected=dep.GetProperty("mesh_hierarchy_audit").EnumerateArray()
                 .ToDictionary(r=>r.GetProperty("component_path").GetString()!,StringComparer.Ordinal);
             var candidates=dep.GetProperty("level_report").GetProperty("records").EnumerateArray()
                 .Where(r=>expected.ContainsKey(r.GetProperty("path").GetString()!)).ToArray();
             if(candidates.Length!=expected.Count) throw new InvalidDataException("Component inventory mismatch");
+            candidates=candidates.Where(IsInstance).ToArray();
+            candidateCount+=candidates.Length;
+            if(candidates.Length==0)continue;
             try
             {
                 var package=provider.LoadPackage(path);
@@ -190,9 +210,89 @@ internal static class AssemblyInstanceInspector
             coordinate_space="parser_derived_unreal_component_local_cm",
             placement_resolved=false, summary, records };
         var options=new JsonSerializerOptions{WriteIndented=true};
-        using(var stream=new FileStream(args[4],FileMode.CreateNew,FileAccess.Write))
+        using(var stream=new FileStream(outputPath,FileMode.CreateNew,FileAccess.Write))
             JsonSerializer.Serialize(stream,output,options);
         Console.WriteLine(JsonSerializer.Serialize(summary,options));
-        return unresolved>0 || packagesFailed>0 ? 3 : 0;
+        return new ProbeResult(unresolved>0||packagesFailed>0?3:0,buffers,instances,valid,invalid,unresolved,packagesFailed,candidateCount);
+    }
+
+    // Inspect only authorized indexed packages. Preserve roles; a candidate
+    // buffer does not establish active geometry or a world-space transform.
+    public static int RunBatch(string[] args)
+    {
+        if(args.Length is not (6 or 7)||args[5]!="--authorized")
+            throw new ArgumentException("inspect-world-instances <authorized-paks> <EGame> <assembly-directory> <new-directory> --authorized [mappings.usmap]");
+        if(!Directory.Exists(args[1]))throw new DirectoryNotFoundException(args[1]);
+        if(!Enum.TryParse<EGame>(args[2],out var game)||!Enum.IsDefined(game))throw new ArgumentException("Unknown engine profile");
+        if(args.Length==7&&!File.Exists(args[6]))throw new FileNotFoundException("Mappings missing",args[6]);
+        if(Directory.Exists(args[4])||File.Exists(args[4]))throw new ArgumentException("Expected new output directory");
+        using var indexDoc=JsonDocument.Parse(File.ReadAllText(Path.Combine(args[3],"index.json")));
+        var index=indexDoc.RootElement;
+        if(index.GetProperty("schema").GetString()!="ai3d.unreal-assembly-batch.v1"||
+            index.GetProperty("engine").GetString()!=game.ToString())throw new InvalidDataException("Assembly index schema or engine mismatch");
+        var entries=index.GetProperty("packages").EnumerateArray().ToArray();
+        if(entries.Length is <1 or >4096)throw new InvalidDataException("Unsupported package count");
+        using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));
+        if(args.Length==7)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[6]);
+        provider.Initialize();provider.Mount();
+        Directory.CreateDirectory(args[4]);
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        var rows=new List<object>();
+        long buffers=0,instances=0,valid=0,invalid=0,unresolved=0,failed=0,candidates=0;
+        int n=0,skipped=0,complete=0,review=0;
+        foreach(var entry in entries)
+        {
+            string path=entry.GetProperty("package").GetString()??throw new InvalidDataException("Missing package");
+            string source=entry.GetProperty("file").GetString()??throw new InvalidDataException("Missing report filename");
+            if(!seen.Add(path)||Path.GetFileName(source)!=source||
+                !System.Text.RegularExpressions.Regex.IsMatch(source,@"^level_\d+\.json$"))
+                throw new InvalidDataException("Duplicate package or invalid report filename");
+            int seq=++n;
+            string? outputFile=null,error=null;
+            string status;
+            int count=0;
+            ProbeResult? result=null;
+            try
+            {
+                using var detailDoc=JsonDocument.Parse(File.ReadAllText(Path.Combine(args[3],source)));
+                var detail=detailDoc.RootElement;
+                if(detail.GetProperty("schema").GetString()!="ai3d.unreal-assembly-package.v1"||
+                    detail.GetProperty("package").GetString()!=path)
+                    throw new InvalidDataException("Assembly package identity mismatch");
+                if(!entry.GetProperty("roles").EnumerateArray().Select(r=>r.GetString()).SequenceEqual(
+                    detail.GetProperty("roles").EnumerateArray().Select(r=>r.GetString())))
+                    throw new InvalidDataException("Package role mismatch");
+                if(detail.GetProperty("status").GetString()!="serialized_metadata_read")
+                    throw new InvalidDataException("Package metadata incomplete");
+                count=detail.GetProperty("level_report").GetProperty("records").EnumerateArray().Count(IsInstance);
+                if(count==0){status="no_instance_candidates";skipped++;}
+                else
+                {
+                    string name=$"instances_{seq:D4}.json";
+                    result=Inspect(provider,new[]{(Path:path,Detail:detail)},Path.Combine(args[4],name));
+                    outputFile=name;
+                    if(result.Candidates!=count)throw new InvalidDataException("Instance candidate inventory mismatch");
+                    candidates+=result.Candidates;buffers+=result.Buffers;instances+=result.Instances;
+                    valid+=result.Valid;invalid+=result.Invalid;unresolved+=result.Unresolved;failed+=result.FailedPackages;
+                    status=result.ExitCode==0?"local_instances_read":"review_required";
+                    if(result.ExitCode==0)complete++;else review++;
+                }
+            }
+            catch(Exception e){status="failed";error=e.GetType().Name+": "+e.Message;review++;failed++;}
+            rows.Add(new{package=path,roles=entry.GetProperty("roles"),source_file=source,file=outputFile,status,error,
+                instance_component_candidates=count,instance_count=result?.Instances,valid_local_transforms=result?.Valid,
+                unresolved_components=result?.Unresolved,placement_resolved=false});
+            Console.WriteLine($"[{seq}/{entries.Length}] {status} candidates={count} instances={result?.Instances??0}: {path}");
+        }
+        var summary=new{packages=entries.Length,packages_without_instance_candidates=skipped,
+            complete_instance_packages=complete,review_packages=review,instance_component_candidates=candidates,
+            buffers,instances,valid_local_transforms=valid,invalid_transforms=invalid,unresolved_components=unresolved,
+            failed_packages=failed,placement_resolved=false,runtime_activation_resolved=false};
+        var options=new JsonSerializerOptions{WriteIndented=true};
+        using(var stream=new FileStream(Path.Combine(args[4],"index.json"),FileMode.CreateNew,FileAccess.Write))
+            JsonSerializer.Serialize(stream,new{schema="ai3d.unreal-world-instance-batch.v1",engine=game.ToString(),
+                coordinate_space="parser_derived_unreal_component_local_cm",summary,packages=rows},options);
+        Console.WriteLine(JsonSerializer.Serialize(summary,options));
+        return review>0?3:0;
     }
 }
