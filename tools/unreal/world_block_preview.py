@@ -21,7 +21,7 @@ def prop(row,key,default,allow_default):
     if not p.get("decoded"):raise ValueError("undecoded_"+key)
     return p.get("value")
 
-def root_transform(block,origin_cm):
+def root_transform(block,origin_cm,source=None):
     actor=block["actor"]
     root=block.get("root_component_record") or {}
     ref=prop(actor,"root_component",None,False)
@@ -30,6 +30,47 @@ def root_transform(block,origin_cm):
     # Defaults in this diagnostic are a declared hypothesis and permitted
     # only when the report has no template reference.
     defaults=root.get("template") is None
+    if source is not None:
+        require(source["path"]==root["path"] and source["outer"]==actor["path"],"root_source_identity_mismatch")
+        chain=source["source_chain"]
+        require(source["template_status"]=="template_chain_ended" and chain and
+                chain[0]["path"]==root["path"] and chain[0]["template"]==root.get("template"),
+                "root_template_chain_unresolved")
+        fields=source["first_serialized_properties"]
+        parser=source.get("parser_fields") or {}
+        # Use first serialized properties, never an undecoded override.
+        # A fully traversed chain plus the parser's standard default is
+        # sufficient only for this explicitly provisional preview.
+        mapping={"relative_location_cm":("RelativeLocation","translation_cm",[0,0,0]),
+                 "relative_rotation_deg":("RelativeRotation","rotation_deg",dict(pitch=0,yaw=0,roll=0)),
+                 "relative_scale":("RelativeScale3D","scale",[1,1,1]),
+                 "attach_parent":("AttachParent","attach_parent",None),
+                 "absolute_location":("bAbsoluteLocation",None,False),
+                 "absolute_rotation":("bAbsoluteRotation",None,False),
+                 "absolute_scale":("bAbsoluteScale",None,False)}
+        root=dict(root)
+        for key,(name,pk,default) in mapping.items():
+            if name in fields:
+                value=fields[name]["property"]
+                require(value.get("decoded"),"undecoded_"+name)
+                if root.get(key) is not None:
+                    old=prop(root,key,None,False)
+                    new=value.get("value")
+                    if key=="attach_parent" and old is not None and new is not None:
+                        require(old.get("path")==new.get("path") and old.get("index")==new.get("index"),"root_source_mismatch_"+name)
+                    else:
+                        require(old==new,"root_source_mismatch_"+name)
+                root[key]=value
+            else:
+                require(root.get(key) is None,"root_source_missing_"+name)
+                if pk is not None:
+                    require(pk in parser and parser[pk]==default,"parser_default_mismatch_"+name)
+                root[key]={"decoded":True,"value":default}
+        socket=fields.get("AttachSocketName")
+        if socket is not None:
+            p=socket["property"]
+            require(p.get("decoded") and p.get("value") in (None,"","None"),"root_socket_requires_review")
+        defaults=False
     if prop(root,"attach_parent",None,defaults) is not None:
         raise ValueError("attached_block_root")
     for key in ("absolute_location","absolute_rotation","absolute_scale"):
@@ -46,9 +87,14 @@ def definition(block):
     return (block["actor"].get("block_property_probes",{}).get("m_TerrainBlockAsset",{})
             .get("interpretations",{}).get("object_reference") or {}).get("path")
 
-def catalog(blocks,origin_cm):
+def catalog(blocks,origin_cm,sources=None):
     require(blocks.get("schema")=="ai3d.unreal-content-block-inspection.v1","Invalid block report")
     rows=[];issues=Counter();counts=Counter();seen=set()
+    source_map={}
+    if sources is not None:
+        require(sources.get("schema")=="ai3d.unreal-world-root-sources.v1","Invalid root sources report")
+        source_map={(r["package"],r["actor"]):r["root"] for r in sources["records"]}
+        require(len(source_map)==len(sources["records"]),"Duplicate root source")
     for package in blocks["packages"]:
         for block in package["blocks"]:
             if block["kind"]!="standard":continue
@@ -61,7 +107,9 @@ def catalog(blocks,origin_cm):
             try:
                 if not path:raise ValueError("definition_unresolved")
                 if package["summary"]["status"]!="serialized_metadata_read":raise ValueError("package_incomplete")
-                t,q,s=root_transform(block,origin_cm)
+                source=source_map.get((package["package"],actor))
+                if sources is not None and source is None:raise ValueError("root_source_unavailable")
+                t,q,s=root_transform(block,origin_cm,source)
                 row.update(status="candidate_root",position_m=t,rotation_xyzw=q,scale=s)
             except (ValueError,KeyError,TypeError) as exc:
                 row.update(status="review_required",issue=str(exc))
@@ -120,6 +168,7 @@ def main():
     a=sub.add_parser("catalog")
     a.add_argument("blocks",type=Path);a.add_argument("output",type=Path)
     a.add_argument("--terrain-origin-cm",type=float,nargs=3,required=True)
+    a.add_argument("--root-sources",type=Path)
     b=sub.add_parser("render")
     for key in ("catalog","assembly","preview","output"):b.add_argument(key,type=Path)
     for parser in (a,b):
@@ -128,7 +177,7 @@ def main():
     args=p.parse_args()
     load=lambda f:json.loads(f.read_text())
     if args.command=="catalog":
-        write(args.output,catalog(load(args.blocks),vec(args.terrain_origin_cm,3)))
+        write(args.output,catalog(load(args.blocks),vec(args.terrain_origin_cm,3),load(args.root_sources) if args.root_sources else None))
     else:
         write(args.output,render(load(args.catalog),load(args.assembly),load(args.preview)),MAX_JSON)
 

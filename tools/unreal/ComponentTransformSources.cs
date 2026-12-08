@@ -84,6 +84,62 @@ internal static class ComponentTransformSources
             template_status=status,source_chain=chain,first_serialized_properties=effective,
             parser_fields=parserFields,placement_resolved=false};
     }
+    public static int RunWorldRoots(string[] args)
+    {
+        if(args.Length is not (6 or 7)||args[5]!="--authorized")
+            throw new ArgumentException("inspect-world-root-sources <authorized-paks> <EGame> <blocks.json> <new-report.json> --authorized [mappings.usmap]");
+        if(!Directory.Exists(args[1]))throw new DirectoryNotFoundException(args[1]);
+        if(!Enum.TryParse<EGame>(args[2],out var game)||!Enum.IsDefined(game))throw new ArgumentException("Unknown engine profile");
+        if(File.Exists(args[4])||!args[4].EndsWith(".json",StringComparison.OrdinalIgnoreCase))throw new ArgumentException("Expected new JSON report");
+        if(args.Length==7&&!File.Exists(args[6]))throw new FileNotFoundException("Mappings missing",args[6]);
+        using var input=JsonDocument.Parse(File.ReadAllText(args[3]));
+        var report=input.RootElement;
+        if(report.GetProperty("schema").GetString()!="ai3d.unreal-content-block-inspection.v1")
+            throw new InvalidDataException("Expected content block report");
+        using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));
+        if(args.Length==7)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[6]);
+        provider.Initialize();provider.Mount();
+        var records=new List<object>();
+        var errors=new List<object>();
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        int candidates=0;
+        foreach(var entry in report.GetProperty("packages").EnumerateArray())
+        {
+            string path=entry.GetProperty("package").GetString()!;
+            var blocks=entry.GetProperty("blocks").EnumerateArray()
+                .Where(b=>b.GetProperty("kind").GetString()=="standard").ToArray();
+            if(blocks.Length==0)continue;
+            candidates+=blocks.Length;
+            try
+            {
+                var package=provider.LoadPackage(path);
+                foreach(var block in blocks)
+                {
+                    string actor=block.GetProperty("actor").GetProperty("path").GetString()!;
+                    try
+                    {
+                        var root=block.GetProperty("root_component_record");
+                        string name=root.GetProperty("path").GetString()!;
+                        int i=root.GetProperty("export_index").GetInt32()-1;
+                        var obj=package.ExportsLazy[i].Value;
+                        if(obj.GetPathName()!=name||obj.Outer?.GetPathName()!=actor)
+                            throw new InvalidDataException("Root identity mismatch");
+                        if(!seen.Add(name))throw new InvalidDataException("Duplicate root");
+                        records.Add(new{package=path,actor,root=Inspect(obj)});
+                    }
+                    catch(Exception ex){errors.Add(new{package=path,actor,error=ex.GetType().Name+": "+ex.Message});}
+                }
+            }
+            catch(Exception ex){errors.Add(new{package=path,error=ex.GetType().Name+": "+ex.Message});}
+        }
+        var summary=new{standard_blocks=candidates,roots_inspected=records.Count,errors=errors.Count,placement_resolved=false};
+        var options=new JsonSerializerOptions{WriteIndented=true};
+        using(var output=new FileStream(args[4],FileMode.CreateNew,FileAccess.Write))
+            JsonSerializer.Serialize(output,new{schema="ai3d.unreal-world-root-sources.v1",engine=game.ToString(),summary,records,errors},options);
+        Console.WriteLine(JsonSerializer.Serialize(summary,options));
+        return records.Count==candidates&&errors.Count==0?0:3;
+    }
+
     public static int Run(string[] args)
     {
         if(args.Length is not (6 or 7)||args[5]!="--authorized")

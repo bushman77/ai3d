@@ -27,3 +27,21 @@ class WorldBlockPreviewTests(unittest.TestCase):
         self.assertEqual(d["placements"][0]["position_m"],[11,22,33])
         self.assertIs(d["meshes"],preview["meshes"])
         self.assertFalse(d["placement_resolved"])
+
+    def test_template_chain_provenance(self):
+        actor={"path":"A","root_component":{"decoded":True,"value":{"path":"A.Root"}}}
+        root={"path":"A.Root","outer":"A","template":"T",
+              "relative_location_cm":{"decoded":True,"value":[100,200,300]}}
+        source=dict(path="A.Root",outer="A",template_status="template_chain_ended",
+                    source_chain=[{"path":"A.Root","template":"T"},{"path":"T","template":None}],
+                    first_serialized_properties={
+                        "RelativeLocation":{"depth":0,"property":{"decoded":True,"value":[100,200,300]}},
+                        "RelativeRotation":{"depth":1,"property":{"decoded":True,"value":{"pitch":0,"yaw":90,"roll":0}}}},
+                    parser_fields={"attach_parent":None,"scale":[1,1,1]})
+        t,q,s=root_transform(dict(actor=actor,root_component_record=root),[0,0,0],source)
+        self.assertEqual(t,[1,2,3])
+        self.assertAlmostEqual(q[2],2**-0.5)
+        self.assertEqual(s,[1,1,1])
+        source["template_status"]="template_load_unavailable"
+        with self.assertRaises(ValueError):
+            root_transform(dict(actor=actor,root_component_record=root),[0,0,0],source)

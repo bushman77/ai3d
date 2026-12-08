@@ -712,3 +712,13 @@ terrain frame and identity assembly streaming transform. Missing root fields
 are preview defaults only for roots without template references. Unsupported
 roots are reported, not silently placed. Runtime activation and registration
 remain unverified. Viewer automatically loads supplied environment at startup.
+
+## EQ-010E: world-block root provenance
+
+`inspect-world-root-sources` reads only the indexed standard block roots, validates
+export identity and follows the same bounded component template chain. Pass the
+new report to `world_block_preview catalog --root-sources report.json`. A complete
+chain can supply inherited values; missing transform/parent fields require
+matching parser defaults. Missing absolute flags remain provisional standard
+defaults; attached or socket roots are rejected. Streaming and activation are
+still unverified. No geometry re-export is needed.
