@@ -77,43 +77,49 @@ internal static class HeightmapAudit
     }
     public static int Run(string[] args)
     {
-        if(args.Length is not(5 or 6))throw new ArgumentException("audit-heightmaps <paks> <EGame> <native_landscapes.json> <new-report.json> [mappings.usmap]");
+        bool localBlocks=args[0]=="audit-block-heightmaps";
+        if(localBlocks ? (args.Length is not (6 or 7)||args[5]!="--authorized") : args.Length is not (5 or 6))
+            throw new ArgumentException("audit-block-heightmaps <authorized-paks> <EGame> <landscape-package-inspection.json> <new-report.json> --authorized [mappings.usmap]");
         if(!Directory.Exists(args[1]))throw new DirectoryNotFoundException(args[1]);
         if(!Enum.TryParse<EGame>(args[2],out var game)||!Enum.IsDefined(game))throw new ArgumentException("Unknown engine profile");
         if(!args[4].EndsWith(".json",StringComparison.OrdinalIgnoreCase)||File.Exists(args[4]))throw new ArgumentException("Expected new report.json");
-        if(args.Length==6&&!File.Exists(args[5]))throw new FileNotFoundException("Mappings missing",args[5]);
+        string? mappings=localBlocks?(args.Length==7?args[6]:null):(args.Length==6?args[5]:null);
+        if(mappings!=null&&!File.Exists(mappings))throw new FileNotFoundException("Mappings missing",mappings);
         using var input=JsonDocument.Parse(File.ReadAllText(args[3]));
         var source=input.RootElement;
         bool sparse=source.GetProperty("schema").GetString()=="ai3d.unreal-landscape-sparse-inspection.v1";
-        if((!sparse&&source.GetProperty("schema").GetString()!="ai3d.unreal-landscape-inspection.v1")||
+        if((localBlocks?source.GetProperty("schema").GetString()!="ai3d.unreal-landscape-package-inspection.v1":(!sparse&&source.GetProperty("schema").GetString()!="ai3d.unreal-landscape-inspection.v1"))||
            source.GetProperty("engine").GetString()!=game.ToString()||
            source.GetProperty("summary").GetProperty("status").GetString()!="native_component_references_found")
             throw new InvalidDataException("Expected complete EQ-005A report for selected engine");
-        int width=source.GetProperty("width").GetInt32(),height=source.GetProperty("height").GetInt32();
-        var levels=source.GetProperty("levels").EnumerateArray().ToArray();
+        int width=localBlocks?0:source.GetProperty("width").GetInt32(),height=localBlocks?0:source.GetProperty("height").GetInt32();
+        var levels=source.GetProperty("levels").EnumerateArray().Where(l=>!localBlocks||l.GetProperty("landscape_components").GetInt32()>0).ToArray();
         int minX=sparse?source.GetProperty("min_x").GetInt32():0,minY=sparse?source.GetProperty("min_y").GetInt32():0;
-        if(width<1||height<1||(long)width*height>4096||levels.Length<1||levels.Length>(long)width*height||(!sparse&&levels.Length!=width*height))throw new InvalidDataException("Invalid grid");
-        var coords=new HashSet<(int,int)>();
+        if(localBlocks ? levels.Length is <1 or >4096 : (width<1||height<1||(long)width*height>4096||levels.Length<1||levels.Length>(long)width*height||(!sparse&&levels.Length!=width*height)))throw new InvalidDataException("Invalid inventory");
+        var coords=new HashSet<(int,int)>();var packagePaths=new HashSet<string>(StringComparer.Ordinal);
         foreach(var l in levels)
         {
+            if(localBlocks){if(!l.GetProperty("complete").GetBoolean()||!packagePaths.Add(l.GetProperty("package").GetString()!))throw new InvalidDataException("Invalid package row");continue;}
             int x=l.GetProperty("x").GetInt32(),y=l.GetProperty("y").GetInt32();
             if(x<minX||x>=minX+width||y<minY||y>=minY+height||!coords.Add((x,y))||!l.GetProperty("complete").GetBoolean())throw new InvalidDataException("Invalid level row");
         }
         using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));
-        if(args.Length==6)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[5]);
+        if(mappings!=null)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(mappings);
         provider.Initialize();provider.Mount();
         var rows=new List<object>();
         var textures=new Dictionary<string,TextureInfo>(StringComparer.Ordinal);
-        int total=0,rectOk=0,roots=0,layerRecords=0,visibilityCandidates=0,failed=0,overlapPairs=0;
+        int total=0,rectOk=0,roots=0,layerRecords=0,visibilityCandidates=0,failed=0,overlapPairs=0,decoded=0,decodeFailures=0,expectedRoots=0;
         foreach(var l in levels)
         {
-            int x=l.GetProperty("x").GetInt32(),y=l.GetProperty("y").GetInt32();
+            int? x=localBlocks?null:l.GetProperty("x").GetInt32(),y=localBlocks?null:l.GetProperty("y").GetInt32();
             var path=l.GetProperty("package").GetString()!;
             var errors=new List<string>();var components=new List<object>();var rootRows=new List<object>();
             var rectangles=new Dictionary<string,List<AtlasRect>>();
             var records=l.GetProperty("records").EnumerateArray().ToArray();
             var expected=records.Where(r=>r.GetProperty("class").GetString()=="LandscapeComponent").ToArray();
             total+=expected.Length;
+            expectedRoots+=records.Count(r=>r.TryGetProperty("root_component",out _));
+            var payloads=new Dictionary<string,byte[]>(StringComparer.Ordinal);
             try
             {
                 var package=provider.LoadPackage(path);
@@ -156,11 +162,40 @@ internal static class HeightmapAudit
                             name=a.GetLayerName(),reference=Ref(a.LayerInfo),texture_index=a.WeightmapTextureIndex,channel=a.WeightmapTextureChannel
                         }).ToArray();
                         if(layers.Length>0)layerRecords++;
-                        int candidates=layers.Count(a=>a.name.Contains("Visibility",StringComparison.OrdinalIgnoreCase));
+                        int candidates=localBlocks?allocations.Count(a=>a.LayerInfo.ResolvedObject?.GetPathName()=="/Engine/EditorLandscapeResources/DataLayer.DataLayer"):layers.Count(a=>a.name.Contains("Visibility",StringComparison.OrdinalIgnoreCase));
                         visibilityCandidates+=candidates;
+                        object? sampleAudit=null;
+                        if(localBlocks)
+                        {
+                            try
+                            {
+                                if(!payloads.TryGetValue(texturePath,out var bytes))
+                                {
+                                    var texture=objects.TryGetValue(texturePath,out var localTexture)?localTexture as UTexture2D:provider.LoadPackageObject(texturePath) as UTexture2D;
+                                    if(texture is null||tex.Format!="PF_B8G8R8A8"||!tex.FullSizeMip||texture.PlatformData.VTData!=null||(long)tex.Width*tex.Height>16777216)throw new InvalidDataException("Unsupported native mip layout");
+                                    var mip=texture.GetMip(0)??throw new InvalidDataException("Mip zero unavailable");
+                                    if(mip.SizeX!=tex.Width||mip.SizeY!=tex.Height||mip.SizeZ!=1)throw new InvalidDataException("Mip dimensions mismatch");
+                                    bytes=mip.BulkData?.Data??throw new InvalidDataException("Mip payload unavailable");
+                                    if(bytes.Length!=4L*tex.Width*tex.Height)throw new InvalidDataException("BGRA payload length mismatch");
+                                    payloads.Add(texturePath,bytes);
+                                }
+                                var field=Heightfield.Decode(bytes,tex.Width,tex.Height,rect.X,rect.Y,q,n);
+                                ushort min=ushort.MaxValue,max=ushort.MinValue;
+                                foreach(ushort v in field){min=Math.Min(min,v);max=Math.Max(max,v);}
+                                sampleAudit=new{status="decoded",logical_side=field.GetLength(0),min_encoded=min,max_encoded=max,
+                                    min_local_height=Heightfield.LocalHeight(min),max_local_height=Heightfield.LocalHeight(max),
+                                    duplicated_subsection_edges_validated=n==2};
+                                decoded++;
+                            }
+                            catch(Exception ex){decodeFailures++;sampleAudit=new{status="review_required",error=ex.GetType().Name+": "+ex.Message};}
+                        }
                         components.Add(new{component=componentPath,heightmap=texturePath,atlas_rectangle=rect,
                             overlap_with_prior_rectangles=overlaps,transform=Transform(component),layer_allocations=layers,
-                            visibility_name_candidates=candidates});
+                            visibility_name_candidates=candidates,subsection_size_quads=q,num_subsections=n,
+                            parser_section_base=localBlocks?new[]{component.SectionBaseX,component.SectionBaseY}:null,
+                            serialized_section_base_x=localBlocks?Property<int>(component,"SectionBaseX",v=>v):null,
+                            serialized_section_base_y=localBlocks?Property<int>(component,"SectionBaseY",v=>v):null,
+                            sample_audit=sampleAudit});
                     }
                     catch(Exception e){errors.Add(r.GetProperty("path").GetString()+": "+e.Message);}
                 }
@@ -168,17 +203,17 @@ internal static class HeightmapAudit
             catch(Exception e){errors.Add("Package: "+e.Message);}
             if(errors.Count>0||expected.Length!=l.GetProperty("landscape_components").GetInt32())failed++;
             rows.Add(new{x,y,package=path,expected_components=expected.Length,roots=rootRows,components,errors});
-            Console.WriteLine($"[{x},{y}] components={components.Count}/{expected.Length}, roots={rootRows.Count}, errors={errors.Count}");
+            Console.WriteLine($"[{(localBlocks?path:$"{x},{y}")}] components={components.Count}/{expected.Length}, roots={rootRows.Count}, errors={errors.Count}, decoded_total={decoded}");
         }
         int suitable=textures.Values.Count(t=>t.Format=="PF_B8G8R8A8"&&t.FullSizeMip);
-        var summary=new{status=failed==0&&total>0&&rectOk==total&&textures.Count>0&&suitable==textures.Count&&roots==levels.Length?
+        var summary=new{status=failed==0&&total>0&&rectOk==total&&textures.Count>0&&suitable==textures.Count&&roots==(localBlocks?expectedRoots:levels.Length)&&(!localBlocks||decoded==total)?
             "heightmap_metadata_compatible":"heightmap_metadata_review_required",
             levels=levels.Length,levels_with_errors=failed,components=total,atlas_rectangles_nonoverlapping_with_prior=rectOk,
             atlas_overlap_pairs=overlapPairs,unique_heightmap_textures=textures.Count,bgra8_full_size_mip_textures=suitable,
             root_transforms_reported=roots,components_with_layer_allocations=layerRecords,visibility_name_candidates=visibilityCandidates,
-            mounted_containers=provider.MountedVfs.Count,height_data_decoded=false,shared_heights_validated=false,visibility_resolved=false,placement_resolved=false};
-        var report=new{schema="ai3d.heightmap-metadata-audit.v1",engine=game.ToString(),source_report=args[3],sparse_grid=sparse,summary,
-            caveats=new[]{"Mip metadata does not prove bulk payload availability or linear layout; no bulk data explicitly read.",
+            mounted_containers=provider.MountedVfs.Count,height_data_decoded=localBlocks&&decoded==total&&total>0,decoded_components=decoded,decode_failures=decodeFailures,shared_heights_validated=false,visibility_resolved=false,placement_resolved=false};
+        var report=new{schema=localBlocks?"ai3d.block-heightmap-audit.v1":"ai3d.heightmap-metadata-audit.v1",engine=game.ToString(),source_report=args[3],sparse_grid=sparse,summary,
+            caveats=new[]{localBlocks?"Native sample ranges are in landscape-local units; no geometry or raw texture payload is exported.":"Mip metadata does not prove bulk payload availability or linear layout; no bulk data explicitly read.",
                 "Atlas bounds and overlap checks are per owning level; pixel values and shared component heights remain untested on source.",
                 "Visibility-name matches are candidates, not verified visibility masks. Root transforms are serialized local properties only."},
             textures=textures.Select(kv=>new{path=kv.Key,metadata=kv.Value}),levels=rows};

@@ -840,3 +840,9 @@ Build a local index with `python3 -m tools.unreal.local_world_probe PAGE_DIR NEW
 `python3 -m tools.unreal.geometry_completeness --assemblies ASSEMBLIES --sources SOURCES --instances INSTANCES --local LOCAL --mesh-library LIBRARY --scene SCENE.json --focus X Y --radius 1536 --output NEW.json --authorized`
 
 Replays the unchanged transform acceptance logic against previous local summaries, records exact component failures, mesh library errors and geometry-like non-static-mesh exports. Root-proximity and geological name filters are leads, not verified overlap or runtime activation. No extraction, geometry alteration or new transform acceptance. All diagnostic reports stay local.
+
+## EQ-015C: block-local landscape height audit
+
+`audit-block-heightmaps <authorized-paks> <EGame> <landscape-package-inspection.json> <new-report.json> --authorized [mappings.usmap]`
+
+Uses the existing atlas rectangle and Heightfield.Decode checks for one- and two-subsection components, without assigning artificial world-grid coordinates. Reports actual native sample ranges, root transform properties, parser and serialized section bases and exact DataLayer allocation counts. Duplicate subsection height disagreement, unsupported texture layout and missing payloads are reported. No raw asset payload is written; no runtime registration, inter-component seams or visibility masks are verified. Original grid input retains its previous semantics.
