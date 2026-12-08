@@ -576,3 +576,14 @@ The audit reports visual-layer transform blockers; --paths prints unique exact
 visual mesh references. The gallery shows supplied AI3D GLBs in an explicitly
 diagnostic layout, retaining local geometry and scale, not source placements.
 It rejects manifests exceeding existing viewer budgets.
+
+## EQ-007H: targeted visual instance-buffer probe
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- inspect-assembly-instances /path/to/authorized/paks GAME_UE5_2 /path/to/assembly-report.json /new/instances.json --authorized
+
+Reads only selected visual dependencies and verifies export identities against
+an existing assembly report. Probes the parser's public PerInstanceSMData and
+TransformData members; missing or empty buffers, invalid transforms and failed
+packages remain explicit. Reports parser-derived local transforms, not raw
+matrix equivalence, template inheritance, attachment or world placement.
+Exit 3 indicates unresolved probes. Optional final mappings.usmap.
