@@ -61,6 +61,12 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;color:#c
 <label>Slope radius (m) <input id="slopeRadius" type="number" min="1" max="500" value="64" style="width:70px"></label>
 <label>Slope strength (%) <input id="slopeStrength" type="number" min="0" max="100" value="100" style="width:65px"></label>
 </div>
+<div class="toolbar">
+<label><input id="globalLimit" type="checkbox" checked> Cross-tile slope limit (entire grid)</label>
+<label>Max rise/run <input id="globalSlope" type="number" min=".05" max="10" step=".05" value=".75" style="width:75px"></label>
+</div>
+<small>Cross-tile limit operates on one shared sampled surface after seam registration. It can reshape real cliffs and extend beyond the local blend radius; it preserves shared-edge differences.</small>
+<br>
 <small>Interior pass scans every native sample in the normalization scope, not just visible tiles. It locally averages steep regions and preserves exact tile edges; real cliffs may also be affected.</small>
 <div class="muted" id="normalStatus" aria-live="polite">Good edges anchor vertical alignment. Large ambiguous seams remain unresolved. Before = current manual edits.</div>
 </details>

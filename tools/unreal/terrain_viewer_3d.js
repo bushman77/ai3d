@@ -93,6 +93,64 @@ const TerrainCamera = {
 // Native edge registration preview. All input heights and manual offsets
 // remain immutable; only sampled display vertices are regenerated.
 const TerrainNormalize = {
+ // Symmetric Lipschitz envelopes on a rectangular lattice, using real
+ // distances even in the shorter final interval of each tile. The lower
+ // envelope is the greatest slope-bounded minorant; upper is the least
+ // majorant. Their midpoint meets the cardinal slope ceiling.
+ limitSurface(values,xs,ys,limit){
+  const w=xs.length,h=ys.length,n=w*h;
+  if(n!==values.length||n>4500000||!Number.isFinite(limit)||limit<=0||
+     xs.some((v,i)=>!Number.isFinite(v)||i>0&&v<=xs[i-1])||
+     ys.some((v,i)=>!Number.isFinite(v)||i>0&&v<=ys[i-1]))throw Error("Invalid global slope lattice");
+  const lo=Float64Array.from(values),hi=Float64Array.from(values);
+  for(const v of values)if(!Number.isFinite(v))throw Error("Missing global slope sample");
+  const relax=(a,b,d)=>{
+   lo[a]=Math.min(lo[a],lo[b]+d*limit);
+   hi[a]=Math.max(hi[a],hi[b]-d*limit);
+  };
+  // Separable Manhattan-distance transform, exact in four sweeps.
+  for(let y=0;y<h;y++){
+   const r=y*w;
+   for(let x=1;x<w;x++)relax(r+x,r+x-1,xs[x]-xs[x-1]);
+   for(let x=w-2;x>=0;x--)relax(r+x,r+x+1,xs[x+1]-xs[x]);
+  }
+  for(let x=0;x<w;x++){
+   for(let y=1;y<h;y++)relax(y*w+x,(y-1)*w+x,ys[y]-ys[y-1]);
+   for(let y=h-2;y>=0;y--)relax(y*w+x,(y+1)*w+x,ys[y+1]-ys[y]);
+  }
+  const delta=new Float64Array(n);
+  let maxChange=0,changed=0,before=0,after=0,badBefore=0,badAfter=0;
+  for(let i=0;i<n;i++){delta[i]=(lo[i]+hi[i])/2-values[i];maxChange=Math.max(maxChange,Math.abs(delta[i]));if(Math.abs(delta[i])>1e-7)changed++;}
+  function check(a,b,d){
+   const old=Math.abs(values[a]-values[b])/d;
+   const now=Math.abs(values[a]+delta[a]-values[b]-delta[b])/d;
+   before=Math.max(before,old);after=Math.max(after,now);
+   if(old>limit+1e-8)badBefore++;if(now>limit+1e-8)badAfter++;
+  }
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const i=y*w+x;
+   if(x+1<w)check(i,i+1,xs[x+1]-xs[x]);
+   if(y+1<h)check(i,i+w,ys[y+1]-ys[y]);
+  }
+  return {delta,stats:{before,after,badBefore,badAfter,maxChange,changed,samples:n}};
+ },
+ latticeAxis(q,step,tiles){
+  const local=[];for(let i=0;i<q;i+=step)local.push(i);local.push(q);
+  const global=[];for(let t=0;t<tiles;t++)for(let i=0;i<local.length-1;i++)global.push(t*q+local[i]);
+  global.push(tiles*q);return {local,global};
+ },
+ gridDelta(grid,x,y){
+  if(!grid)return 0;
+  const bracket=(a,v)=>{
+   v=Math.max(a[0],Math.min(a[a.length-1],v));
+   let lo=0,hi=a.length-1;
+   while(hi-lo>1){const mid=(lo+hi)>>1;if(a[mid]<=v)lo=mid;else hi=mid;}
+   return [lo,(v-a[lo])/(a[hi]-a[lo])];
+  };
+  const [i,u]=bracket(grid.x,x),[j,v]=bracket(grid.y,y),w=grid.x.length,d=grid.delta;
+  const a=j*w+i;
+  return (1-v)*((1-u)*d[a]+u*d[a+1])+v*((1-u)*d[a+w]+u*d[a+w+1]);
+ },
  key(p){return p.join(",");},
  opposite(side){return {east:"west",south:"north",west:"east",north:"south"}[side];},
  weight(d,width){const t=Math.max(0,Math.min(1,1-d/width));return t*t*(3-2*t);},
@@ -361,6 +419,9 @@ class Terrain3D {
   const width=this.el("normalWidth").valueAsNumber,strength=this.el("normalStrength").valueAsNumber/100;
   if(!Number.isFinite(width)||width<1||!Number.isFinite(strength)||strength<0||strength>1){this.el("normalStatus").textContent="Invalid width or strength.";return;}
   const options={width,strength,align:this.el("normalAlign").checked,stitch:this.el("normalStitch").checked};
+  const limitEnabled=this.el("globalLimit").checked,limit=this.el("globalSlope").valueAsNumber;
+  if(limitEnabled&&scope!=="all"){this.el("normalStatus").textContent="Cross-tile slope limit requires Entire grid; disable it for local edits.";return;}
+  if(limitEnabled&&(!Number.isFinite(limit)||limit<.05||limit>10)){this.el("normalStatus").textContent="Global slope limit must be 0.05–10.";return;}
   const slopes=this.el("normalSlope").checked,threshold=this.el("slopeThreshold").valueAsNumber,
    radius=this.el("slopeRadius").valueAsNumber,slopeStrength=this.el("slopeStrength").valueAsNumber/100;
   if(slopes&&(!Number.isFinite(threshold)||threshold<=0||threshold>1000||!Number.isFinite(radius)||radius<=0||radius>500||
@@ -397,6 +458,10 @@ class Terrain3D {
     }
     plan.changed=[...changed];
    }
+   if(limitEnabled){
+    if(plan.after.major>0)throw Error("Resolve major seam mismatches before applying the shared-grid slope limit.");
+    await this.limitGrid(plan,limit);
+   }
    this.normalPlan=plan;
    this.el("compare3d").value="after";this.showNormalization();
    const p=this.normalPlan,fmt=v=>v.toFixed(3);
@@ -405,9 +470,49 @@ class Terrain3D {
     " m · blend width "+fmt(p.width*this.info.spacing_m)+" m · conflicting reference corners "+p.lockedCorners+
     (slopes?" · interior scan "+p.slopeSummary.tiles+"/"+keys.length+" tiles, "+p.slopeSummary.scanned.toLocaleString()+" native samples, "+
      p.slopeSummary.steep.toLocaleString()+" steep source pairs, "+p.slopeSummary.changed+" slope-edited tiles, max interior adjustment "+fmt(p.slopeSummary.max)+" m":"")+
+    (p.global?" · shared-grid "+p.global.step*this.info.spacing_m+" m/sample · max cardinal slope "+fmt(p.global.stats.before)+" → "+fmt(p.global.stats.after)+
+     " · over-limit pairs "+p.global.stats.badBefore+" → "+p.global.stats.badAfter+
+     " · max additional correction "+fmt(p.global.stats.maxChange)+" m":"")+
     ". Sampled preview only; not verified original terrain.";
   }catch(e){this.normalPlan=null;this.showNormalization();this.el("normalStatus").textContent=String(e);}
   finally{this.normalBusy=false;this.editUI();}
+ }
+ async limitGrid(plan,limit){
+  const q=this.info.samples-1,spacing=this.info.spacing_m,step=Math.max(1,Math.ceil(q/128));
+  const x=TerrainNormalize.latticeAxis(q,step,this.info.width),y=TerrainNormalize.latticeAxis(q,step,this.info.height);
+  const w=x.global.length,h=y.global.length,n=w*h,span=x.local.length-1;
+  if(n>4500000)throw Error("Shared-grid preview exceeds sample budget");
+  const sum=new Float64Array(n),count=new Uint8Array(n);
+  let done=0;
+  for(const t of this.info.tiles){
+   this.el("normalStatus").textContent="Building shared slope lattice "+done+"/"+this.info.tiles.length;
+   const d=await this.json("/mesh?x="+t.x+"&y="+t.y+"&step="+step);
+   const k=this.key(t.x,t.y),c=plan.correction.get(k),s=plan.slope.get(k),axis=d.axis;
+   if(axis.length!==span+1||axis.some((v,i)=>v!==x.local[i])||d.heights.length!==axis.length**2)throw Error("Shared lattice axis mismatch");
+   for(let j=0;j<axis.length;j++)for(let i=0;i<axis.length;i++){
+    let z=(d.heights[j*axis.length+i]-32768)*d.height_unit_m/128+(plan.offsets.get(k)||0);
+    if(c)z+=TerrainNormalize.delta(c,axis[i],axis[j],q,plan.width);
+    if(s){const a=s.index.get(axis[i]),b=s.index.get(axis[j]);if(a===undefined||b===undefined)throw Error("Slope axis mismatch");z+=s.delta[b*s.size+a];}
+    const p=(t.y*span+j)*w+t.x*span+i;
+    sum[p]+=z;count[p]++;
+   }
+   done++;
+  }
+  for(let i=0;i<n;i++){if(!count[i])throw Error("Incomplete shared lattice");sum[i]/=count[i];}
+  this.el("normalStatus").textContent="Solving shared-grid slope envelopes…";
+  // Yield so progress can paint before the synchronous numeric pass.
+  await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
+  const result=TerrainNormalize.limitSurface(sum,x.global.map(v=>v*spacing),y.global.map(v=>v*spacing),limit);
+  plan.global={x:x.global,y:y.global,delta:result.delta,stats:result.stats,step};
+  const changed=new Set(plan.changed);
+  for(const t of this.info.tiles){
+   let hit=false;
+   for(let j=0;j<=span&&!hit;j++)for(let i=0;i<=span;i++){
+    if(Math.abs(result.delta[(t.y*span+j)*w+t.x*span+i])>1e-7){hit=true;break;}
+   }
+   if(hit)changed.add(this.key(t.x,t.y));
+  }
+  plan.changed=[...changed];
  }
  showNormalization(){
   for(const m of this.meshes.values())this.rebuildMesh(m);
@@ -416,8 +521,10 @@ class Terrain3D {
  rebuildMesh(m){
   const c=this.normalActive()?this.normalPlan.correction.get(m.key):null;
   const slope=this.normalActive()?this.normalPlan.slope?.get(m.key):null;
+  const grid=this.normalActive()?this.normalPlan.global:null;
   const was=m.xyz!==m.rawXYZ;
-  m.xyz=c||slope?new Float32Array(m.rawXYZ):m.rawXYZ;
+  m.xyz=c||slope||grid?new Float32Array(m.rawXYZ):m.rawXYZ;
+  const [tx,ty]=m.key.split(",").map(Number);
   const n=m.axis.length,q=this.info.samples-1;
   m.minZ=Infinity;m.maxZ=-Infinity;
   for(let y=0;y<n;y++)for(let x=0;x<n;x++){
@@ -428,10 +535,11 @@ class Terrain3D {
     if(a===undefined||b===undefined)throw Error("Slope preview sample axis mismatch");
     m.xyz[i]+=slope.delta[b*slope.size+a];
    }
+   if(grid)m.xyz[i]+=TerrainNormalize.gridDelta(grid,tx*q+m.axis[x],ty*q+m.axis[y]);
    m.minZ=Math.min(m.minZ,m.xyz[i]);m.maxZ=Math.max(m.maxZ,m.xyz[i]);
   }
   m.offset=this.offset(m.key);
-  if(c||slope||was){
+  if(c||slope||grid||was){
    const gl=this.gl;gl.bindBuffer(gl.ARRAY_BUFFER,m.vbo);gl.bufferData(gl.ARRAY_BUFFER,m.xyz,gl.STATIC_DRAW);
    for(const side of ["west","east","north","south"]){
     const a=m.edges[side];for(let i=0;i<n;i++){const k=side==="west"?i*n:side==="east"?i*n+n-1:side==="north"?i:(n-1)*n+i;a.set(m.xyz.subarray(k*3,k*3+3),i*3);}
@@ -483,7 +591,7 @@ class Terrain3D {
   this.el("resetTile3d").disabled=lock||!v;this.el("resetAll3d").disabled=lock||!this.offsets.size;
   this.el("normalize3d").disabled=lock;this.el("discard3d").disabled=this.normalBusy||!this.normalPlan;
   this.el("compare3d").disabled=this.normalBusy||!this.normalPlan;
-  for(const id of ["normalScope","normalAlign","normalStitch","normalWidth","normalStrength","normalSlope","slopeThreshold","slopeRadius","slopeStrength"])this.el(id).disabled=lock;
+  for(const id of ["normalScope","normalAlign","normalStitch","normalWidth","normalStrength","normalSlope","slopeThreshold","slopeRadius","slopeStrength","globalLimit","globalSlope"])this.el(id).disabled=lock;
   this.el("editCount").textContent=this.normalActive()?this.normalPlan.changed.length+" normalized · preview":this.offsets.size+" modified · session preview";
   this.el("editSeams").textContent=this.neighbors(k).map(s=>{
    const st=this.seamStats(s),other=this.key(...s.a)===k?this.key(...s.b):this.key(...s.a);
@@ -604,7 +712,13 @@ class Terrain3D {
   const a=this.key(...d.tile),b=this.key(...d.neighbor);
   const c=this.normalActive()?this.normalPlan.correction:null;
   const aa=c?.get(a)?.[d.side],bb=c?.get(b)?.[TerrainNormalize.opposite(d.side)];
-  const am=d.a_m.map((v,i)=>v+da+(aa?.[i]||0)),bm=d.b_m.map((v,i)=>v+db+(bb?.[i]||0));
+  const grid=this.normalActive()?this.normalPlan.global:null,q=this.info.samples-1;
+  const shared=i=>{
+   const [x,y]=d.tile;
+   return TerrainNormalize.gridDelta(grid,x*q+(d.side==="west"?0:d.side==="east"?q:i),
+    y*q+(d.side==="north"?0:d.side==="south"?q:i));
+  };
+  const am=d.a_m.map((v,i)=>v+da+(aa?.[i]||0)+shared(i)),bm=d.b_m.map((v,i)=>v+db+(bb?.[i]||0)+shared(i));
   const s=TerrainCamera.offsetStats(am,bm,0,0,this.info.tolerance_m);
   this.profileData={...d,a_m:am,b_m:bm};
   this.el("edgeStats").textContent="Preview max "+s.max_abs_m.toFixed(3)+" m · mean "+s.mae_m.toFixed(3)+" m (raw max "+d.max_abs_m.toFixed(3)+" m)";

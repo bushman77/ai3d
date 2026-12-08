@@ -88,3 +88,21 @@ test("normalization respects scope and strength",()=>{
  close(p.after.max,5);assert.deepEqual(p.changed,["0,0"]);
  close(cam.normalize.delta(p.correction.get("0,0"),4,2,4,2),5);
 });
+
+test("shared-grid limiter bounds slopes across unequal intervals and preserves flat terrain",()=>{
+ const a=Float64Array.from([0,0,100,100,0,0,100,100]);
+ const p=cam.normalize.limitSurface(a,[0,8,16,20],[0,8],.75);
+ assert.equal(p.stats.badBefore,2);assert.equal(p.stats.badAfter,0);
+ assert.ok(p.stats.after<=.75+1e-8);assert.ok(p.stats.maxChange>0);
+ assert.deepEqual([...a],[0,0,100,100,0,0,100,100]);
+ const flat=cam.normalize.limitSurface([7,7,7,7],[0,8],[0,8],.75);
+ assert.equal(flat.stats.changed,0);
+});
+test("shared grid axes and interpolated seam corrections are identical on either side",()=>{
+ const axis=cam.normalize.latticeAxis(10,4,2);
+ assert.deepEqual(axis.global,[0,4,8,10,14,18,20]);
+ const grid={x:[0,10,20],y:[0,10],delta:[0,10,20,10,20,30]};
+ close(cam.normalize.gridDelta(grid,10,5),15);
+ close(cam.normalize.gridDelta(grid,10,0),10);
+ close(cam.normalize.gridDelta(grid,20,10),30);
+});

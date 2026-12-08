@@ -428,3 +428,24 @@ future export. This is a preview only, no source or EQG modification.
 
     python3 -m unittest discover -s tests -p test_terrain_viewer.py
     node --test tests/test_terrain_camera.cjs
+
+## EQ-006K: continuous shared-grid slope limit
+
+The per-tile interior pass deliberately tapers to zero at boundaries.
+The optional whole-grid cross-tile pass removes that restriction by
+building a single decimated height lattice (up to 128 intervals per
+tile axis), averaging coincident samples only for the solver and applying
+the same correction to every owner of a shared coordinate. It computes
+symmetric upper/lower Lipschitz envelopes with real interval distances;
+their midpoint meets the specified cardinal rise/run ceiling on the
+solver lattice. Preview reports maximum cardinal slope, counts above
+limit and maximum added displacement. It refuses unresolved major seams.
+It reads one source tile per request, stores only the sampled lattice,
+and bilinearly interpolates corrections for other display LODs and native
+edge plots. Existing native seam differences are unchanged by this
+common displacement. The limit is not guaranteed at native resolution
+or along diagonal directions. It may reshape genuine cliffs and reach
+outside local blend radii. Default .75 rise/run; disable for local scope.
+No source changes or corrected native export.
+
+    node --test tests/test_terrain_camera.cjs
