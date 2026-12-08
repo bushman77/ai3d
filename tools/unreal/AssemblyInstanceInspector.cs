@@ -20,15 +20,38 @@ internal static class AssemblyInstanceInspector
         return null;
     }
 
-    private static object? Describe(FTransform t)
+    private static object? Describe(FTransform t,out string reason)
     {
         double[] p = [t.Translation.X, t.Translation.Y, t.Translation.Z];
         double[] q = [t.Rotation.X, t.Rotation.Y, t.Rotation.Z, t.Rotation.W];
         double[] s = [t.Scale3D.X, t.Scale3D.Y, t.Scale3D.Z];
-        if (!p.Concat(q).Concat(s).All(double.IsFinite)) return null;
+        if (!p.Concat(q).Concat(s).All(double.IsFinite)) {reason="nonfinite_transform";return null;}
         double norm = Math.Sqrt(q.Sum(v => v*v));
-        if (Math.Abs(norm-1)>1e-3 || s.Any(v=>v==0)) return null;
+        if (Math.Abs(norm-1)>1e-3) {reason="quaternion_not_unit";return null;}
+        if (s.Any(v=>v==0)) {reason="zero_scale";return null;}
+        reason="valid";
         return new { translation_cm=p, rotation_xyzw=q, scale=s };
+    }
+
+    // Describe the actual installed parser's public API. Never infer a
+    // transform from an undocumented member or treat a missing value as identity.
+    private static object Shape(object? item,object? value)
+    {
+        var members=item?.GetType().GetMembers(BindingFlags.Public|BindingFlags.Instance)
+            .Where(m=>m is FieldInfo or PropertyInfo)
+            .Select(m=>new{name=m.Name,type=m is FieldInfo f?f.FieldType.FullName:((PropertyInfo)m).PropertyType.FullName})
+            .OrderBy(m=>m.name).ToArray();
+        object? sample=null;
+        if(value is FTransform t)
+        {
+            sample=new{
+                translation_cm=new[]{t.Translation.X.ToString("R"),t.Translation.Y.ToString("R"),t.Translation.Z.ToString("R")},
+                rotation_xyzw=new[]{t.Rotation.X.ToString("R"),t.Rotation.Y.ToString("R"),t.Rotation.Z.ToString("R"),t.Rotation.W.ToString("R")},
+                scale=new[]{t.Scale3D.X.ToString("R"),t.Scale3D.Y.ToString("R"),t.Scale3D.Z.ToString("R")}
+            };
+        }
+        return new{instance_type=item?.GetType().FullName,parser_assembly=item?.GetType().Assembly.FullName,
+            public_members=members,transform_data_type=value?.GetType().FullName,sample};
     }
 
     public static int Run(string[] args)
@@ -54,6 +77,8 @@ internal static class AssemblyInstanceInspector
         provider.Initialize();provider.Mount();
         var records=new List<Dictionary<string,object?>>();
         int buffers=0, instances=0, valid=0, unresolved=0, invalid=0, packagesFailed=0;
+        var reasons=new Dictionary<string,int>(StringComparer.Ordinal);
+        var examples=new Dictionary<string,object>(StringComparer.Ordinal);
         foreach (var dep in deps)
         {
             if(dep.GetProperty("status").GetString()!="serialized_metadata_read")
@@ -104,7 +129,11 @@ internal static class AssemblyInstanceInspector
                         int bad=0;
                         foreach(var item in data)
                         {
-                            object? value=item!=null && Member(item,"TransformData") is FTransform t ? Describe(t) : null;
+                            object? member=item==null?null:Member(item,"TransformData");
+                            string reason=member==null?"transform_data_missing":"unexpected_transform_data_type";
+                            object? value=member is FTransform t?Describe(t,out reason):null;
+                            reasons[reason]=reasons.GetValueOrDefault(reason)+1;
+                            if(!examples.ContainsKey(reason))examples.Add(reason,Shape(item,member));
                             if(value==null)bad++;
                             transforms.Add(value);
                         }
@@ -127,7 +156,8 @@ internal static class AssemblyInstanceInspector
             }
         }
         var summary=new { buffers, instances, valid_local_transforms=valid, invalid_transforms=invalid,
-            unresolved_components=unresolved, failed_packages=packagesFailed, placement_resolved=false };
+            unresolved_components=unresolved, failed_packages=packagesFailed, transform_validation_counts=reasons,
+            transform_validation_examples=examples, placement_resolved=false };
         var output=new { schema="ai3d.unreal-assembly-instance-inspection.v1",
             coordinate_space="parser_derived_unreal_component_local_cm",
             placement_resolved=false, summary, records };
