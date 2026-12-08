@@ -208,7 +208,7 @@ internal static class BlockDefinitionInspector
         using(var output=new FileStream(outputPath,FileMode.CreateNew,FileAccess.Write))
             JsonSerializer.Serialize(output,result,options);
         Console.WriteLine(JsonSerializer.Serialize(summary,options));
-        Console.WriteLine($"Report: {args[5]}");
+        Console.WriteLine($"Report: {outputPath}");
         return walker.Errors.Count>0||walker.Truncated>0?3:0;
     }
     public static int SelfTest()
