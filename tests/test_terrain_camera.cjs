@@ -63,3 +63,28 @@ test("native edge metrics update for both tile offsets",()=>{
  assert.equal(s.over_tolerance,3);assert.equal(s.mae_m,3);
  assert.deepEqual(a,[10,12,14]);assert.deepEqual(b,[20,22,24]);
 });
+
+test("normalization anchors good tiles, aligns isolated suspect and blends native seam",()=>{
+ const n=5,info={samples:n,spacing_m:1,tolerance_m:.1,
+ tiles:[{x:0,y:0},{x:1,y:0},{x:2,y:0}],
+ seams:[{a:[0,0],b:[1,0],side:"east",stats:{over_tolerance:5}},
+ {a:[1,0],b:[2,0],side:"east",stats:{over_tolerance:0}}]};
+ const profiles=[{a_m:[0,1,2,3,4],b_m:[10,12,14,16,18]},
+ {a_m:[20,21,22,23,24],b_m:[20,21,22,23,24]}];
+ const p=cam.normalize.plan(info,profiles,new Map(),["0,0","1,0","2,0"],{align:true,stitch:true,width:2,strength:1});
+ close(p.offsets.get("0,0"),12);close(p.offsets.get("1,0"),0);
+ assert.equal(p.after.major,0);assert.deepEqual(p.changed,["0,0"]);
+ const c=p.correction.get("0,0");
+ close(cam.normalize.delta(c,4,2,4,p.width),0);
+ close(cam.normalize.delta(c,4,0,4,p.width),-2);
+ close(cam.normalize.delta(c,0,2,4,p.width),0);
+ assert.deepEqual(profiles[0].a_m,[0,1,2,3,4]);
+});
+test("normalization respects scope and strength",()=>{
+ const info={samples:5,spacing_m:1,tolerance_m:.1,tiles:[{x:0,y:0},{x:1,y:0}],
+ seams:[{a:[0,0],b:[1,0],side:"east",stats:{over_tolerance:5}}]};
+ const profiles=[{a_m:[0,0,0,0,0],b_m:[10,10,10,10,10]}];
+ const p=cam.normalize.plan(info,profiles,new Map(),["0,0"],{align:false,stitch:true,width:2,strength:.5});
+ close(p.after.max,5);assert.deepEqual(p.changed,["0,0"]);
+ close(cam.normalize.delta(p.correction.get("0,0"),4,2,4,2),5);
+});

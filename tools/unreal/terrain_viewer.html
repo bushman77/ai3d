@@ -45,8 +45,20 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;color:#c
 <button id="resetTile3d">Reset tile</button><button id="undo3d">Undo</button><button id="resetAll3d">Reset all</button>
 <span class="muted" id="editCount">Session preview</span></div>
 <div id="editSeams" class="muted" style="font:12px monospace;margin-bottom:8px" aria-live="polite"></div>
+<details open style="margin-bottom:10px"><summary><strong>Terrain normalization (non-destructive)</strong></summary>
+<div class="toolbar" style="margin-top:8px">
+<label>Scope <select id="normalScope"><option value="selected">Selected tile</option><option value="near">Selected + neighbors</option><option value="all" selected>Entire grid</option></select></label>
+<label><input id="normalAlign" type="checkbox" checked> Best-fit Z alignment</label>
+<label><input id="normalStitch" type="checkbox" checked> Stitch + blend edges</label>
+<label>Width (m) <input id="normalWidth" type="number" min="1" max="500" value="64" style="width:70px"></label>
+<label>Strength (%) <input id="normalStrength" type="number" min="0" max="100" value="100" style="width:65px"></label>
+<button id="normalize3d">Preview normalization</button>
+<label>Compare <select id="compare3d" disabled><option value="before">Before</option><option value="after">Normalized</option></select></label>
+<button id="discard3d" disabled>Discard preview</button></div>
+<div class="muted" id="normalStatus" aria-live="polite">Good edges anchor vertical alignment. Large ambiguous seams remain unresolved. Before = current manual edits.</div>
+</details>
 <canvas id="terrain3d" aria-label="Interactive three-dimensional terrain"></canvas>
-<small>Click a tile to select it · Left drag to pan · Ctrl + left drag to orbit around the terrain under the cursor · Middle/right drag also pans · Wheel to zoom at cursor · Select a tile below. Red = major edge mismatch, amber = small mismatch, yellow = selected tile outline. Temporary Z offsets; no stitching or smoothing. Gray seams = native check pending. Vertical exaggeration is visual only.</small>
+<small>Click a tile to select it · Left drag to pan · Ctrl + left drag to orbit around the terrain under the cursor · Middle/right drag also pans · Wheel to zoom at cursor · Select a tile below. Red = major edge mismatch, amber = small mismatch, yellow = selected tile outline. Temporary Z offsets and optional localized edge blending; original source unchanged. Gray seams = native check pending. Vertical exaggeration is visual only.</small>
 <details open><summary>Native edge comparison (selected tile)</summary>
 <div class="toolbar"><label>Adjacent edge <select id="edge3d"></select></label><span id="edgeStats" class="muted"></span></div>
 <canvas id="edgeplot" aria-label="Overlaid native elevation profiles"></canvas>

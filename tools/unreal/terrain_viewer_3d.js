@@ -3,9 +3,9 @@
 // coordinates are normalized device coordinates (NDC), with Y up.
 const TerrainCamera = {
  offsetStats(a,b,da,db,tol){
-  let max=0,sum=0,exact=0,over=0;
-  for(let i=0;i<a.length;i++){const d=Math.abs(a[i]-b[i]+da-db);max=Math.max(max,d);sum+=d;if(d<1e-9)exact++;if(d>tol+1e-9)over++;}
-  return {samples:a.length,exact,over_tolerance:over,max_abs_m:max,mae_m:sum/a.length};
+  let max=0,sum=0,sq=0,exact=0,over=0;
+  for(let i=0;i<a.length;i++){const d=Math.abs(a[i]-b[i]+da-db);max=Math.max(max,d);sum+=d;sq+=d*d;if(d<1e-9)exact++;if(d>tol+1e-9)over++;}
+  return {samples:a.length,exact,over_tolerance:over,max_abs_m:max,mae_m:sum/a.length,rmse_m:Math.sqrt(sq/a.length)};
  },
  dragMode(button,ctrl,shift=false){
   return button===0&&ctrl&&!shift?"orbit":"pan";
@@ -90,14 +90,147 @@ const TerrainCamera = {
   return this.point(ray,(c.center[2]-ray.origin[2])/ray.direction[2]);
  }
 };
-if(typeof module!=="undefined")module.exports=TerrainCamera;
+// Native edge registration preview. All input heights and manual offsets
+// remain immutable; only sampled display vertices are regenerated.
+const TerrainNormalize = {
+ key(p){return p.join(",");},
+ opposite(side){return {east:"west",south:"north",west:"east",north:"south"}[side];},
+ weight(d,width){const t=Math.max(0,Math.min(1,1-d/width));return t*t*(3-2*t);},
+ plan(info,profiles,base,scope,options){
+  const n=info.samples,q=n-1,spacing=info.spacing_m,tol=info.tolerance_m;
+  const width=Math.max(1,Math.min(q/2,options.width/spacing));
+  const strength=Math.max(0,Math.min(1,options.strength));
+  const keys=info.tiles.map(t=>t.x+","+t.y),allowed=new Set(scope);
+  const offsets=new Map(keys.map(k=>[k,base.get(k)||0]));
+  const rows=info.seams.map((s,i)=>({s,a:this.key(s.a),b:this.key(s.b),p:profiles[i]}));
+  const incident=k=>rows.filter(r=>r.a===k||r.b===k);
+  // A tile with even one acceptable original edge is a vertical reference.
+  // This deliberately leaves ambiguous large seams unresolved.
+  const suspect=new Set(keys.filter(k=>allowed.has(k)&&incident(k).length&&
+   incident(k).every(r=>r.s.stats.over_tolerance>0)));
+  const mean=(a,b)=>a.reduce((s,v,i)=>s+b[i]-v,0)/a.length;
+  if(options.align){
+   // Anchor wholly free connected components to their first tile.
+   const visited=new Set(),fixed=new Set();
+   for(const start of suspect){
+    if(visited.has(start))continue;
+    const queue=[start];visited.add(start);let anchored=false;
+    for(let i=0;i<queue.length;i++)for(const r of incident(queue[i])){
+     const other=r.a===queue[i]?r.b:r.a;
+     if(!suspect.has(other)){anchored=true;continue;}
+     if(!visited.has(other)){visited.add(other);queue.push(other);}
+    }
+    if(!anchored)fixed.add(queue.sort()[0]);
+   }
+   for(let it=0;it<1000;it++){
+    let change=0;
+    for(const k of suspect){
+     if(fixed.has(k))continue;
+     let total=0,count=0;
+     for(const r of incident(k)){
+      const d=mean(r.p.a_m,r.p.b_m);
+      total+=r.p.a_m.length*(k===r.a?offsets.get(r.b)+d:offsets.get(r.a)-d);
+      count+=r.p.a_m.length;
+     }
+     const v=Math.max(-2000,Math.min(2000,total/count));
+     change=Math.max(change,Math.abs(v-offsets.get(k)));offsets.set(k,v);
+    }
+    if(change<1e-7)break;
+   }
+  }
+  const correction=new Map(),editable=new Set(),lockedCorners=new Map();
+  const sides=["west","east","north","south"];
+  const get=k=>{
+   if(!correction.has(k))correction.set(k,Object.fromEntries(sides.map(s=>[s,new Float64Array(n)])));
+   return correction.get(k);
+  };
+  // Edge blending is explicit, and only originally isolated suspects or
+  // sub-tolerance residuals can be edited. Large ambiguous seams stay visible.
+  if(options.stitch&&strength>0){
+   for(const r of rows){
+    const da=offsets.get(r.a),db=offsets.get(r.b);
+    const st=TerrainCamera.offsetStats(r.p.a_m,r.p.b_m,da,db,tol);
+    if(st.max_abs_m<1e-9)continue;
+    const small=st.max_abs_m<=tol+1e-9;
+    const ea=allowed.has(r.a)&&(small||suspect.has(r.a));
+    const eb=allowed.has(r.b)&&(small||suspect.has(r.b));
+    if(!ea&&!eb)continue;
+    const a=ea?get(r.a)[r.s.side]:null,b=eb?get(r.b)[this.opposite(r.s.side)]:null;
+    if(ea)editable.add(r.a);if(eb)editable.add(r.b);
+    for(let i=0;i<n;i++){
+     const d=r.p.b_m[i]+db-r.p.a_m[i]-da;
+     if(a)a[i]=d*strength*(b?0.5:1);
+     if(b)b[i]=-d*strength*(a?0.5:1);
+    }
+   }
+   // Reconcile each shared corner once. Prefer untouched references, then
+   // non-suspect terrain. Keep inconsistent reference corners unresolved.
+   const corners=new Map();
+   function add(k,side,index,z){
+    const [x,y]=k.split(",").map(Number);
+    const gx=x+(side==="east"||((side==="north"||side==="south")&&index===q)?1:0);
+    const gy=y+(side==="south"||((side==="west"||side==="east")&&index===q)?1:0);
+    const ck=gx+","+gy;
+    if(!corners.has(ck))corners.set(ck,new Map());
+    const group=corners.get(ck);
+    if(!group.has(k))group.set(k,{z:z+offsets.get(k),ends:[]});
+    group.get(k).ends.push([side,index]);
+   }
+   for(const r of rows)for(const i of [0,q]){
+    add(r.a,r.s.side,i,r.p.a_m[i]);add(r.b,this.opposite(r.s.side),i,r.p.b_m[i]);
+   }
+   for(const [ck,group] of corners){
+    const all=[...group],refs=all.filter(([k])=>!editable.has(k));
+    const stable=refs.length?refs:all.filter(([k])=>!suspect.has(k));
+    const chosen=stable.length?stable:all;
+    if(refs.length&&Math.max(...refs.map(([,v])=>v.z))-Math.min(...refs.map(([,v])=>v.z))>tol){
+     lockedCorners.set(ck,true);
+    }
+    const target=chosen.reduce((s,[,v])=>s+v.z,0)/chosen.length;
+    for(const [k,v] of all){
+     if(!editable.has(k))continue;
+     const [x,y]=k.split(",").map(Number),[gx,gy]=ck.split(",").map(Number);
+     const ends=[[gx===x?"west":"east",gy===y?0:q],[gy===y?"north":"south",gx===x?0:q]];
+     const c=get(k),desired=(target-v.z)*strength;
+     for(const [side,i] of ends){
+      const arr=c[side],delta=desired-arr[i];
+      for(let j=0;j<=Math.ceil(width)&&j<=q;j++){
+       const at=i===0?j:q-j;
+       arr[at]+=delta*this.weight(j,width);
+      }
+     }
+    }
+   }
+  }
+  const edge=(k,s,i)=>correction.get(k)?.[s][i]||0;
+  const adjusted=rows.map(r=>{
+   const a=r.p.a_m.map((v,i)=>v+offsets.get(r.a)+edge(r.a,r.s.side,i));
+   const b=r.p.b_m.map((v,i)=>v+offsets.get(r.b)+edge(r.b,this.opposite(r.s.side),i));
+   return {...r,a_m:a,b_m:b,stats:TerrainCamera.offsetStats(a,b,0,0,tol)};
+  });
+  const before=rows.map(r=>TerrainCamera.offsetStats(r.p.a_m,r.p.b_m,base.get(r.a)||0,base.get(r.b)||0,tol));
+  const summarize=stats=>({major:stats.filter(s=>s.over_tolerance).length,
+   max:Math.max(0,...stats.map(s=>s.max_abs_m)),
+   rms:Math.sqrt(stats.reduce((a,s)=>a+s.rmse_m*s.rmse_m*s.samples,0)/Math.max(1,stats.reduce((a,s)=>a+s.samples,0)))});
+  return {offsets,correction,width,suspect,adjusted,before:summarize(before),after:summarize(adjusted.map(r=>r.stats)),
+   lockedCorners:lockedCorners.size,changed:keys.filter(k=>Math.abs(offsets.get(k)-(base.get(k)||0))>1e-8||correction.has(k))};
+ },
+ delta(c,x,y,q,width){
+  if(!c)return 0;
+  const w=this.weight(x,width),e=this.weight(q-x,width),n=this.weight(y,width),s=this.weight(q-y,width);
+  return w*c.west[y]+e*c.east[y]+n*c.north[x]+s*c.south[x]
+    -w*n*c.west[0]-w*s*c.west[q]-e*n*c.east[0]-e*s*c.east[q];
+ }
+};
+
+if(typeof module!=="undefined")module.exports=Object.assign(TerrainCamera,{normalize:TerrainNormalize});
 
 class Terrain3D {
  constructor(info){
   this.info=info;this.cv=document.getElementById("terrain3d");this.el=id=>document.getElementById(id);
   this.gl=this.cv.getContext("webgl2",{antialias:true});
   if(!this.gl)throw Error("WebGL2 unavailable; 2D inspection remains available.");
-  this.meshes=new Map();this.generation=0;this.profileGeneration=0;this.selected=null;this.offsets=new Map();this.edgeCache=new Map();this.history=[];
+  this.meshes=new Map();this.generation=0;this.profileGeneration=0;this.selected=null;this.offsets=new Map();this.edgeCache=new Map();this.history=[];this.normalPlan=null;this.normalBusy=false;
   this.yaw=-.65;this.pitch=.75;this.zoom=1;this.pan=[0,0];this.center=[0,0,0];this.homeCenter=[0,0,0];this.extent=1;
   this.tileSize=(info.samples-1)*info.spacing_m;
   const gl=this.gl;
@@ -157,6 +290,9 @@ class Terrain3D {
   this.el("resetTile3d").onclick=()=>this.setOffset(0);
   this.el("undo3d").onclick=()=>{const h=this.history.pop();if(h)this.applyOffset(h.key,h.old);};
   this.el("resetAll3d").onclick=()=>{if(this.offsets.size&&confirm("Reset all temporary offsets?")){this.offsets.clear();this.history=[];for(const m of this.meshes.values())m.offset=0;this.refreshEdits();}};
+  this.el("normalize3d").onclick=()=>this.normalize();
+  this.el("compare3d").onchange=()=>this.showNormalization();
+  this.el("discard3d").onclick=()=>{this.normalPlan=null;this.showNormalization();this.el("normalStatus").textContent="Preview discarded; manual offsets restored.";};
   let drag=null;
   this.cv.onpointerdown=e=>{
    if(drag||![0,1,2].includes(e.button))return;
@@ -215,8 +351,59 @@ class Terrain3D {
  async json(url){const r=await fetch(url);if(!r.ok)throw Error(url+": "+r.statusText);return r.json();}
  key(x,y){return x+","+y;}
  selectedKey(){return this.selected?this.key(this.selected.x,this.selected.y):"";}
- offset(k){return this.offsets.get(k)||0;}
+ normalActive(){return this.normalPlan&&this.el("compare3d").value==="after";}
+ offset(k){return this.normalActive()?this.normalPlan.offsets.get(k)||0:this.offsets.get(k)||0;}
+ async normalize(){
+  if(this.normalBusy||this.normalPlan||!this.selected)return;
+  const scope=this.el("normalScope").value,t=this.selected;
+  const keys=this.info.tiles.filter(p=>scope==="all"||scope==="selected"&&p.x===t.x&&p.y===t.y||
+   scope==="near"&&Math.abs(p.x-t.x)<=1&&Math.abs(p.y-t.y)<=1).map(p=>this.key(p.x,p.y));
+  const width=this.el("normalWidth").valueAsNumber,strength=this.el("normalStrength").valueAsNumber/100;
+  if(!Number.isFinite(width)||width<1||!Number.isFinite(strength)||strength<0||strength>1){this.el("normalStatus").textContent="Invalid width or strength.";return;}
+  const options={width,strength,align:this.el("normalAlign").checked,stitch:this.el("normalStitch").checked};
+  this.normalBusy=true;this.editUI();
+  try{
+   const profiles=[];
+   for(const s of this.info.seams){
+    this.el("normalStatus").textContent="Loading native edge profiles "+profiles.length+"/"+this.info.seams.length;
+    profiles.push(await this.loadEdge(s));
+   }
+   this.normalPlan=TerrainNormalize.plan(this.info,profiles,new Map(this.offsets),keys,options);
+   this.normalPlan.byEdge=new Map(this.normalPlan.adjusted.map(r=>[this.edgeKey(r.s),r]));
+   this.el("compare3d").value="after";this.showNormalization();
+   const p=this.normalPlan,fmt=v=>v.toFixed(3);
+   this.el("normalStatus").textContent=p.changed.length+" changed tiles · major seams "+p.before.major+" → "+p.after.major+
+    " · max "+fmt(p.before.max)+" → "+fmt(p.after.max)+" m · RMS "+fmt(p.before.rms)+" → "+fmt(p.after.rms)+
+    " m · blend width "+fmt(p.width*this.info.spacing_m)+" m · conflicting reference corners "+p.lockedCorners+
+    ". Preview only; not verified original terrain.";
+  }catch(e){this.normalPlan=null;this.showNormalization();this.el("normalStatus").textContent=String(e);}
+  finally{this.normalBusy=false;this.editUI();}
+ }
+ showNormalization(){
+  for(const m of this.meshes.values())this.rebuildMesh(m);
+  this.refreshEdits();
+ }
+ rebuildMesh(m){
+  const c=this.normalActive()?this.normalPlan.correction.get(m.key):null;
+  const was=m.xyz!==m.rawXYZ;
+  m.xyz=c?new Float32Array(m.rawXYZ):m.rawXYZ;
+  const n=m.axis.length,q=this.info.samples-1;
+  m.minZ=Infinity;m.maxZ=-Infinity;
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+   const i=(y*n+x)*3+2;
+   if(c)m.xyz[i]+=TerrainNormalize.delta(c,m.axis[x],m.axis[y],q,this.normalPlan.width);
+   m.minZ=Math.min(m.minZ,m.xyz[i]);m.maxZ=Math.max(m.maxZ,m.xyz[i]);
+  }
+  m.offset=this.offset(m.key);
+  if(c||was){
+   const gl=this.gl;gl.bindBuffer(gl.ARRAY_BUFFER,m.vbo);gl.bufferData(gl.ARRAY_BUFFER,m.xyz,gl.STATIC_DRAW);
+   for(const side of ["west","east","north","south"]){
+    const a=m.edges[side];for(let i=0;i<n;i++){const k=side==="west"?i*n:side==="east"?i*n+n-1:side==="north"?i:(n-1)*n+i;a.set(m.xyz.subarray(k*3,k*3+3),i*3);}
+   }
+  }
+ }
  setOffset(v){
+  if(this.normalBusy||this.normalPlan)return;
   const k=this.selectedKey();if(!k||!Number.isFinite(v)){this.editUI();return;}
   v=Math.max(-2000,Math.min(2000,Math.round(v*1000)/1000));
   const old=this.offset(k);if(old===v){this.editUI();return;}
@@ -244,6 +431,7 @@ class Terrain3D {
   return this.edgeCache.get(k);
  }
  seamStats(s){
+  if(this.normalActive())return this.normalPlan.byEdge.get(this.edgeKey(s)).stats;
   const da=this.offset(this.key(...s.a)),db=this.offset(this.key(...s.b));
   if(da===db)return s.stats;
   const d=this.edgeCache.get(this.edgeKey(s))?.data;
@@ -253,9 +441,13 @@ class Terrain3D {
   const k=this.selectedKey(),v=this.offset(k);
   this.el("editTile").textContent=k?"Tile ("+k+")":"Select a tile";
   this.el("offset3d").value=v.toFixed(3);
-  this.el("undo3d").disabled=!this.history.length;
-  this.el("resetTile3d").disabled=!v;this.el("resetAll3d").disabled=!this.offsets.size;
-  this.el("editCount").textContent=this.offsets.size+" modified · session preview";
+  const lock=this.normalBusy||!!this.normalPlan;
+  for(const id of ["offset3d","step3d","raise3d","lower3d"])this.el(id).disabled=lock;
+  this.el("undo3d").disabled=lock||!this.history.length;
+  this.el("resetTile3d").disabled=lock||!v;this.el("resetAll3d").disabled=lock||!this.offsets.size;
+  this.el("normalize3d").disabled=lock;this.el("discard3d").disabled=this.normalBusy||!this.normalPlan;
+  this.el("compare3d").disabled=this.normalBusy||!this.normalPlan;
+  this.el("editCount").textContent=this.normalActive()?this.normalPlan.changed.length+" normalized · preview":this.offsets.size+" modified · session preview";
   this.el("editSeams").textContent=this.neighbors(k).map(s=>{
    const st=this.seamStats(s),other=this.key(...s.a)===k?this.key(...s.b):this.key(...s.a);
    return "("+other+") "+(st?"max "+st.max_abs_m.toFixed(3)+" m · "+st.over_tolerance+"/"+st.samples+" beyond tolerance":"native edge pending");
@@ -327,7 +519,8 @@ class Terrain3D {
   const vbo=gl.createBuffer(),ibo=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferData(gl.ARRAY_BUFFER,xyz,gl.STATIC_DRAW);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.STATIC_DRAW);
   const edge=(side)=>{const out=new Float32Array(n*3);for(let i=0;i<n;i++){const k=side==="west"?i*n:side==="east"?i*n+n-1:side==="north"?i:(n-1)*n+i;out.set(xyz.subarray(k*3,k*3+3),i*3);}return out;};
-  this.meshes.set(this.key(...d.tile),{vbo,ibo,count:idx.length,axis:d.axis,xyz,minZ,maxZ,key:this.key(...d.tile),offset:this.offset(this.key(...d.tile)),edges:Object.fromEntries(["west","east","north","south"].map(s=>[s,edge(s)]))});
+  this.meshes.set(this.key(...d.tile),{vbo,ibo,count:idx.length,axis:d.axis,xyz,rawXYZ:xyz,minZ,maxZ,key:this.key(...d.tile),offset:this.offset(this.key(...d.tile)),edges:Object.fromEntries(["west","east","north","south"].map(s=>[s,edge(s)]))});
+  if(this.normalActive())this.rebuildMesh(this.meshes.get(this.key(...d.tile)));
  }
  draw(){
   if(this.lost)return;
@@ -371,8 +564,12 @@ class Terrain3D {
  updateProfile(){
   const d=this.profileRaw;if(!d)return;
   const da=this.offset(this.key(...d.tile)),db=this.offset(this.key(...d.neighbor));
-  const s=TerrainCamera.offsetStats(d.a_m,d.b_m,da,db,this.info.tolerance_m);
-  this.profileData={...d,a_m:d.a_m.map(v=>v+da),b_m:d.b_m.map(v=>v+db)};
+  const a=this.key(...d.tile),b=this.key(...d.neighbor);
+  const c=this.normalActive()?this.normalPlan.correction:null;
+  const aa=c?.get(a)?.[d.side],bb=c?.get(b)?.[TerrainNormalize.opposite(d.side)];
+  const am=d.a_m.map((v,i)=>v+da+(aa?.[i]||0)),bm=d.b_m.map((v,i)=>v+db+(bb?.[i]||0));
+  const s=TerrainCamera.offsetStats(am,bm,0,0,this.info.tolerance_m);
+  this.profileData={...d,a_m:am,b_m:bm};
   this.el("edgeStats").textContent="Preview max "+s.max_abs_m.toFixed(3)+" m · mean "+s.mae_m.toFixed(3)+" m (raw max "+d.max_abs_m.toFixed(3)+" m)";
   this.drawProfile();
  }

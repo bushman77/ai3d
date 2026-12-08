@@ -392,3 +392,19 @@ discards edits; export of a registration plan is future work. Source
 heights and EQG files are never modified.
 
     node --test tests/test_terrain_camera.cjs
+
+## EQ-006I: reference-anchored normalization preview
+
+Choose selected, neighborhood or whole-grid scope, optional best-fit Z
+alignment and boundary stitch/blend, width and strength. Vertical least
+squares moves only in-scope tiles with no acceptable original shared edge;
+all others retain their current manual offsets. Unanchored components
+keep one deterministic reference. Native profiles determine residual edge
+corrections, with common corners and smoothstep taper into each tile.
+Large ambiguous seams with no isolated suspect remain unresolved.
+The preview reports before/after native maximum and RMS discrepancies
+and major seam counts. Before means current manual edits. Compare or
+discard without modifying source. Manual editing is locked while a
+normalization preview exists. 2D views remain source-only. Display
+geometry is sampled, not native-resolution exported terrain; no EQG or
+atlas is written. This is reconstruction, not proof of authentic terrain.
