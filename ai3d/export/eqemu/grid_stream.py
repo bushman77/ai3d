@@ -24,6 +24,9 @@ MAX_TILE_BYTES = 32 * 1024 * 1024
 MAX_VERTICES = 300_000
 MAX_TRIANGLES = 600_000
 VERSION = 1
+# EQ Sage expands each triangle into 3 vertices, then uses uint16 indices.
+# 21845 triangles = 65535 corners, max index 65534.
+MAX_RENDER_TRIANGLES = 65535 // 3
 
 
 def peak_rss_mib():
@@ -124,10 +127,40 @@ def tile_checkpoint(work,key,t,scale,tol):
     return dst,info,False
 
 
-def terrain_header(nv,nt):
-    strings=b"terrain\0Opaque_MaxCB1.fx\0e_TextureDiffuse0\0terrain.png\0"
-    return (struct.pack("<4s5I",b"EQGT",2,len(strings),1,nv,nt)+strings+
-            struct.pack("<4I",0,0,8,1)+struct.pack("<3I",strings.index(b"e_TextureDiffuse0"),2,strings.index(b"terrain.png")))
+def render_groups(inventory):
+    """Assign unique material names and contiguous triangle ranges per tile.
+
+    Material names deliberately do not use a trailing dash-number, which
+    EQ Sage uses internally when splitting its own primitives.
+    """
+    groups=[]
+    for (x,y),(_,_,count) in inventory.items():
+        require(count>0,"Empty tile triangle inventory")
+        for start in range(0,count,MAX_RENDER_TRIANGLES):
+            n=min(MAX_RENDER_TRIANGLES,count-start)
+            groups.append({"material_index":len(groups),"name":f"terrain_x{x}_y{y}_b{start//MAX_RENDER_TRIANGLES}",
+                           "tile":[x,y],"first_triangle":start,"triangles":n,
+                           "expanded_vertices":n*3})
+    return groups
+
+
+def terrain_header(nv,nt,groups):
+    strings=bytearray()
+    def add(s):
+        offset=len(strings)
+        strings.extend(s.encode("ascii")+b"\0")
+        return offset
+    shader=add("Opaque_MaxCB1.fx")
+    prop=add("e_TextureDiffuse0")
+    texture=add("terrain.png")
+    records=bytearray()
+    for index,group in enumerate(groups):
+        require(group["material_index"]==index,"Invalid render group material index")
+        name=add(group["name"])
+        records.extend(struct.pack("<4I",index,name,shader,1))
+        records.extend(struct.pack("<3I",prop,2,texture))
+    require(sum(g["triangles"] for g in groups)==nt,"Render group triangle count mismatch")
+    return struct.pack("<4s5I",b"EQGT",2,len(strings),len(groups),nv,nt)+strings+records
 
 
 def convert_grid(manifest,output_root,zone,work,*,scale=2.0,preview=False,white=False):
@@ -172,7 +205,9 @@ def _convert(tiles,w,h,tol,excluded,root,target,zone,work,scale,white):
         del info
     require(seams==sum((x+1,y) in tiles for x,y in tiles)+sum((x,y+1) in tiles for x,y in tiles),
             "Missing adjacent boundary checks")
-    require(nv<2**32 and nt<2**32 and nv*32+nt*20+(nv*4 if white else 0)+4096<=MAX_PAYLOAD,
+    groups=render_groups(inventory)
+    header=terrain_header(nv,nt,groups)
+    require(nv<2**32 and nt<2**32 and nv*32+nt*20+(nv*4 if white else 0)+len(header)+4096<=MAX_PAYLOAD,
             "Grid exceeds current single archive budget; partition output")
     with tempfile.TemporaryDirectory(prefix=".grid-",dir=root) as tmp:
         stage=Path(tmp)/"zone"
@@ -181,18 +216,25 @@ def _convert(tiles,w,h,tol,excluded,root,target,zone,work,scale,white):
         zon=Path(tmp)/"zone.bin"
         png=Path(tmp)/"terrain.png"
         with ter.open("wb") as out:
-            out.write(terrain_header(nv,nt))
+            out.write(header)
             for dst,_,_ in inventory.values():
                 with (dst/"vertices.bin").open("rb") as src:
                     shutil.copyfileobj(src,out,length=65536)
-            base=0
+            base=material_base=0
             for dst,vertices,triangles in inventory.values():
+                local=0
                 with (dst/"triangles.bin").open("rb") as src:
                     for chunk in iter(lambda:src.read(20*4096),b""):
                         for a,b,c,material,flags in TRIANGLE.iter_unpack(chunk):
                             require(max(a,b,c)<vertices and material==0 and flags==65536,"Invalid checkpoint triangle")
-                            out.write(TRIANGLE.pack(a+base,b+base,c+base,material,flags))
+                            batch=material_base+local//MAX_RENDER_TRIANGLES
+                            require(batch<len(groups),"Render group index out of range")
+                            out.write(TRIANGLE.pack(a+base,b+base,c+base,batch,flags))
+                            local+=1
+                require(local==triangles,"Checkpoint triangle count changed")
+                material_base+=(triangles+MAX_RENDER_TRIANGLES-1)//MAX_RENDER_TRIANGLES
                 base+=vertices
+            require(material_base==len(groups) and base==nv,"Render group assembly mismatch")
         raw=zone_payload(zone,nv,False)
         with zon.open("wb") as out:
             out.write(raw if not white else raw[:4]+struct.pack("<I",2)+raw[8:]+struct.pack("<I",nv))
@@ -211,8 +253,13 @@ def _convert(tiles,w,h,tol,excluded,root,target,zone,work,scale,white):
                       vertices=nv,triangles=nt,adjacent_boundaries=seams,max_seam_error_m=max_error,
                       eq_scale=scale,white_lighting=white,peak_rss_mib=peak_rss_mib(),
                       elapsed_seconds=round(time.monotonic()-started,3),
-                      compiler="indexed_grid_stream_v1",archive=archive.name,
-                      caveats=["Only indexed static heightfield terrain; checkerboard material.",
+                      compiler="indexed_grid_stream_v2",archive=archive.name,
+                      material_count=len(groups),render_groups=len(groups),
+                      max_expanded_vertices_per_group=max(g["expanded_vertices"] for g in groups),
+                      render_group_triangle_limit=MAX_RENDER_TRIANGLES,
+                      render_group_inventory=groups,
+                      caveats=["Only indexed static heightfield terrain; all render groups share one checkerboard texture.",
+                               "Groups bound expanded indices to uint16 range; deployed EQ Sage rendering needs verification.",
                                "Source height validation precedes this stage; runtime collision and rendering unverified."])
         (stage/"report.json").write_text(json.dumps(report,indent=2)+"\n")
         require(not target.exists() and not target.is_symlink(),"Output already exists")

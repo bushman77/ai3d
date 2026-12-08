@@ -288,3 +288,20 @@ own bounded-memory implementation. Client compatibility and reuse rights
 are not established by successful conversion.
 
     python3 -m unittest discover -s tests -p test_eqemu_grid_stream.py
+
+## EQ-006B: grid-aware render groups
+
+EQ Sage's v3 GLTF exporter (sage/lib/eqg/gltf-export/v3.js) expands each
+triangle to three corners, then creates Uint16Array indices. Its existing
+200000-position-component split threshold can exceed the 65536-index range.
+Grid export now assigns each tile a distinct named material, splitting
+larger tiles into batches of at most 21845 triangles (65535 expanded
+vertices). All materials reference the same terrain.png and shader.
+The indexed vertex buffer, triangle order, coordinates, flags and lighting
+are unchanged. Existing EQ-006A checkpoints remain valid because render
+groups are assigned only during final assembly. Run the same grid-export
+command with a fresh zone name and the same work directory; inspect
+material_count, render_groups and max_expanded_vertices_per_group in the
+report. Actual deployed EQ Sage and game client behavior need verification.
+
+    python3 -m unittest discover -s tests -p test_eqemu_grid_stream.py

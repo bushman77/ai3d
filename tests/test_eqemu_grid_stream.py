@@ -5,7 +5,8 @@ import tempfile
 import unittest
 
 from ai3d.export.eqemu.archive import read_archive
-from ai3d.export.eqemu.grid_stream import convert_grid
+from ai3d.export.eqemu.grid_stream import convert_grid, render_groups, MAX_RENDER_TRIANGLES
+from unittest.mock import patch
 from ai3d.export.eqemu.native import VERTEX, TRIANGLE
 
 
@@ -52,10 +53,24 @@ class GridStreamTests(unittest.TestCase):
             self.assertEqual((r["vertices"],r["triangles"],r["adjacent_boundaries"]),(8,4,1))
             data,*_=read_archive(root/"out/gridtest/gridtest.eqg")
             ter=data["gridtest.ter"]
-            _,_,size,_,nv,nt=struct.unpack_from("<4s5I",ter)
-            start=24+size+28
+            _,_,size,mats,nv,nt=struct.unpack_from("<4s5I",ter)
+            self.assertEqual(mats,2)
+            self.assertEqual(r["render_groups"],2)
+            self.assertEqual(r["max_expanded_vertices_per_group"],6)
+            names=ter[24:24+size]
+            material_names=[]
+            for i in range(mats):
+                index,name,shader,props=struct.unpack_from("<4I",ter,24+size+28*i)
+                self.assertEqual((index,props),(i,1))
+                material_names.append(names[name:].split(b"\0")[0])
+                self.assertEqual(names[shader:].split(b"\0")[0],b"Opaque_MaxCB1.fx")
+                prop,kind,texture=struct.unpack_from("<3I",ter,24+size+28*i+16)
+                self.assertEqual(kind,2)
+                self.assertEqual(names[texture:].split(b"\0")[0],b"terrain.png")
+            self.assertEqual(material_names,[b"terrain_x0_y0_b0",b"terrain_x1_y0_b0"])
+            start=24+size+28*mats
             self.assertEqual(VERTEX.unpack_from(ter,start),(0,0,0,0,0,1,0,1))
-            self.assertEqual(TRIANGLE.unpack_from(ter,start+nv*32+2*20),(4,6,5,0,65536))
+            self.assertEqual(TRIANGLE.unpack_from(ter,start+nv*32+2*20),(4,6,5,1,65536))
             self.assertEqual(len(ter),start+nv*32+nt*20)
             self.assertEqual(data["gridtest.zon"][-36:],struct.pack("<I",8)+b"\xff"*32)
             r2=convert_grid(path,root/"out","gridtest2",root/"work")
@@ -77,3 +92,34 @@ class GridStreamTests(unittest.TestCase):
             checkpoint.write_bytes(b"x"*checkpoint.stat().st_size)
             with self.assertRaisesRegex(ValueError,"Checkpoint corrupt"):
                 convert_grid(path,root/"out","gridtest2",root/"work")
+
+    def test_render_group_limit(self):
+        groups=render_groups({(0,0):(None,1,MAX_RENDER_TRIANGLES+1),
+                              (1,0):(None,1,MAX_RENDER_TRIANGLES)})
+        self.assertEqual([g["triangles"] for g in groups],[21845,1,21845])
+        self.assertEqual([g["material_index"] for g in groups],[0,1,2])
+        self.assertEqual(len({g["name"] for g in groups}),3)
+        self.assertTrue(all(g["expanded_vertices"]<=65535 for g in groups))
+
+    def test_multiple_batches_preserve_geometry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            path=manifest(root)
+            r1=convert_grid(path,root/"out","normal",root/"work")
+            with patch("ai3d.export.eqemu.grid_stream.MAX_RENDER_TRIANGLES",1):
+                r2=convert_grid(path,root/"out","split",root/"work")
+            self.assertEqual(r2["reused_tiles"],2)
+            self.assertEqual(r2["render_groups"],4)
+            self.assertEqual(r2["max_expanded_vertices_per_group"],3)
+            def buffers(zone):
+                entries,*_=read_archive(root/"out"/zone/(zone+".eqg"))
+                ter=entries[zone+".ter"]
+                _,_,s,m,nv,nt=struct.unpack_from("<4s5I",ter)
+                start=24+s+m*28
+                end=start+nv*32
+                return ter[start:end],list(TRIANGLE.iter_unpack(ter[end:]))
+            v1,t1=buffers("normal")
+            v2,t2=buffers("split")
+            self.assertEqual(v1,v2)
+            self.assertEqual([t[:3]+t[4:] for t in t1],[t[:3]+t[4:] for t in t2])
+            self.assertEqual([t[3] for t in t2],[0,1,2,3])
