@@ -67,6 +67,8 @@ try
         return HeightfieldGrid.Run(args[1],args[2],int.Parse(args[3],System.Globalization.CultureInfo.InvariantCulture));
     if (args.Length == 1 && args[0] == "test-heightfield-grid")
         return HeightfieldGrid.SelfTest();
+    if (args.Length > 0 && args[0] == "decode-visibility-components")
+        return VisibilityWeightmapAudit.Run(args);
     if (args.Length > 0 && args[0] == "audit-visibility-weightmaps")
         return VisibilityWeightmapAudit.Run(args);
     if (args.Length > 0 && args[0] == "test-visibility-weightmaps")

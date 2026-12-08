@@ -19,6 +19,26 @@ internal static class VisibilityWeightmapAudit
         for(int i=offsets[channel];i<data.Length;i+=4)bins[data[i]]++;
         return bins;
     }
+    // Weightmap UVs address texel centres. Do not infer offsets from filenames.
+    private static (int X,int Y,byte[] Values) ComponentMask(byte[] pixels,int w,int h,int channel,
+        int q,int sections,double[] bias,double subsectionOffset)
+    {
+        Require(sections==1&&q>=1&&q<=255&&(q&(q+1))==0,"Unsupported component topology");
+        Require(bias.Length==4&&bias.All(double.IsFinite)&&double.IsFinite(subsectionOffset),"Invalid UV metadata");
+        Require(w>0&&h>0&&pixels.Length==4L*w*h&&channel>=0&&channel<4,"Invalid channel payload");
+        Require(Math.Abs(bias[0]*w-1)<1e-4&&Math.Abs(bias[1]*h-1)<1e-4,"Weightmap texel scale mismatch");
+        double px=bias[2]*w-0.5,py=bias[3]*h-0.5;
+        Require(Math.Abs(px-Math.Round(px))<1e-3&&Math.Abs(py-Math.Round(py))<1e-3,
+            "Weightmap bias is not a texel-centre offset");
+        int x=(int)Math.Round(px),y=(int)Math.Round(py),side=q+1;
+        Require(x>=0&&y>=0&&(long)x+side<=w&&(long)y+side<=h,"Weightmap rectangle outside texture");
+        // One subsection: subsectionOffset is recorded but not used.
+        int[] offsets=[2,1,0,3];
+        byte[] values=new byte[side*side];
+        for(int row=0;row<side;row++)for(int col=0;col<side;col++)
+            values[row*side+col]=pixels[4*((y+row)*w+x+col)+offsets[channel]];
+        return(x,y,values);
+    }
     public static int SelfTest()
     {
         byte[] pixels=[10,20,30,40,50,60,70,80];
@@ -28,11 +48,19 @@ internal static class VisibilityWeightmapAudit
             int[] expected=[30,20,10,40];
             Require(h.Sum()==2&&h[expected[c]]==1&&h[expected[c]+40]==1,"Channel ordering regression");
         }
-        Console.WriteLine("Visibility weightmap self-test: BGRA channel mapping passed");
+        byte[] fixture=new byte[4*4*4];
+        for(int y=0;y<4;y++)for(int x=0;x<4;x++)fixture[4*(y*4+x)+1]=(byte)(10*y+x);
+        var mask=ComponentMask(fixture,4,4,1,1,1,[.25,.25,.375,.375],.5);
+        Require(mask.X==1&&mask.Y==1&&mask.Values.SequenceEqual(new byte[]{11,12,21,22}),"Mask rectangle regression");
+        bool rejected=false;
+        try{ComponentMask(fixture,4,4,1,1,1,[.25,.25,0,0],.5);}catch(InvalidDataException){rejected=true;}
+        Require(rejected,"Unverified UV bias accepted");
+        Console.WriteLine("Visibility weightmap self-test: BGRA channel mapping and texel-centre crop passed");
         return 0;
     }
     public static int Run(string[] args)
     {
+        bool decode=args[0]=="decode-visibility-components";
         if(args.Length is not (6 or 7)||args[5]!="--authorized")
             throw new ArgumentException("audit-visibility-weightmaps <authorized-paks> <EGame> <heightmap-audit.json> <new-report.json> --authorized [mappings.usmap]");
         if(!Directory.Exists(args[1]))throw new DirectoryNotFoundException(args[1]);
@@ -47,7 +75,7 @@ internal static class VisibilityWeightmapAudit
         if(args.Length==7)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[6]);
         provider.Initialize();provider.Mount();
         var rows=new List<object>();
-        int candidates=0,read=0,failed=0,levels=0,nonzero=0;
+        int candidates=0,read=0,failed=0,levels=0,nonzero=0,decoded=0,maskFailed=0;
         foreach(var level in report.GetProperty("levels").EnumerateArray())
         {
             string path=level.GetProperty("package").GetString()!;
@@ -98,6 +126,28 @@ internal static class VisibilityWeightmapAudit
                         var b=component.WeightmapScaleBias;
                         int count=stats.Histogram.Sum(),zero=stats.Histogram[0],full=stats.Histogram[255];
                         if(zero<count)nonzero++;
+                        object? localMask=null;
+                        if(decode)
+                        {
+                            try
+                            {
+                                var pixels=texture.GetMip(0)?.BulkData?.Data??throw new InvalidDataException("Weightmap payload unavailable");
+                                var mask=ComponentMask(pixels,stats.Width,stats.Height,channel,component.SubsectionSizeQuads,
+                                    component.NumSubsections,[b.X,b.Y,b.Z,b.W],component.WeightmapSubsectionOffset);
+                                var rect=c.GetProperty("atlas_rectangle");
+                                int side=component.ComponentSizeQuads+1;
+                                Require(side==component.SubsectionSizeQuads+1&&rect.GetProperty("size").GetInt32()==side,
+                                    "Heightmap and weightmap component topology mismatch");
+                                int hx=rect.GetProperty("x").GetInt32(),hy=rect.GetProperty("y").GetInt32();
+                                Require(hx>=0&&hy>=0&&hx%side==0&&hy%side==0,"Unaligned heightmap rectangle");
+                                int mz=mask.Values.Count(v=>v==0),mf=mask.Values.Count(v=>v==255);
+                                localMask=new{status="decoded_component_candidate",width=side,height=side,
+                                    component_cell=new[]{hx/side,hy/side},weightmap_rectangle=new[]{mask.X,mask.Y,side,side},
+                                    zero=mz,full=mf,intermediate=mask.Values.Length-mz-mf,values_base64=Convert.ToBase64String(mask.Values)};
+                                decoded++;
+                            }
+                            catch(Exception ex){maskFailed++;localMask=new{status="review_required",error=ex.GetType().Name+": "+ex.Message};}
+                        }
                         details.Add(new{component=componentPath,status="channel_read",texture=texturePath,
                             texture_index=index,channel,width=stats.Width,height=stats.Height,
                             section_base=new[]{component.SectionBaseX,component.SectionBaseY},
@@ -106,7 +156,7 @@ internal static class VisibilityWeightmapAudit
                             weightmap_scale_bias=new double[]{b.X,b.Y,b.Z,b.W},
                             weightmap_subsection_offset=component.WeightmapSubsectionOffset,
                             sample_count=count,zero,full,intermediate=count-zero-full,
-                            histogram=stats.Histogram,statistics_scope="entire_texture_channel_not_component_rectangle"});
+                            histogram=stats.Histogram,statistics_scope="entire_texture_channel_not_component_rectangle",local_mask=localMask});
                         read++;
                     }
                     catch(Exception ex){failed++;details.Add(new{component=componentPath,status="review_required",error=ex.GetType().Name+": "+ex.Message});}
@@ -117,15 +167,17 @@ internal static class VisibilityWeightmapAudit
             Console.WriteLine($"[{x},{y}] visibility allocation candidates={selected.Length}; total channels read={read}");
         }
         var summary=new{levels_with_candidates=levels,components_with_candidates=candidates,channels_read=read,
-            nonzero_channel_candidates=nonzero,failed,component_rectangles_resolved=false,visibility_resolved=false};
+            nonzero_channel_candidates=nonzero,failed,decoded_component_masks=decoded,component_mask_failures=maskFailed,
+            component_rectangles_resolved=decode&&decoded==candidates&&failed==0&&maskFailed==0,visibility_resolved=false};
         using(var output=new FileStream(args[4],FileMode.CreateNew,FileAccess.Write))
-            JsonSerializer.Serialize(output,new{schema="ai3d.visibility-weightmap-audit.v1",engine=game.ToString(),
+            JsonSerializer.Serialize(output,new{schema=decode?"ai3d.visibility-component-candidates.v1":"ai3d.visibility-weightmap-audit.v1",engine=game.ToString(),
                 source_layer=VisibilityPath,summary,levels=rows,caveats=new[]{
                     "Histograms are for complete texture channels, not component-local rectangles.",
                     "Only uncompressed full-size BGRA8 mips are supported. No mask threshold or orientation is assumed.",
-                    "No raw texture output, triangle omission, or terrain modification."}},
+                    "Optional component masks preserve raw channel values in texture row order; orientation, shared edges and threshold are not verified.",
+                    "No terrain modification or triangle omission."}},
                 new JsonSerializerOptions{WriteIndented=true});
         Console.WriteLine(JsonSerializer.Serialize(summary,new JsonSerializerOptions{WriteIndented=true}));
-        return failed>0?3:0;
+        return failed>0||maskFailed>0?3:0;
     }
 }

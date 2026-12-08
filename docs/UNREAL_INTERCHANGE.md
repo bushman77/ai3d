@@ -775,3 +775,16 @@ previous audit, reads only supported full-resolution BGRA8 channels, and records
 histograms and component mapping metadata. Histograms describe the whole texture
 channel, not a resolved component mask. No geometry is modified or texture data
 written. `test-visibility-weightmaps` checks synthetic channel ordering.
+
+## EQ-012E: component visibility candidate diagnostics
+
+`decode-visibility-components` accepts the same arguments as `audit-visibility-weightmaps`.
+It requires explicit texel-centre scale/bias, a single subsection and matching
+heightmap rectangle topology; unresolved mappings are reported rather than guessed.
+The report contains local raw channel values as base64. For the existing 8x8
+component / 128x128 stored-sample terrain format, use
+`python3 -m tools.unreal.visibility_diagnostics report.json new-dir --authorized`
+to produce grayscale diagnostic images and shared-edge comparisons. Images retain
+duplicate borders and source row order. Missing/failed masks display black with
+failures reported; not valid for terrain clipping. No mask threshold or terrain
+triangle removal is implemented.
