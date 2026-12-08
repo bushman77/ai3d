@@ -807,7 +807,7 @@ class Terrain3D {
   page.replaceChildren();
   for(const [i,id] of ids.entries()){
    const o=document.createElement("option");o.value=id;
-   o.textContent=(cell==="overview"?"Overview":(i+1)+"/"+ids.length)+" · "+index.pages[id].placements+" placements";page.append(o);
+   o.textContent=(index.pages[id].label||(cell==="overview"?"Overview":(i+1)+"/"+ids.length))+" · "+index.pages[id].placements+" placements";page.append(o);
   }
   if(ids.length)this.loadWorldPage(ids[0]);
   else{this.environmentGeneration++;this.clearEnvironment();this.draw();}
@@ -819,10 +819,12 @@ class Terrain3D {
    const data=await this.json("/world-page?id="+encodeURIComponent(id));
    if(gen!==this.environmentGeneration||this.lost)return;
    const overview=id==="overview";
-   this.installEnvironment(data,overview?"WORLD OVERVIEW · budgeted subset, registration unverified":"WORLD DETAIL PAGE · registration unverified");
+   const meta=this.worldPages.pages[id];
+   this.installEnvironment(data,meta.candidate?"UNDERGROUND CANDIDATE · activation and registration unverified":overview?"WORLD OVERVIEW · budgeted subset, registration unverified":"WORLD DETAIL PAGE · registration unverified");
    const s=this.worldPages.summary;
    this.el("worldPageStatus").textContent=overview?
     s.overview_cells+"/"+s.cells_with_geometry+" cells represented · "+s.paged_placements+" placements accessible in "+s.detail_pages+" pages":
+    meta.candidate?meta.label+" · isolated package preview, not active world state":
     "Root-cell page "+id+" · select another page to access remaining geometry";
   }catch(e){if(gen===this.environmentGeneration)this.el("worldPageStatus").textContent=String(e);}
  }

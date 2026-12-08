@@ -812,3 +812,9 @@ primary packages and name-matched underground candidates. Preserves exact
 definition dependency fields for activation investigation. A match is a spatial
 lead, not a confirmed dungeon, collision mesh, or runtime activation. No original
 terrain, geometry, or page library is changed. 
+
+## EQ-013B/C: isolated underground candidate pages
+
+`python3 -m tools.unreal.underground_pages --audit AUDIT.json --scene SCENE.json --local LOCAL_DIR --definitions DEFINITION_DIR --world-pages PRIMARY_DIR --output NEW_DIR --provisional --authorized`
+
+Uses the same structural filename filter as EQ-013B and preserves exact actor and dependency identities. The new directory hardlinks original primary geometry/page files (treat both libraries as immutable; same filesystem required), adds independent package pages within existing root-cell choices, and records serialized field sibling context in `candidate_report.json`. Candidate pages are individually selected, never automatically activated or combined with alternative variants. Field contexts may contain opaque values; runtime activation remains unresolved. Whole selected package placements are paged, not only the overlapping subset. No new source extraction is required.
