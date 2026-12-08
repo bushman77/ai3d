@@ -799,3 +799,16 @@ in a displayed quad. A toggle compares masked and original terrain with no heigh
 changes. This is a coarse visualization approximation, not source material or
 collision equivalence; camera picking and diagnostic profiles remain raw terrain.
 Test with `python3 -m unittest discover -s tests -p test_visibility_preview.py`.
+
+## EQ-013A: landscape opening / assembly spatial audit
+
+`python3 -m tools.unreal.underground_audit --scene SCENE.json --local LOCAL_DIR
+--world-pages PAGES_DIR --visibility MASKS.json --manifest ATLASES.json
+--audit SPATIAL.json --metadata HEIGHTMAPS.json --output NEW.json --provisional --authorized`
+
+Uses the existing mesh library and provisional root/instance transforms. Reports
+conservative world AABB overlap with occupied 16 m mask bins, separately for
+primary packages and name-matched underground candidates. Preserves exact
+definition dependency fields for activation investigation. A match is a spatial
+lead, not a confirmed dungeon, collision mesh, or runtime activation. No original
+terrain, geometry, or page library is changed. 
