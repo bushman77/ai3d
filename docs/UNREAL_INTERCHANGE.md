@@ -624,3 +624,12 @@ parent Z. All scale, component layout, reference and mip checks still apply.
 Spatial audit and viewer apply the per-tile Z offsets to samples, profiles,
 geometry and seam comparisons. The preview is explicitly unregistered and is
 not a source world placement or a valid input to the rectangular EQG compiler.
+
+## EQ-009A: all observed standard content-block definitions
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- inspect-block-definitions /path/to/authorized/paks GAME_UE5_2 /path/to/blocks.json /new/definitions --authorized
+
+Mounts once; deduplicates exact standard definition references in the selected
+world report. Emits one bounded metadata report per definition and an index
+with complete, partial and failed outcomes. Does not resolve assembly geometry,
+placement, event activation or world coverage beyond the input report.

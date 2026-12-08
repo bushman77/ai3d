@@ -15,6 +15,8 @@ try
         return AssemblyInspector.Run(args);
     if (args.Length == 1 && args[0] == "test-assembly-inspector")
         return AssemblyInspector.SelfTest();
+    if (args.Length > 0 && args[0] == "inspect-block-definitions")
+        return BlockDefinitionInspector.RunBatch(args);
     if (args.Length > 0 && args[0] == "inspect-block-definition")
         return BlockDefinitionInspector.Run(args);
     if (args.Length == 1 && args[0] == "test-block-definition-inspector")

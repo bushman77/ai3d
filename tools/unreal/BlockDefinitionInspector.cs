@@ -118,6 +118,72 @@ internal static class BlockDefinitionInspector
         using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));
         if(args.Length==8)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[7]);
         provider.Initialize();provider.Mount();
+        return Inspect(provider,game,target,args[5]);
+    }
+
+    // Exact paths already observed in the selected world report. No guessing
+    // or short-name matching in batch mode.
+    internal static Dictionary<string,int> AllStandard(JsonElement report)
+    {
+        if(Str(report,"schema")!="ai3d.unreal-content-block-inspection.v1")
+            throw new InvalidDataException("Expected content-block inspection v1");
+        var refs=new Dictionary<string,int>(StringComparer.Ordinal);
+        int unresolved=0;
+        foreach(var package in report.GetProperty("packages").EnumerateArray())
+        foreach(var block in package.GetProperty("blocks").EnumerateArray())
+        {
+            if(Str(block,"kind")!="standard")continue;
+            var probe=Field(Field(Field(block,"actor"),"block_property_probes"),"m_TerrainBlockAsset");
+            var path=Str(Field(Field(probe,"interpretations"),"object_reference"),"path");
+            if(path==null||!path.StartsWith("/Game/",StringComparison.Ordinal)){unresolved++;continue;}
+            refs[path]=refs.GetValueOrDefault(path)+1;
+        }
+        if(unresolved>0)throw new InvalidDataException($"Unresolved standard definition references: {unresolved}");
+        return refs;
+    }
+
+    internal static int RunBatch(string[] args)
+    {
+        if(args.Length is not (6 or 7)||args[5]!="--authorized")
+            throw new ArgumentException("inspect-block-definitions <authorized-paks> <EGame> <block-report.json> <new-directory> --authorized [mappings.usmap]");
+        if(!Directory.Exists(args[1]))throw new DirectoryNotFoundException(args[1]);
+        if(!Enum.TryParse<EGame>(args[2],out var game)||!Enum.IsDefined(game))throw new ArgumentException("Unknown engine profile");
+        if(args.Length==7&&!File.Exists(args[6]))throw new FileNotFoundException("Mappings missing",args[6]);
+        if(Directory.Exists(args[4])||File.Exists(args[4]))throw new ArgumentException("Expected new output directory");
+        using var report=JsonDocument.Parse(File.ReadAllText(args[3]));
+        var targets=AllStandard(report.RootElement);
+        if(targets.Count is <1 or >4096)throw new InvalidDataException("Invalid definition count");
+        using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));
+        if(args.Length==7)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[6]);
+        provider.Initialize();provider.Mount();
+        Directory.CreateDirectory(args[4]);
+        var rows=new List<object>();
+        int n=0,ok=0;
+        foreach(var target in targets.OrderBy(x=>x.Key,StringComparer.Ordinal))
+        {
+            string file=$"definition_{++n:D4}.json";
+            string status;
+            string? error=null;
+            try
+            {
+                status=Inspect(provider,game,(target.Key,target.Value),Path.Combine(args[4],file))==0?"read":"review_required";
+                if(status=="read")ok++;
+            }
+            catch(Exception ex){status="failed";error=ex.GetType().Name+": "+ex.Message;}
+            rows.Add(new{asset_path=target.Key,standard_actor_references=target.Value,file,status,error});
+            Console.WriteLine($"[{n}/{targets.Count}] {status}: {target.Key}");
+        }
+        var index=new{schema="ai3d.unreal-block-definition-batch.v1",engine=game.ToString(),
+            definitions=targets.Count,standard_actor_references=targets.Values.Sum(),
+            complete_definitions=ok,review_or_failed=targets.Count-ok,placement_resolved=false,records=rows};
+        using(var output=new FileStream(Path.Combine(args[4],"index.json"),FileMode.CreateNew,FileAccess.Write))
+            JsonSerializer.Serialize(output,index,new JsonSerializerOptions{WriteIndented=true});
+        Console.WriteLine($"Definitions: {ok}/{targets.Count} read; {targets.Values.Sum()} standard actor references");
+        return ok==targets.Count?0:3;
+    }
+
+    private static int Inspect(DefaultFileProvider provider,EGame game,(string Path,int References) target,string outputPath)
+    {
         var obj=provider.LoadPackageObject(target.Path)
             ??throw new InvalidDataException("Selected definition could not be loaded");
         if(!string.Equals(obj.GetPathName(),target.Path,StringComparison.Ordinal))
@@ -139,7 +205,7 @@ internal static class BlockDefinitionInspector
                 "Reference candidates do not establish runtime dependency semantics or placement.",
                 "No geometry or binary payload exported. Use only authorized sources."}};
         var options=new JsonSerializerOptions{WriteIndented=true};
-        using(var output=new FileStream(args[5],FileMode.CreateNew,FileAccess.Write))
+        using(var output=new FileStream(outputPath,FileMode.CreateNew,FileAccess.Write))
             JsonSerializer.Serialize(output,result,options);
         Console.WriteLine(JsonSerializer.Serialize(summary,options));
         Console.WriteLine($"Report: {args[5]}");
@@ -154,6 +220,8 @@ internal static class BlockDefinitionInspector
           {"kind":"event","actor":{"block_property_probes":{"m_TerrainBlockAsset":{"interpretations":{"object_reference":{"path":"/Game/Test/Block.Block"}}}}}}
         ]}]}
         """);
+        if(AllStandard(report.RootElement).Count!=1||AllStandard(report.RootElement)["/Game/Test/Block.Block"]!=2)
+            throw new Exception("Batch reference selection failed");
         if(Select(report.RootElement,"Block")!=("/Game/Test/Block.Block",2))
             throw new Exception("Exact standard reference selection failed");
         bool rejected=false;
