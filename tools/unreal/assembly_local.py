@@ -40,7 +40,7 @@ def compose(parent,child):
     v=rotate(q,[a*b for a,b in zip(s,t)])
     return ([a+b for a,b in zip(p,v)],unit(mul(q,r)),[a*b for a,b in zip(s,u)])
 
-def resolve(assembly,sources,instances,*,allow_static=False,allow_templates=False):
+def resolve(assembly,sources,instances,*,allow_static=False,allow_templates=False,diagnostics=False):
     if assembly.get("schema")!="ai3d.unreal-assembly-inspection.v1" or sources.get("schema")!="ai3d.unreal-component-transform-sources.v1" or instances.get("schema")!="ai3d.unreal-assembly-instance-inspection.v1":
         raise ValueError("input_schema_mismatch")
     deps=[d for d in assembly["dependencies"] if d["role"]=="visual" and d["indexed_matches"]==[sources["package"]]]
@@ -91,7 +91,7 @@ def resolve(assembly,sources,instances,*,allow_static=False,allow_templates=Fals
             raise ValueError("unattached_nonroot_component")
         memo[path]=x
         return x
-    placements=[];issues=Counter();resolved=0
+    placements=[];issues=Counter();resolved=0;failures=[]
     for audit in dep["mesh_hierarchy_audit"]:
         path=audit["component_path"]
         try:
@@ -119,10 +119,13 @@ def resolve(assembly,sources,instances,*,allow_static=False,allow_templates=Fals
             placements.extend(batch);resolved+=1
         except (ValueError,KeyError,TypeError) as e:
             issues[str(e)]+=1
-    return dict(schema="ai3d.assembly-local-preview.v1",package=sources["package"],
+            if diagnostics:failures.append(dict(component_path=path,mesh_path=audit.get("mesh_path"),issue=str(e)))
+    result=dict(schema="ai3d.assembly-local-preview.v1",package=sources["package"],
                 placement_status="provisional_parser_defaults_assembly_local_not_world",
                 placement_resolved=False,summary=dict(components=len(dep["mesh_hierarchy_audit"]),
                 resolved_components=resolved,placements=len(placements),issues=dict(issues)),placements=placements)
+    if diagnostics:result["failures"]=failures
+    return result
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)

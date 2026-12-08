@@ -834,3 +834,9 @@ Use Walk on surface (view centre) or Walk from pivot (current free-view XYZ). WA
 ## EQ-014D: local bounds streaming and world probe
 
 Build a local index with `python3 -m tools.unreal.local_world_probe PAGE_DIR NEW_INDEX.json --authorized`. Start the viewer with `--spatial-index NEW_INDEX.json --scene-index SCENE.json` alongside the existing terrain, visibility and page inputs. The index is tied to the page index SHA-256; it uses transformed mesh AABBs and 128 m XY occupancy bins. Oversized bounds use conservative page-level fallback. Local streaming selects nearby actual page bounds, retaining existing draw/memory budgets and explicit candidate opt-in. Distant overview and isolated facility mode are unchanged. Inspect current position or press P while walking; export JSON after releasing mouse lock. The probe compares native nearest sample and raw visibility value, lists nearby page bounds and resident/selected status, and inventories nearby root dependencies separately. Manual page residency is not inferred. No full-resolution local terrain, exact mesh picking, automatic activation, new geometry export or terrain modification is implemented.
+
+## EQ-015A: geometry completeness audit
+
+`python3 -m tools.unreal.geometry_completeness --assemblies ASSEMBLIES --sources SOURCES --instances INSTANCES --local LOCAL --mesh-library LIBRARY --scene SCENE.json --focus X Y --radius 1536 --output NEW.json --authorized`
+
+Replays the unchanged transform acceptance logic against previous local summaries, records exact component failures, mesh library errors and geometry-like non-static-mesh exports. Root-proximity and geological name filters are leads, not verified overlap or runtime activation. No extraction, geometry alteration or new transform acceptance. All diagnostic reports stay local.
