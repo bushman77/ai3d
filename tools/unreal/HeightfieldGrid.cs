@@ -52,7 +52,7 @@ internal static class HeightfieldGrid
         WriteJson(Path.Combine(folder,"atlases.json"),new Input("ai3d.heightfield-atlas-grid.v1",w,h,c,q,1,1,tiles.ToArray()));
         Console.WriteLine("Original fixture: 64 BGRA8 atlases, 1024 x 1024 each, 256 MiB total");
     }
-    private static ushort[,] Stitch(byte[] raw,int c,int q,out long duplicates)
+    internal static ushort[,] Stitch(byte[] raw,int c,int q,out long duplicates)
     {
         int side=c*(q+1),n=c*q+1;
         var field=new ushort[n,n];var seen=new bool[n,n];

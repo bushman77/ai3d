@@ -305,3 +305,22 @@ material_count, render_groups and max_expanded_vertices_per_group in the
 report. Actual deployed EQ Sage and game client behavior need verification.
 
     python3 -m unittest discover -s tests -p test_eqemu_grid_stream.py
+
+## EQ-006C: read-only native spatial registration audit
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- test-spatial-audit
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- audit-spatial /path/to/authorized/atlases.json /new/report.json 0 0 0.10 2.0 --authorized
+
+Reads one atlas at a time and reuses strict component duplicate validation.
+Retains four native-resolution edge signatures and compact statistics per
+tile. Checks every declared neighbor, ranks the selected suspect's eight
+orientations against all its current neighbors, and searches other tile
+edges in either direction for absolute or constant-offset matches. Signed
+offset estimates are neighbor minus suspect. A rise/run threshold of 2.0
+flags greater than 2 m height change per 1 m sample spacing. Reports both
+all steep sample counts and those adjacent to component boundaries, with
+the strongest local jumps. Exact raw atlas duplicates are reported by
+SHA-256. No geometry is moved, no seam is altered, and no source is changed.
+Candidate matches do not prove correct spatial registration. This is a
+diagnostic step toward a bounded-memory heightfield converter, not a
+replacement for the existing stitcher.
