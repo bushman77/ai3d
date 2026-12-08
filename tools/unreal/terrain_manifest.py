@@ -19,11 +19,12 @@ def vector(value, length):
     return tuple(map(number, value))
 
 
-def load_manifest(path):
+def load_manifest(path, allow_preview=False):
     path = Path(path).resolve()
     doc = json.loads(path.read_text())
-    require(doc["schema"] == "ai3d.terrain-grid.v1" and
-            doc["coordinate_space"] == "blender_z_up_m", "Unsupported terrain manifest")
+    preview = doc["schema"] == "ai3d.terrain-grid-preview.v1"
+    require((doc["schema"] == "ai3d.terrain-grid.v1" or (preview and allow_preview)) and
+            doc["coordinate_space"] == "blender_z_up_m", "Unsupported terrain manifest (preview requires explicit opt-in)")
     w, h = doc["width"], doc["height"]
     require(type(w) is int and type(h) is int and 1 <= w*h <= 4096 and w > 0 and h > 0,
             "Invalid grid dimensions")
@@ -44,7 +45,16 @@ def load_manifest(path):
         tiles[x,y] = {"file":file,"translation":vector(t["translation_m"],3),
                      "rotation":vector(t["rotation_deg"],3),"scale":scale,
                      "bounds":(ox+x*size,ox+(x+1)*size,oy-(y+1)*size,oy-y*size)}
-    require(len(tiles)==w*h, "Missing tile coordinates")
+    expected={(x,y) for y in range(h) for x in range(w)}
+    excluded=set()
+    if preview:
+        for t in doc["excluded_tiles"]:
+            x,y=t["x"],t["y"]
+            require(type(x) is int and type(y) is int and (x,y) in expected and (x,y) not in excluded,
+                    "Invalid excluded coordinate")
+            excluded.add((x,y))
+        require(bool(excluded) and bool(expected-excluded), "Expected nonempty partial grid")
+    require(set(tiles)==expected-excluded, "Missing or unexpected tile coordinates")
     return tiles,w,h,tol
 
 
@@ -94,11 +104,15 @@ def compare(a,b,tol):
     return error
 
 
-def validate_seams(sides,w,h,tol):
+def validate_seams(sides,w,h,tol,excluded=()):
+    expected={(x,y) for y in range(h) for x in range(w)}-set(excluded)
+    require(bool(expected) and set(sides)==expected,"Missing or unexpected tile boundary")
     count=0
     error=0.0
     for y in range(h):
         for x in range(w):
+            if (x,y) not in expected:
+                continue
             for neighbor,own,other in (((x+1,y),"east","west"),((x,y+1),"south","north")):
                 if neighbor not in sides:
                     continue
@@ -107,5 +121,6 @@ def validate_seams(sides,w,h,tol):
                 except ValueError as exc:
                     raise ValueError(f"Seam {(x,y)} -> {neighbor}: {exc}") from exc
                 count+=1
-    require(count==(w-1)*h+(h-1)*w,"Missing adjacent tile boundary")
+    require(count==sum((x+1,y) in expected for x,y in expected)+sum((x,y+1) in expected for x,y in expected),
+            "Missing adjacent tile boundary")
     return {"adjacent_boundaries":count,"max_elevation_error_m":error,"tolerance_m":tol}

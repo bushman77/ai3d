@@ -12,6 +12,11 @@ try
         HeightfieldGrid.Fixture(args[1]);
         return 0;
     }
+    if (args.Length == 8 && args[0] == "preview-heightfields" && args[7] == "--authorized")
+        return HeightfieldGrid.Run(args[1],args[2],int.Parse(args[3],System.Globalization.CultureInfo.InvariantCulture),
+            (int.Parse(args[5]),int.Parse(args[6])),double.Parse(args[4],System.Globalization.CultureInfo.InvariantCulture));
+    if (args.Length == 1 && args[0] == "test-heightfield-preview")
+        return HeightfieldGrid.PreviewSelfTest();
     if (args.Length == 5 && args[0] == "stitch-heightfields" && args[4] == "--authorized")
         return HeightfieldGrid.Run(args[1],args[2],int.Parse(args[3],System.Globalization.CultureInfo.InvariantCulture));
     if (args.Length == 1 && args[0] == "test-heightfield-grid")
@@ -80,7 +85,7 @@ try
     }
     else
     {
-        Console.Error.WriteLine("Usage: prepare-native-heightfields (see docs/UNREAL_INTERCHANGE.md) | heightfield-fixture <new-dir> | stitch-heightfields <atlas-manifest.json> <new-dir> <sample-step> --authorized | test-heightfield-grid | audit-heightmaps (see docs/UNREAL_INTERCHANGE.md) | test-heightmap-audit | inspect-landscapes (see docs/UNREAL_INTERCHANGE.md) | test-heightfield | audit-grid-topology (see docs/UNREAL_INTERCHANGE.md) | audit-grid-meshes (see docs/UNREAL_INTERCHANGE.md) | inspect-grid (see docs/UNREAL_INTERCHANGE.md) | inspect-level <paks-dir> <EGame> <level.umap> <report.json> [mappings.usmap] | fixture <out.glb> | grid-fixture <new-directory> | export <paks-dir> <EGame> <asset-path> <out.glb> --authorized");
+        Console.Error.WriteLine("Usage: preview-heightfields <atlas-manifest.json> <new-dir> <step> <max-seam-m> <exclude-x> <exclude-y> --authorized | test-heightfield-preview | prepare-native-heightfields (see docs/UNREAL_INTERCHANGE.md) | heightfield-fixture <new-dir> | stitch-heightfields <atlas-manifest.json> <new-dir> <sample-step> --authorized | test-heightfield-grid | audit-heightmaps (see docs/UNREAL_INTERCHANGE.md) | test-heightmap-audit | inspect-landscapes (see docs/UNREAL_INTERCHANGE.md) | test-heightfield | audit-grid-topology (see docs/UNREAL_INTERCHANGE.md) | audit-grid-meshes (see docs/UNREAL_INTERCHANGE.md) | inspect-grid (see docs/UNREAL_INTERCHANGE.md) | inspect-level <paks-dir> <EGame> <level.umap> <report.json> [mappings.usmap] | fixture <out.glb> | grid-fixture <new-directory> | export <paks-dir> <EGame> <asset-path> <out.glb> --authorized");
         return 2;
     }
     return 0;

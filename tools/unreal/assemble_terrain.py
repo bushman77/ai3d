@@ -12,11 +12,15 @@ from terrain_manifest import load_manifest, boundaries, validate_seams, require
 
 
 def main():
-    manifest, dst = [Path(p).expanduser().resolve() for p in sys.argv[sys.argv.index("--")+1:]]
+    args=sys.argv[sys.argv.index("--")+1:]
+    require(len(args)==2 or (len(args)==3 and args[2]=="--preview"),"Expected manifest output [--preview]")
+    manifest, dst = [Path(p).expanduser().resolve() for p in args[:2]]
+    preview=len(args)==3
     report_path=dst.with_suffix(".json")
     require(dst.suffix==".blend" and not dst.exists() and not report_path.exists(),
             "Expected new .blend and report paths")
-    tiles,w,h,tol=load_manifest(manifest)
+    tiles,w,h,tol=load_manifest(manifest,allow_preview=preview)
+    excluded={(x,y) for y in range(h) for x in range(w)}-set(tiles)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.scene.unit_settings.system="METRIC"
     bpy.context.scene.unit_settings.scale_length=1
@@ -58,8 +62,10 @@ def main():
                 lo[i]=min(lo[i],v)
                 hi[i]=max(hi[i],v)
         details.append({"x":x,"y":y,"vertices":len(points),"triangles":len(tris)})
-    seams=validate_seams(sides,w,h,tol)
-    report={"status":"seams_validated","tiles":len(tiles),"vertices":verts,"triangles":count,
+    seams=validate_seams(sides,w,h,tol,excluded)
+    report={"status":"partial_preview_seams_validated" if excluded else "seams_validated",
+            "excluded_tiles":[{"x":x,"y":y} for x,y in sorted(excluded)],
+            "tiles":len(tiles),"vertices":verts,"triangles":count,
             "bounds_min_m":lo,"bounds_max_m":hi,**seams,"tile_inventory":details}
     # Preserve separate tile objects; no welding, simplification or implicit offset.
     bpy.ops.wm.save_as_mainfile(filepath=str(dst))

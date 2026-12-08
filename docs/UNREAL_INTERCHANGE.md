@@ -222,3 +222,23 @@ materials, static rocks and collision are not reconstructed. Omitted local
 transform properties use standard defaults. Authorization flag is the user's
 assertion of rights, not a license check. Do not use on sources without
 permission or other applicable legal basis. No access-control bypass.
+
+## EQ-005F: explicitly partial native terrain preview
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- test-heightfield-preview
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- preview-heightfields /path/to/authorized/atlases.json /new/path/preview 16 0.10 0 0 --authorized
+    blender --background --python-exit-code 1 --python tools/unreal/assemble_terrain.py -- /new/path/preview/manifest.json /new/path/preview/assembled.blend --preview
+
+The preview command takes sample step, maximum original shared-sample spread
+in metres (hard ceiling 0.10), and one explicitly excluded tile coordinate.
+All intra-tile samples must still agree exactly. Retained shared samples,
+including four-way corners, are checked as groups before editing any in-memory
+values. Groups within tolerance are averaged and rounded to uint16; every
+changed copy is logged in seam_corrections.json. Larger discrepancies fail.
+All retained boundaries are then checked exactly. Source atlases are unchanged.
+The excluded tile is written separately under excluded_tile/terrain.glb and
+is not in the main manifest. The preview schema explicitly declares the missing
+tile and the Blender assembler requires --preview; strict full-grid behavior
+remains the default. No replacement terrain or hole filling. This is a
+diagnostic preview, not a playable zone; visibility, collision, source reuse
+rights and unresolved runtime offsets are still outstanding.
