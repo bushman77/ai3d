@@ -408,3 +408,23 @@ discard without modifying source. Manual editing is locked while a
 normalization preview exists. 2D views remain source-only. Display
 geometry is sampled, not native-resolution exported terrain; no EQG or
 atlas is written. This is reconstruction, not proof of authentic terrain.
+
+## EQ-006J: whole-grid interior slope normalization preview
+
+Entire grid is the default normalization scope. Enable Normalize interior
+slopes to inspect every native sample in every in-scope tile, regardless
+of the 3D camera scope. The server processes one tile at a time, detects
+steep native horizontal/vertical neighbor pairs, and computes localized
+square-window averaging corrections for the union of display LOD sample
+axes. Corrections taper by distance to steep samples and the tile
+perimeter; shared boundary values are unchanged by the interior pass.
+The default threshold is rise/run 2, radius 64 m and strength 100%.
+The effective radius is capped at 256 native samples. The existing edge
+registration pass still handles seams separately. Before/after and
+discard include interior changes. Counts describe source steep pairs
+and sampled display corrections, not a verified post-repair native slope
+limit. Genuine cliffs may be affected; inspect before accepting any
+future export. This is a preview only, no source or EQG modification.
+
+    python3 -m unittest discover -s tests -p test_terrain_viewer.py
+    node --test tests/test_terrain_camera.cjs

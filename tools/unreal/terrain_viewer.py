@@ -118,6 +118,104 @@ def mesh_samples(field,n,step):
     return axis,[field[y*n+x] for y in axis for x in axis]
 
 
+def slope_preview(field,n,unit,spacing,threshold,radius_m,strength):
+    """Inspect every native sample; compute localized display corrections.
+
+    A square-window average is tapered by distance to a detected steep
+    transition and to the tile perimeter. Exact boundary corrections are
+    zero, so registration remains independent of this interior pass.
+    """
+    require(all(math.isfinite(v) for v in (threshold,radius_m,strength))
+            and 0<threshold<=1000 and 0<radius_m<=500 and 0<=strength<=1,
+            "Invalid slope preview settings")
+    require(n>=2 and len(field)==n*n and unit>0 and spacing>0,"Invalid field")
+    q=n-1
+    radius=max(1,min(q,256,math.ceil(radius_m/spacing)))
+    # Union of the exact sample axes used by all three 3D scopes/LODs.
+    axis=sorted({q,*(i for target in (64,128,256)
+                         for i in range(0,q,max(1,math.ceil(q/target))))})
+    cutoff=threshold*spacing*128/unit
+    marks=bytearray(n*n)
+    steep=0
+    max_rise=0
+    for y in range(n):
+        row=y*n
+        for x in range(n):
+            i=row+x
+            v=field[i]
+            if x<q:
+                d=abs(v-field[i+1])
+                max_rise=max(max_rise,d)
+                if d>cutoff:
+                    marks[i]=marks[i+1]=1
+                    steep+=1
+            if y<q:
+                d=abs(v-field[i+n])
+                max_rise=max(max_rise,d)
+                if d>cutoff:
+                    marks[i]=marks[i+n]=1
+                    steep+=1
+    result={"axis":axis,"native_samples":n*n,"native_neighbor_pairs":2*n*q,
+            "steep_pairs":steep,"max_source_rise_run":max_rise*unit/(128*spacing),
+            "radius_m":radius*spacing,"changed_display_samples":0,"max_correction_m":0,
+            "deltas_m":[]}
+    if not steep or not strength:
+        return result
+    # Summed-area tables bound memory to one native tile; no per-pixel
+    # object allocation or whole-map heightfield storage.
+    stride=n+1
+    sums=array("Q",[0])*(stride*stride)
+    mask=array("I",[0])*(stride*stride)
+    for y in range(n):
+        sh=sm=0
+        row=y*n
+        prev=y*stride
+        curr=prev+stride
+        for x in range(n):
+            sh+=field[row+x]
+            sm+=marks[row+x]
+            sums[curr+x+1]=sums[prev+x+1]+sh
+            mask[curr+x+1]=mask[prev+x+1]+sm
+
+    def bounds(x,y,r):
+        return max(0,x-r),max(0,y-r),min(n,x+r+1),min(n,y+r+1)
+
+    def rect(table,b):
+        a,c,d,e=b
+        return table[e*stride+d]-table[c*stride+d]-table[e*stride+a]+table[c*stride+a]
+
+    def smooth(t):
+        t=max(0,min(1,t))
+        return t*t*(3-2*t)
+
+    deltas=[]
+    for y in axis:
+        for x in axis:
+            perimeter=min(x,y,q-x,q-y)
+            delta=0.0
+            b=bounds(x,y,radius)
+            if perimeter and rect(mask,b):
+                # Find Chebyshev distance to the nearest steep sample.
+                lo,hi=0,radius
+                while lo<hi:
+                    mid=(lo+hi)//2
+                    if rect(mask,bounds(x,y,mid)): hi=mid
+                    else: lo=mid+1
+                if lo<radius:
+                    a,c,d,e=b
+                    avg=rect(sums,b)/((d-a)*(e-c))
+                    delta=(avg-field[y*n+x])*unit/128*strength
+                    delta*=smooth(1-lo/radius)*smooth(perimeter/radius)
+            delta=round(delta,6)
+            if delta:
+                result["changed_display_samples"]+=1
+                result["max_correction_m"]=max(result["max_correction_m"],abs(delta))
+            deltas.append(delta)
+    if result["changed_display_samples"]:
+        result["deltas_m"]=deltas
+    return result
+
+
 def edge_samples(field,n,side):
     require(side in ("west","east","north","south"),"Unknown edge")
     if side=="west": return [field[i*n] for i in range(n)]
@@ -197,6 +295,9 @@ class Terrain:
         return {"tile":list(k),"axis":axis,"heights":heights,"height_unit_m":self.unit,
                 "sample_spacing_m":self.spacing,"step":step}
 
+    def slope(self,k,threshold,radius,strength):
+        return slope_preview(self.field(k),self.n,self.unit,self.spacing,threshold,radius,strength)
+
     def profile(self,k,side):
         directions={"west":(-1,0,"east"),"east":(1,0,"west"),
                     "north":(0,-1,"south"),"south":(0,1,"north")}
@@ -257,7 +358,7 @@ def serve(terrain,port):
                     send(js,"text/javascript; charset=utf-8")
                 elif url.path=="/info":
                     send_json(terrain.info)
-                elif url.path in ("/tile","/sample","/metadata","/mesh","/profile"):
+                elif url.path in ("/tile","/sample","/metadata","/mesh","/profile","/slope-preview"):
                     key=(int(one("x")),int(one("y")))
                     require(key in terrain.paths,"Unknown tile")
                     if url.path=="/tile":
@@ -266,6 +367,8 @@ def serve(terrain,port):
                                    terrain.spacing,terrain.lo,terrain.hi),"image/png")
                     elif url.path=="/mesh":
                         send_json(terrain.mesh(key,int(one("step"))))
+                    elif url.path=="/slope-preview":
+                        send_json(terrain.slope(key,float(one("threshold")),float(one("radius")),float(one("strength"))))
                     elif url.path=="/profile":
                         send_json(terrain.profile(key,one("side")))
                     elif url.path=="/sample":

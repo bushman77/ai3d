@@ -361,6 +361,12 @@ class Terrain3D {
   const width=this.el("normalWidth").valueAsNumber,strength=this.el("normalStrength").valueAsNumber/100;
   if(!Number.isFinite(width)||width<1||!Number.isFinite(strength)||strength<0||strength>1){this.el("normalStatus").textContent="Invalid width or strength.";return;}
   const options={width,strength,align:this.el("normalAlign").checked,stitch:this.el("normalStitch").checked};
+  const slopes=this.el("normalSlope").checked,threshold=this.el("slopeThreshold").valueAsNumber,
+   radius=this.el("slopeRadius").valueAsNumber,slopeStrength=this.el("slopeStrength").valueAsNumber/100;
+  if(slopes&&(!Number.isFinite(threshold)||threshold<=0||threshold>1000||!Number.isFinite(radius)||radius<=0||radius>500||
+   !Number.isFinite(slopeStrength)||slopeStrength<0||slopeStrength>1)){
+   this.el("normalStatus").textContent="Invalid interior slope settings.";return;
+  }
   this.normalBusy=true;this.editUI();
   try{
    const profiles=[];
@@ -368,14 +374,38 @@ class Terrain3D {
     this.el("normalStatus").textContent="Loading native edge profiles "+profiles.length+"/"+this.info.seams.length;
     profiles.push(await this.loadEdge(s));
    }
-   this.normalPlan=TerrainNormalize.plan(this.info,profiles,new Map(this.offsets),keys,options);
-   this.normalPlan.byEdge=new Map(this.normalPlan.adjusted.map(r=>[this.edgeKey(r.s),r]));
+   const plan=TerrainNormalize.plan(this.info,profiles,new Map(this.offsets),keys,options);
+   plan.byEdge=new Map(plan.adjusted.map(r=>[this.edgeKey(r.s),r]));
+   plan.slope=new Map();
+   plan.slopeSummary={tiles:0,scanned:0,pairs:0,steep:0,changed:0,max:0,radius:0};
+   // Process every in-scope tile, independent of camera scope or loaded meshes.
+   // Retain only compact sampled corrections; the server holds one native tile.
+   if(slopes){
+    const changed=new Set(plan.changed);
+    for(const k of keys){
+     const [x,y]=k.split(",");
+     const s=plan.slopeSummary;
+     this.el("normalStatus").textContent="Scanning native interior slopes "+s.tiles+"/"+keys.length+" · tile ("+k+")";
+     const d=await this.json("/slope-preview?x="+x+"&y="+y+"&threshold="+threshold+"&radius="+radius+"&strength="+slopeStrength);
+     s.tiles++;s.scanned+=d.native_samples;s.pairs+=d.native_neighbor_pairs;s.steep+=d.steep_pairs;
+     s.max=Math.max(s.max,d.max_correction_m);s.radius=d.radius_m;
+     if(d.deltas_m.length){
+      if(d.deltas_m.length!==d.axis.length*d.axis.length)throw Error("Invalid slope correction grid");
+      plan.slope.set(k,{index:new Map(d.axis.map((v,i)=>[v,i])),size:d.axis.length,delta:Float32Array.from(d.deltas_m)});
+      changed.add(k);s.changed++;
+     }
+    }
+    plan.changed=[...changed];
+   }
+   this.normalPlan=plan;
    this.el("compare3d").value="after";this.showNormalization();
    const p=this.normalPlan,fmt=v=>v.toFixed(3);
    this.el("normalStatus").textContent=p.changed.length+" changed tiles · major seams "+p.before.major+" → "+p.after.major+
     " · max "+fmt(p.before.max)+" → "+fmt(p.after.max)+" m · RMS "+fmt(p.before.rms)+" → "+fmt(p.after.rms)+
     " m · blend width "+fmt(p.width*this.info.spacing_m)+" m · conflicting reference corners "+p.lockedCorners+
-    ". Preview only; not verified original terrain.";
+    (slopes?" · interior scan "+p.slopeSummary.tiles+"/"+keys.length+" tiles, "+p.slopeSummary.scanned.toLocaleString()+" native samples, "+
+     p.slopeSummary.steep.toLocaleString()+" steep source pairs, "+p.slopeSummary.changed+" slope-edited tiles, max interior adjustment "+fmt(p.slopeSummary.max)+" m":"")+
+    ". Sampled preview only; not verified original terrain.";
   }catch(e){this.normalPlan=null;this.showNormalization();this.el("normalStatus").textContent=String(e);}
   finally{this.normalBusy=false;this.editUI();}
  }
@@ -385,17 +415,23 @@ class Terrain3D {
  }
  rebuildMesh(m){
   const c=this.normalActive()?this.normalPlan.correction.get(m.key):null;
+  const slope=this.normalActive()?this.normalPlan.slope?.get(m.key):null;
   const was=m.xyz!==m.rawXYZ;
-  m.xyz=c?new Float32Array(m.rawXYZ):m.rawXYZ;
+  m.xyz=c||slope?new Float32Array(m.rawXYZ):m.rawXYZ;
   const n=m.axis.length,q=this.info.samples-1;
   m.minZ=Infinity;m.maxZ=-Infinity;
   for(let y=0;y<n;y++)for(let x=0;x<n;x++){
    const i=(y*n+x)*3+2;
    if(c)m.xyz[i]+=TerrainNormalize.delta(c,m.axis[x],m.axis[y],q,this.normalPlan.width);
+   if(slope){
+    const a=slope.index.get(m.axis[x]),b=slope.index.get(m.axis[y]);
+    if(a===undefined||b===undefined)throw Error("Slope preview sample axis mismatch");
+    m.xyz[i]+=slope.delta[b*slope.size+a];
+   }
    m.minZ=Math.min(m.minZ,m.xyz[i]);m.maxZ=Math.max(m.maxZ,m.xyz[i]);
   }
   m.offset=this.offset(m.key);
-  if(c||was){
+  if(c||slope||was){
    const gl=this.gl;gl.bindBuffer(gl.ARRAY_BUFFER,m.vbo);gl.bufferData(gl.ARRAY_BUFFER,m.xyz,gl.STATIC_DRAW);
    for(const side of ["west","east","north","south"]){
     const a=m.edges[side];for(let i=0;i<n;i++){const k=side==="west"?i*n:side==="east"?i*n+n-1:side==="north"?i:(n-1)*n+i;a.set(m.xyz.subarray(k*3,k*3+3),i*3);}
@@ -447,6 +483,7 @@ class Terrain3D {
   this.el("resetTile3d").disabled=lock||!v;this.el("resetAll3d").disabled=lock||!this.offsets.size;
   this.el("normalize3d").disabled=lock;this.el("discard3d").disabled=this.normalBusy||!this.normalPlan;
   this.el("compare3d").disabled=this.normalBusy||!this.normalPlan;
+  for(const id of ["normalScope","normalAlign","normalStitch","normalWidth","normalStrength","normalSlope","slopeThreshold","slopeRadius","slopeStrength"])this.el(id).disabled=lock;
   this.el("editCount").textContent=this.normalActive()?this.normalPlan.changed.length+" normalized · preview":this.offsets.size+" modified · session preview";
   this.el("editSeams").textContent=this.neighbors(k).map(s=>{
    const st=this.seamStats(s),other=this.key(...s.a)===k?this.key(...s.b):this.key(...s.a);

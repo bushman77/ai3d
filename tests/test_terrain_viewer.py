@@ -1,3 +1,4 @@
+from array import array
 import hashlib
 import json
 from pathlib import Path
@@ -5,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import zlib
-from tools.unreal.terrain_viewer import decode, image, Terrain, mesh_samples, edge_samples
+from tools.unreal.terrain_viewer import decode, image, Terrain, mesh_samples, edge_samples, slope_preview
 
 
 def fixture(c=2,q=3):
@@ -78,3 +79,30 @@ class TerrainViewerTests(unittest.TestCase):
         self.assertEqual(len(p["a_m"]),7)
         with self.assertRaises(ValueError):
             t.profile((0,0),"west")
+
+    def test_interior_slope_preview_preserves_edges_and_source(self):
+        n=9
+        f=array("H",[32768])*(n*n)
+        f[4*n+4]=32768+12800
+        original=f.tolist()
+        p=slope_preview(f,n,1,1,2,3,1)
+        self.assertEqual(p["native_samples"],81)
+        self.assertEqual(p["native_neighbor_pairs"],144)
+        self.assertEqual(p["steep_pairs"],4)
+        self.assertEqual(p["axis"],list(range(n)))
+        self.assertLess(p["deltas_m"][4*n+4],-90)
+        for i in range(n):
+            self.assertEqual(p["deltas_m"][i],0)
+            self.assertEqual(p["deltas_m"][(n-1)*n+i],0)
+            self.assertEqual(p["deltas_m"][i*n],0)
+            self.assertEqual(p["deltas_m"][i*n+n-1],0)
+        self.assertEqual(f.tolist(),original)
+
+    def test_slope_preview_flat_and_strength(self):
+        f=array("H",[32768])*81
+        self.assertEqual(slope_preview(f,9,1,1,2,3,1)["deltas_m"],[])
+        f[40]+=12800
+        full=slope_preview(f,9,1,1,2,3,1)
+        half=slope_preview(f,9,1,1,2,3,.5)
+        self.assertAlmostEqual(half["deltas_m"][40],full["deltas_m"][40]/2,places=5)
+        self.assertEqual(slope_preview(f,9,1,1,2,3,0)["deltas_m"],[])
