@@ -1,0 +1,55 @@
+using System.Numerics;
+using CUE4Parse.FileProvider;
+using CUE4Parse.UE4.Versions;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+
+try
+{
+    if (args.Length == 2 && args[0] == "fixture")
+    {
+        // Two original 100m square tiles, duplicate shared-edge vertices.
+        Vector3[] p = [
+            new(0,0,0), new(10000,0,0), new(10000,10000,1000), new(0,10000,1000),
+            new(10000,0,0), new(20000,0,0), new(20000,10000,1000), new(10000,10000,1000)
+        ];
+        var n = Enumerable.Repeat(Vector3.Normalize(new Vector3(0,-0.1f,1)), p.Length).ToArray();
+        Vector2[] uv = [new(0,0),new(1,0),new(1,1),new(0,1),new(0,0),new(1,0),new(1,1),new(0,1)];
+        uint[] indices = [0,2,1,0,3,2,4,6,5,4,7,6];
+        Glb.Write(args[1], p, n, uv, indices);
+    }
+    else if (args.Length == 6 && args[0] == "export" && args[5] == "--authorized")
+    {
+        if (!Directory.Exists(args[1])) throw new ArgumentException("Container directory not found");
+        if (!Enum.TryParse<EGame>(args[2], out var game) || !Enum.IsDefined(game))
+            throw new ArgumentException("Unknown engine profile");
+        using var provider = new DefaultFileProvider(args[1], SearchOption.TopDirectoryOnly, true, new VersionContainer(game));
+        provider.Initialize();
+        provider.Mount();
+        var mesh = provider.LoadPackage(args[3]).GetExports().OfType<UStaticMesh>().Single();
+        var lod = mesh.RenderData?.LODs?.FirstOrDefault(l => !l.SkipLod)
+            ?? throw new InvalidDataException("No usable conventional mesh LOD");
+        var verts = lod.PositionVertexBuffer!.Verts;
+        var uvItems = lod.VertexBuffer!.UV;
+        var buffer = lod.IndexBuffer!.Buffer!;
+        if (verts.Length != uvItems.Length || uvItems.Any(v => v.UV.Length == 0 || v.Normal.Length < 3))
+            throw new InvalidDataException("Missing or mismatched UV0/normal data");
+        if (lod.Sections.Length != 1 || lod.Sections[0].FirstIndex != 0 ||
+            (long)lod.Sections[0].NumTriangles * 3 != buffer.Length)
+            throw new InvalidDataException("This milestone supports one full-buffer material section only");
+        var positions = verts.Select(v => new Vector3(v.X,v.Y,v.Z)).ToArray();
+        var normals = uvItems.Select(v => new Vector3(v.Normal[2].X,v.Normal[2].Y,v.Normal[2].Z)).ToArray();
+        var uv = uvItems.Select(v => new Vector2(v.UV[0].U,v.UV[0].V)).ToArray();
+        Glb.Write(args[4], positions, normals, uv, buffer);
+    }
+    else
+    {
+        Console.Error.WriteLine("Usage: fixture <out.glb> | export <paks-dir> <EGame> <asset-path> <out.glb> --authorized");
+        return 2;
+    }
+    return 0;
+}
+catch (Exception e)
+{
+    Console.Error.WriteLine(e);
+    return 1;
+}
