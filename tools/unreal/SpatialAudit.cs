@@ -7,7 +7,7 @@ using System.Text.Json;
 internal static class SpatialAudit
 {
     private static readonly JsonSerializerOptions Json=new(){WriteIndented=true,PropertyNamingPolicy=JsonNamingPolicy.SnakeCaseLower};
-    private sealed record Atlas(int X,int Y,string File);
+    private sealed record Atlas(int X,int Y,string File,double ZOffsetM=0);
     private sealed record Input(string Schema,int Width,int Height,int ComponentsPerAxis,int SubsectionQuads,
         double SampleSpacingM,double HeightUnitM,Atlas[] Tiles,int MinX=0,int MinY=0);
     private sealed record EdgeStats(int Samples,int Exact,int OverTolerance,double MeanSignedM,double MaeM,
@@ -16,7 +16,7 @@ internal static class SpatialAudit
     private sealed record SlopeStats(long Samples,long OverThreshold,long NearComponentBoundarySamples,
         long NearComponentBoundaryOverThreshold,double MaxAbsDeltaM,double MeanAbsDeltaM,Jump[] Largest);
     private sealed record Tile(int X,int Y,string SourceSha256,long DuplicatedSamples,double MinM,double MaxM,
-        SlopeStats Slopes,ushort[][] Edges);
+        SlopeStats Slopes,ushort[][] Edges,double ZOffsetM);
     private static readonly string[] Sides=["west","east","north","south"];
     private static readonly string[] Orientations=["identity","flip_x","flip_y","rotate_180","transpose",
         "rotate_90","rotate_270","anti_transpose"];
@@ -44,16 +44,16 @@ internal static class SpatialAudit
         return (source<2?y0>y1:x0>x1)?edges[source].Reverse().ToArray():edges[source];
     }
     // a-b: signed offset to add to candidate b. No correction is ever applied.
-    private static EdgeStats Compare(ushort[] a,ushort[] b,double unit,double tolerance)
+    private static EdgeStats Compare(ushort[] a,ushort[] b,double unit,double tolerance,double offsetA=0,double offsetB=0)
     {
         Require(a.Length==b.Length&&a.Length>0,"Edge sample count mismatch");
         double factor=unit/128.0,sum=0,abs=0,sq=0,max=0,avg=0;
         int exact=0,over=0;
         for(int i=0;i<a.Length;i++)
         {
-            double d=((int)a[i]-b[i])*factor;
+            double d=((int)a[i]-b[i])*factor+offsetA-offsetB;
             sum+=d;abs+=Math.Abs(d);sq+=d*d;max=Math.Max(max,Math.Abs(d));
-            if(a[i]==b[i])exact++;
+            if(Math.Abs(d)<1e-9)exact++;
             if(Math.Abs(d)>tolerance)over++;
             avg+=a[i]*factor;
         }
@@ -61,14 +61,14 @@ internal static class SpatialAudit
         avg/=a.Length;
         for(int i=0;i<a.Length;i++)
         {
-            double d=((int)a[i]-b[i])*factor-mean;
+            double d=((int)a[i]-b[i])*factor+offsetA-offsetB-mean;
             centered+=d*d;centeredMax=Math.Max(centeredMax,Math.Abs(d));
             double v=a[i]*factor-avg;variance+=v*v;
         }
         return new(a.Length,exact,over,mean,abs/a.Length,Math.Sqrt(sq/a.Length),max,
             Math.Sqrt(centered/a.Length),centeredMax,Math.Sqrt(variance/a.Length));
     }
-    private static SlopeStats Scan(ushort[,] f,int q,double unit,double threshold)
+    private static SlopeStats Scan(ushort[,] f,int q,double unit,double threshold,double zOffset=0)
     {
         int n=f.GetLength(0);
         double factor=unit/128.0,max=0,sum=0;
@@ -84,8 +84,8 @@ internal static class SpatialAudit
             if(delta>threshold){over++;if(boundary)nearOver++;}
             if(delta>threshold&&(largest.Count<12||largest.TryPeek(out _,out double low)&&delta>low))
             {
-                largest.Enqueue(new(x,y,dx==1?"x":"y",Heightfield.LocalHeight(f[y,x])*unit,
-                    Heightfield.LocalHeight(f[y+dy,x+dx])*unit,delta,boundary),delta);
+                largest.Enqueue(new(x,y,dx==1?"x":"y",Heightfield.LocalHeight(f[y,x])*unit+zOffset,
+                    Heightfield.LocalHeight(f[y+dy,x+dx])*unit+zOffset,delta,boundary),delta);
                 if(largest.Count>12)largest.Dequeue();
             }
         }
@@ -120,6 +120,7 @@ internal static class SpatialAudit
         foreach(var t in input.Tiles.OrderBy(t=>t.Y).ThenBy(t=>t.X))
         {
             Require(t.X>=input.MinX&&t.X<input.MinX+w&&t.Y>=input.MinY&&t.Y<input.MinY+h&&!tiles.ContainsKey((t.X,t.Y))&&
+                double.IsFinite(t.ZOffsetM)&&Math.Abs(t.ZOffsetM)<=1e6&&(sparse||t.ZOffsetM==0)&&
                 !string.IsNullOrWhiteSpace(t.File)&&Path.GetFileName(t.File)==t.File&&
                 t.File.EndsWith(".bgra",StringComparison.OrdinalIgnoreCase)&&files.Add(t.File),"Invalid atlas row");
             string path=Path.Combine(dir,t.File);
@@ -130,9 +131,9 @@ internal static class SpatialAudit
             var f=HeightfieldGrid.Stitch(raw,c,q,out long dup);
             ushort lo=65535,hi=0;
             foreach(ushort v in f){lo=Math.Min(lo,v);hi=Math.Max(hi,v);}
-            var stats=Scan(f,q,input.HeightUnitM,slope*input.SampleSpacingM);
-            tiles.Add((t.X,t.Y),new(t.X,t.Y,sha,dup,Heightfield.LocalHeight(lo)*input.HeightUnitM,
-                Heightfield.LocalHeight(hi)*input.HeightUnitM,stats,Edges(f)));
+            var stats=Scan(f,q,input.HeightUnitM,slope*input.SampleSpacingM,t.ZOffsetM);
+            tiles.Add((t.X,t.Y),new(t.X,t.Y,sha,dup,Heightfield.LocalHeight(lo)*input.HeightUnitM+t.ZOffsetM,
+                Heightfield.LocalHeight(hi)*input.HeightUnitM+t.ZOffsetM,stats,Edges(f),t.ZOffsetM));
             Console.WriteLine($"[{tiles.Count}/{input.Tiles.Length}] tile ({t.X},{t.Y}): max native sample rise {stats.MaxAbsDeltaM:F3} m; steep samples {stats.OverThreshold}; component-adjacent {stats.NearComponentBoundaryOverThreshold}");
         }
         var seams=new List<object>();
@@ -141,7 +142,7 @@ internal static class SpatialAudit
         foreach(var (neighbor,own,other) in new[]{((key.Item1+1,key.Item2),1,0),((key.Item1,key.Item2+1),3,2)})
         {
             if(!tiles.TryGetValue(neighbor,out var b))continue;
-            var s=Compare(t.Edges[own],b.Edges[other],input.HeightUnitM,tolerance);
+            var s=Compare(t.Edges[own],b.Edges[other],input.HeightUnitM,tolerance,t.ZOffsetM,b.ZOffsetM);
             if(s.Exact==s.Samples)exact++;else if(s.OverTolerance==0)within++;else
             {
                 large++;
@@ -156,7 +157,7 @@ internal static class SpatialAudit
         var orientations=Enumerable.Range(0,8).Select(o=>
         {
             var scores=adjacent.Select(v=>new{neighbor=new[]{v.Item1.Item1,v.Item1.Item2},side=Sides[v.Item2],
-                stats=Compare(tiles[v.Item1].Edges[v.Item3],Oriented(suspect.Edges,v.Item2,o),input.HeightUnitM,tolerance)}).ToArray();
+                stats=Compare(tiles[v.Item1].Edges[v.Item3],Oriented(suspect.Edges,v.Item2,o),input.HeightUnitM,tolerance,tiles[v.Item1].ZOffsetM,suspect.ZOffsetM)}).ToArray();
             return new{orientation=Orientations[o],neighbors=scores,
                 max_abs_m=scores.Length==0?(double?)null:scores.Max(v=>v.stats.MaxAbsM),
                 mean_rmse_m=scores.Length==0?(double?)null:scores.Average(v=>v.stats.RmseM)};
@@ -171,7 +172,7 @@ internal static class SpatialAudit
                 for(int e=0;e<4;e++)for(int rev=0;rev<2;rev++)
                 {
                     var edge=rev==0?suspect.Edges[s]:suspect.Edges[s].Reverse().ToArray();
-                    matches.Add((t.X,t.Y,e,rev==1,Compare(t.Edges[e],edge,input.HeightUnitM,tolerance)));
+                    matches.Add((t.X,t.Y,e,rev==1,Compare(t.Edges[e],edge,input.HeightUnitM,tolerance,t.ZOffsetM,suspect.ZOffsetM)));
                 }
             }
             object Row((int x,int y,int side,bool reverse,EdgeStats stats) v)=>
@@ -193,7 +194,7 @@ internal static class SpatialAudit
             elapsed_seconds=Math.Round(started.Elapsed.TotalSeconds,3)};
         var report=new{schema="ai3d.heightfield-spatial-audit.v1",summary,
             sample_spacing_m=input.SampleSpacingM,height_unit_m=input.HeightUnitM,seam_tolerance_m=tolerance,
-            steep_rise_run_threshold=slope,tiles=tiles.Values.Select(t=>new{t.X,t.Y,t.SourceSha256,t.DuplicatedSamples,t.MinM,t.MaxM,t.Slopes}),
+            steep_rise_run_threshold=slope,tiles=tiles.Values.Select(t=>new{t.X,t.Y,t.SourceSha256,t.DuplicatedSamples,t.MinM,t.MaxM,t.Slopes,t.ZOffsetM}),
             seams,suspect_orientations=orientations,suspect_edge_candidates=candidates,repeated_atlases=repeated,
             caveats=new[]{"North means native y=0, south means native y=max; not a geographic compass.",
                 "Candidate matches and offset estimates are diagnostic only; similar edges do not prove adjacency.",
@@ -220,6 +221,8 @@ internal static class SpatialAudit
         }
         var s=Compare(new ushort[]{128,256,512},new ushort[]{0,128,384},1,.1);
         Require(s.MeanSignedM==1&&s.OffsetRemovedRmseM==0&&s.OverTolerance==3,"Offset stats");
+        var shifted=Compare(new ushort[]{128,256},new ushort[]{128,256},1,.1,0,1);
+        Require(shifted.Exact==0&&shifted.MeanSignedM==-1&&shifted.OverTolerance==2,"Tile elevation offset stats");
         var stats=Scan(f,1,128,5);
         Require(stats.Samples==12&&stats.OverThreshold==6&&stats.MaxAbsDeltaM==10,"Slope statistics");
         Console.WriteLine("Spatial audit self-test: passed (8 orientations, offset and slope statistics)");

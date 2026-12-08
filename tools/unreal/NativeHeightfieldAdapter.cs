@@ -41,6 +41,7 @@ internal static class NativeHeightfieldAdapter
     private static void WriteJson(string path,object o)=>File.WriteAllText(path,JsonSerializer.Serialize(o,new JsonSerializerOptions{WriteIndented=true}));
     public static int Run(string[] args)
     {
+        bool preview=args[0]=="prepare-native-heightfields-coverage-preview";
         if(args.Length is not (6 or 7)||args[5]!="--authorized")
             throw new ArgumentException("prepare-native-heightfields <authorized-paks> <EGame> <heightmap_audit.json> <new-directory> --authorized [mappings.usmap]");
         Require(Directory.Exists(args[1]),"Missing container directory");
@@ -55,6 +56,7 @@ internal static class NativeHeightfieldAdapter
         var levels=input.GetProperty("levels").EnumerateArray().ToArray();
         Require(levels.Length is >0 and <=256,"Unsupported grid size");
         bool sparse=input.TryGetProperty("sparse_grid",out var sparseFlag)&&sparseFlag.GetBoolean();
+        Require(!preview||sparse,"Coverage preview requires a sparse inspection");
         int minX=levels.Min(l=>l.GetProperty("x").GetInt32()),minY=levels.Min(l=>l.GetProperty("y").GetInt32());
         int w=levels.Max(l=>l.GetProperty("x").GetInt32())-minX+1,h=levels.Max(l=>l.GetProperty("y").GetInt32())-minY+1;
         Require(w>0&&h>0&&(long)w*h<=256&&(sparse||(minX==0&&minY==0&&(long)w*h==levels.Length)),"Invalid rectangular or sparse grid");
@@ -87,8 +89,8 @@ internal static class NativeHeightfieldAdapter
                 CheckTransform(root);
                 Require(root.GetProperty("attach_parent").ValueKind==JsonValueKind.Null,"Attached landscape root unsupported");
                 var loc=Vec(root,"relative_location_cm");var s=Vec(root,"relative_scale");
-                Require(Near(loc[0],originCm[0]+x*quads*scale[0])&&Near(loc[1],originCm[1]+y*quads*scale[1])&&Near(loc[2],originCm[2])&&
-                    s.Zip(scale).All(a=>Near(a.First,a.Second)),$"Root placement or scale mismatch at ({x},{y}): loc={string.Join(",",loc)} scale={string.Join(",",s)} expected loc={originCm[0]+x*quads*scale[0]},{originCm[1]+y*quads*scale[1]},{originCm[2]} scale={string.Join(",",scale)}");
+                bool registered=Near(loc[0],originCm[0]+x*quads*scale[0])&&Near(loc[1],originCm[1]+y*quads*scale[1])&&Near(loc[2],originCm[2]);
+                Require(s.Zip(scale).All(a=>Near(a.First,a.Second))&&(registered||(preview&&Str(level,"package").Contains("/VistaTiles/",StringComparison.OrdinalIgnoreCase))),$"Root placement or scale mismatch at ({x},{y}): loc={string.Join(",",loc)} scale={string.Join(",",s)} expected loc={originCm[0]+x*quads*scale[0]},{originCm[1]+y*quads*scale[1]},{originCm[2]} scale={string.Join(",",scale)}");
                 string rootPath=Str(root,"path");
                 var rows=level.GetProperty("components").EnumerateArray().ToArray();
                 Require(rows.Length==c*c,"Incomplete component grid");
@@ -132,14 +134,17 @@ internal static class NativeHeightfieldAdapter
                 Require(bytes.Length==4L*side*side,"Unexpected BGRA8 payload length");
                 string file=$"atlas_{x}_{y}.bgra";
                 File.WriteAllBytes(Path.Combine(stage,file),bytes);
-                tiles.Add(new{x,y,file});
+                double zOffset=preview?(loc[2]-originCm[2])/100:0;
+                tiles.Add(new{x,y,file,z_offset_m=zOffset,source_root_cm=loc,registration_status=registered?"matches_original_root_grid":"unregistered_package_coordinate_preview"});
+                if(!registered)Console.WriteLine($"[{x},{y}] UNREGISTERED: provisional package XY, local Z offset {zOffset:F3} m");
                 Console.WriteLine($"[{x},{y}] native mip zero: {side} x {side}, {bytes.Length} bytes");
             }
             WriteJson(Path.Combine(stage,"atlases.json"),new{schema=sparse?"ai3d.heightfield-atlas-sparse-grid.v1":"ai3d.heightfield-atlas-grid.v1",width=w,height=h,min_x=minX,min_y=minY,components_per_axis=c,
-                subsection_quads=q,sample_spacing_m=scale[0]/100,height_unit_m=scale[2]/100,tiles});
+                subsection_quads=q,sample_spacing_m=scale[0]/100,height_unit_m=scale[2]/100,
+                placement_status=preview?"provisional_package_xy_local_root_z":"regular_root_grid",tiles});
             WriteJson(Path.Combine(stage,"source_report.json"),new{source="native_unreal_heightmap_mip_zero",engine=game.ToString(),
                 atlas_count=tiles.Count,atlas_side=side,bytes_written=4L*side*side*tiles.Count,source_origin_cm=originCm,source_scale=scale,
-                placement="rebased regular grid; omitted translations/rotations/scales treated as standard defaults",
+                placement=preview?"UNREGISTERED coverage preview: package XY with serialized local root Z, parent transforms unresolved":"rebased regular grid; omitted translations/rotations/scales treated as standard defaults",
                 source_height_seams_validated=false,visibility_mask_applied=false,runtime_offsets_resolved=false,
                 caveat="Desktop linear BGRA8 assumed; exact height continuity must be checked by stitch-heightfields. Unmasked preview, not authoritative collision."});
             Directory.Move(stage,output);

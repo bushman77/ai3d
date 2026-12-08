@@ -186,7 +186,7 @@ async function select(t){
 }
 async function init(){
  info=await get("/info");
- $("summary").textContent=info.tiles.length+" tiles · "+info.width+" × "+info.height+" bounding grid | "+info.spacing_m+" m native spacing | "+info.summary.large_mismatch_seams+" major seams";
+ $("summary").textContent=(info.placement_status==="provisional_package_xy_local_root_z"?"UNREGISTERED VISTA PREVIEW · ":"")+info.tiles.length+" tiles · "+info.width+" × "+info.height+" bounding grid | "+info.spacing_m+" m native spacing | "+info.summary.large_mismatch_seams+" major seams";
  $("grid").style.gridTemplateColumns="repeat("+info.width+",minmax(0,1fr))";
  $("grid").style.aspectRatio=info.width+"/"+info.height;
  for(const t of info.tiles.slice().sort((a,b)=>a.y-b.y||a.x-b.x)){

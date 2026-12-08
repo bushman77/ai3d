@@ -71,7 +71,7 @@ ELEVATION=((21,37,72),(48,111,133),(116,153,104),(192,160,107),(246,236,210))
 SLOPE=((26,53,67),(52,130,122),(220,180,67),(216,83,48),(255,232,231))
 
 
-def image(field,n,size,mode,unit,spacing,lo,hi):
+def image(field,n,size,mode,unit,spacing,lo,hi,z_offset=0):
     require(1<=size<=n and mode in ("elevation","slope"),"Invalid image request")
     pix=bytearray()
     if mode=="elevation":
@@ -79,7 +79,7 @@ def image(field,n,size,mode,unit,spacing,lo,hi):
             sy=round(y*(n-1)/max(1,size-1))
             for x in range(size):
                 sx=round(x*(n-1)/max(1,size-1))
-                z=(field[sy*n+sx]-32768)*unit/128
+                z=(field[sy*n+sx]-32768)*unit/128+z_offset
                 pix.extend(ramp((z-lo)/max(hi-lo,1e-9),ELEVATION))
     else:
         # Max pooling, not sparse sampling: even a one-sample steep jump
@@ -243,13 +243,18 @@ class Terrain:
         self.bytes=(self.c*(self.q+1))**2*4
         require(self.bytes<=MAX_ATLAS and self.n<=2049,"Tile exceeds viewer budget")
         self.paths={}
+        self.z_offsets={}
+        self.placement_status=m.get("placement_status","regular_root_grid")
         for row in m["tiles"]:
             k=(row["x"],row["y"])
             p=path.parent/row["file"]
             require(type(k[0]) is int and type(k[1]) is int and self.min_x<=k[0]<self.min_x+self.w and self.min_y<=k[1]<self.min_y+self.h
                     and k not in self.paths and p.parent==path.parent and not p.is_symlink()
                     and p.suffix.lower()==".bgra" and p.stat().st_size==self.bytes,"Invalid atlas row")
+            z=row.get("z_offset_m",0)
+            require(type(z) in (int,float) and math.isfinite(z) and abs(z)<=1e6 and (self.sparse or z==0),"Invalid tile elevation offset")
             self.paths[k]=p
+            self.z_offsets[k]=z
         require(0<len(self.paths)<=self.w*self.h and (self.sparse or len(self.paths)==self.w*self.h),"Incomplete grid")
         a=json.loads(Path(audit).read_text())
         require(a["schema"]=="ai3d.heightfield-spatial-audit.v1" and a["sample_spacing_m"]==self.spacing
@@ -257,6 +262,7 @@ class Terrain:
         self.stats={(r["x"],r["y"]):r for r in a["tiles"]}
         require(len(a["tiles"])==len(self.paths) and self.stats.keys()==self.paths.keys(),
                 "Audit tile inventory mismatch")
+        require(all(r.get("z_offset_m",0)==self.z_offsets[k] for k,r in self.stats.items()),"Audit tile elevation offset mismatch")
         self.lo=min(r["min_m"] for r in self.stats.values())
         self.hi=max(r["max_m"] for r in self.stats.values())
         require(math.isfinite(self.lo) and math.isfinite(self.hi) and self.hi>=self.lo,"Invalid elevation range")
@@ -274,7 +280,7 @@ class Terrain:
                     "root_transforms":[{k:r.get(k) for k in ("path","relative_location_cm","relative_rotation_deg","relative_scale")} for r in roots],
                     "errors":level.get("errors",[])}
             require(self.metadata.keys()==self.paths.keys(),"Incomplete source metadata")
-        self.info={"width":self.w,"height":self.h,"min_x":self.min_x,"min_y":self.min_y,"sparse_grid":self.sparse,"samples":self.n,"spacing_m":self.spacing,
+        self.info={"width":self.w,"height":self.h,"min_x":self.min_x,"min_y":self.min_y,"sparse_grid":self.sparse,"placement_status":self.placement_status,"samples":self.n,"spacing_m":self.spacing,
             "min_m":self.lo,"max_m":self.hi,"tolerance_m":a["seam_tolerance_m"],
             "summary":a["summary"],"seams":a["seams"],
             "orientations":a["suspect_orientations"],"candidates":a["suspect_edge_candidates"],
@@ -293,10 +299,13 @@ class Terrain:
             self.cache=(k,decode(raw,self.c,self.q))
         return self.cache[1]
 
+    def z_offset(self,k):
+        return getattr(self,"z_offsets",{}).get(k,0)
+
     def mesh(self,k,step):
         axis,heights=mesh_samples(self.field(k),self.n,step)
         return {"tile":list(k),"axis":axis,"heights":heights,"height_unit_m":self.unit,
-                "sample_spacing_m":self.spacing,"step":step}
+                sample_spacing_m":self.spacing,"step":step,"z_offset_m":self.z_offset(k)}
 
     def slope(self,k,threshold,radius,strength):
         return slope_preview(self.field(k),self.n,self.unit,self.spacing,threshold,radius,strength)
@@ -312,11 +321,12 @@ class Terrain:
         a=edge_samples(self.field(k),self.n,side)
         b=edge_samples(self.field(neighbor),self.n,other)
         factor=self.unit/128
+        za,zb=self.z_offset(k),self.z_offset(neighbor)
+        differences=[abs((x-y)*factor+za-zb) for x,y in zip(a,b)]
         return {"tile":list(k),"neighbor":list(neighbor),"side":side,
-                "spacing_m":self.spacing,"a_m":[(v-32768)*factor for v in a],
-                "b_m":[(v-32768)*factor for v in b],
-                "max_abs_m":max(abs(x-y)*factor for x,y in zip(a,b)),
-                "mean_abs_m":sum(abs(x-y)*factor for x,y in zip(a,b))/len(a)}
+                "spacing_m":self.spacing,"a_m":[(v-32768)*factor+za for v in a],
+                "b_m":[(v-32768)*factor+zb for v in b],
+                "max_abs_m":max(differences),"mean_abs_m":sum(differences)/len(a)}
 
     def sample(self,k,x,y):
         require(0<=x<self.n and 0<=y<self.n,"Sample outside tile")
@@ -325,7 +335,7 @@ class Terrain:
         offsets=[(dx,dy) for dx,dy in ((-1,0),(1,0),(0,-1),(0,1))
                  if 0<=x+dx<self.n and 0<=y+dy<self.n]
         return {"tile":list(k),"sample":[x,y],"grid_m":[(k[0]*(self.n-1)+x)*self.spacing,
-                 (k[1]*(self.n-1)+y)*self.spacing],"encoded":v,"elevation_m":(v-32768)*self.unit/128,
+                 (k[1]*(self.n-1)+y)*self.spacing],"encoded":v,"elevation_m":(v-32768)*self.unit/128+self.z_offset(k),
                 "max_local_rise_run":max((abs(v-f[(y+dy)*self.n+x+dx])*self.unit/(128*self.spacing)
                                            for dx,dy in offsets),default=0)}
 
@@ -376,7 +386,7 @@ def serve(terrain,port,environment=None):
                     if url.path=="/tile":
                         size=terrain.n if one("resolution")=="native" else min(THUMB,terrain.n)
                         send(image(terrain.field(key),terrain.n,size,one("mode"),terrain.unit,
-                                   terrain.spacing,terrain.lo,terrain.hi),"image/png")
+                                   terrain.spacing,terrain.lo,terrain.hi,terrain.z_offset(key)),"image/png")
                     elif url.path=="/mesh":
                         send_json(terrain.mesh(key,int(one("step"))))
                     elif url.path=="/slope-preview":

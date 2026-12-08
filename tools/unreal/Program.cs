@@ -33,7 +33,7 @@ try
             double.Parse(args[6],System.Globalization.CultureInfo.InvariantCulture));
     if (args.Length == 1 && args[0] == "test-spatial-audit")
         return SpatialAudit.SelfTest();
-    if (args.Length > 0 && args[0] == "prepare-native-heightfields")
+    if (args.Length > 0 && (args[0] == "prepare-native-heightfields" || args[0] == "prepare-native-heightfields-coverage-preview"))
         return NativeHeightfieldAdapter.Run(args);
     if (args.Length == 2 && args[0] == "heightfield-fixture")
     {

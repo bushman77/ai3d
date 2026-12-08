@@ -126,3 +126,16 @@ class SparseTerrainTests(unittest.TestCase):
             self.assertEqual(t.sample((-1,0),0,0)["grid_m"],[-6,0])
             self.assertEqual(len(t.paths),2)
             with self.assertRaises(ValueError):t.field((0,0))
+
+
+class CoverageElevationTests(unittest.TestCase):
+    def test_profile_and_sample_use_local_root_offset(self):
+        t=Terrain.__new__(Terrain)
+        t.n=7;t.unit=1;t.spacing=1
+        t.paths={(0,0):None,(1,0):None}
+        t.z_offsets={(0,0):0,(1,0):-23.49}
+        f=decode(fixture(),2,3)
+        t.field=lambda k:f
+        self.assertAlmostEqual(t.sample((1,0),0,0)["elevation_m"],-23.49)
+        self.assertEqual(t.mesh((1,0),2)["z_offset_m"],-23.49)
+        self.assertAlmostEqual(t.profile((0,0),"east")["max_abs_m"],23.49+6/128)

@@ -836,7 +836,7 @@ class Terrain3D {
   if(n<2||n>257||d.heights.length!==n*n)throw Error("Invalid mesh response");
   const xyz=new Float32Array(n*n*3);let minZ=Infinity,maxZ=-Infinity;
   for(let y=0;y<n;y++)for(let x=0;x<n;x++){
-   const k=y*n+x;xyz[k*3]=d.tile[0]*this.tileSize+d.axis[x]*q;xyz[k*3+1]=d.tile[1]*this.tileSize+d.axis[y]*q;xyz[k*3+2]=(d.heights[k]-32768)*unit/128;minZ=Math.min(minZ,xyz[k*3+2]);maxZ=Math.max(maxZ,xyz[k*3+2]);
+   const k=y*n+x;xyz[k*3]=d.tile[0]*this.tileSize+d.axis[x]*q;xyz[k*3+1]=d.tile[1]*this.tileSize+d.axis[y]*q;xyz[k*3+2]=(d.heights[k]-32768)*unit/128+(d.z_offset_m||0);minZ=Math.min(minZ,xyz[k*3+2]);maxZ=Math.max(maxZ,xyz[k*3+2]);
   }
   const idx=new Uint32Array((n-1)*(n-1)*6);let j=0;
   for(let y=0;y<n-1;y++)for(let x=0;x<n-1;x++){

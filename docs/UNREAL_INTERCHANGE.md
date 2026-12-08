@@ -611,3 +611,16 @@ before publishing a sparse atlas manifest. It fails closed on incompatible data.
 Spatial audit and the viewer accept sparse signed coordinates, preserving holes
 and the original grid origin. Terrain normalization is disabled for sparse grids.
 Sparse manifests are not accepted by the existing rectangular EQG stitcher.
+
+## EQ-008C: explicitly unregistered geographic coverage preview
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- prepare-native-heightfields-coverage-preview /path/to/authorized/paks GAME_UE5_2 /path/to/sparse-heightmap-audit.json /new/preview-atlases --authorized
+
+The strict native adapter remains unchanged for normal commands. This opt-in
+preview permits root translation mismatches only for VistaTiles in sparse
+reports. Package XY is provisional; source root coordinates are recorded and
+local root Z relative to the original origin is retained, without inferring
+parent Z. All scale, component layout, reference and mip checks still apply.
+Spatial audit and viewer apply the per-tile Z offsets to samples, profiles,
+geometry and seam comparisons. The preview is explicitly unregistered and is
+not a source world placement or a valid input to the rectangular EQG compiler.
