@@ -685,3 +685,16 @@ single-object template chain ended and parser values equal standard defaults.
 Checks actor roots and parent links, rejects sockets, absolute flags, nonpositive
 scales and potential shear. Results are provisional assembly-local metres, not
 world registration or runtime activation. Test with `python3 -m unittest discover -s tests -p test_assembly_local.py`.
+
+## EQ-010C: assembly-local geometry preview
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- export-assembly-preview-meshes /path/to/authorized/paks GAME_UE5_2 /path/to/assembly-local.json 0 /new/mesh-library --authorized
+    python3 -m tools.unreal.assembly_render /path/to/assembly-local.json /path/to/mesh-library /new/preview.json --origin 0 0 0 --authorized
+
+Exports each distinct authorized conventional mesh once at the explicitly chosen
+LOD. Records failures in the library index; partial previews require explicit
+`--allow-partial`. Uses the existing viewer mesh, instance and JSON budgets.
+A single manual origin translates the assembly without changing internal
+placements. Terrain registration, materials, runtime variants and collision are
+not resolved. Load with terrain_viewer.py --environment, turn terrain off and
+focus the environment to examine the assembly in isolation.

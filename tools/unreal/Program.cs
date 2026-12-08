@@ -5,6 +5,8 @@ using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 
 try
 {
+    if (args.Length > 0 && args[0] == "export-assembly-preview-meshes")
+        return PreviewMeshExporter.RunAssemblyBatch(args);
     if (args.Length > 0 && args[0] == "export-preview-mesh")
         return PreviewMeshExporter.Run(args);
     if (args.Length == 1 && args[0] == "test-preview-mesh-exporter")

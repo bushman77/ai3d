@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using CUE4Parse.FileProvider;
 using CUE4Parse.MappingsProvider.Usmap;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
@@ -61,6 +62,12 @@ internal static class PreviewMeshExporter
         using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));
         if(args.Length==8)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[7]);
         provider.Initialize();provider.Mount();
+        Export(provider,objectPath,level,args[5]);
+        return 0;
+    }
+
+    private static void Export(DefaultFileProvider provider,string objectPath,int level,string outputPath)
+    {
         var mesh=provider.LoadPackageObject(objectPath) as UStaticMesh
             ??throw new InvalidDataException("Selected object is not a readable static mesh");
         if(mesh.GetPathName()!=objectPath)throw new InvalidDataException("Selected object path mismatch");
@@ -75,12 +82,56 @@ internal static class PreviewMeshExporter
         var indices=Sections(source,lod.Sections.Select(s=>((long)s.FirstIndex,(long)s.NumTriangles)),verts.Length);
         long declared=lod.Sections.Sum(s=>(long)s.NumTriangles);
         Console.WriteLine($"Source: {mesh.GetPathName()}; conventional LOD={level}; sections={lod.Sections.Length}; source section triangles={declared}; omitted repeated-index triangles={declared-indices.Length/3}");
-        Glb.Write(args[5],verts.Select(v=>new Vector3(v.X,v.Y,v.Z)).ToArray(),
+        Glb.Write(outputPath,verts.Select(v=>new Vector3(v.X,v.Y,v.Z)).ToArray(),
             attrs.Select(v=>new Vector3(v.Normal[2].X,v.Normal[2].Y,v.Normal[2].Z)).ToArray(),
             attrs.Select(v=>new Vector2(v.UV[0].U,v.UV[0].V)).ToArray(),indices);
         Console.WriteLine("Neutral geometry preview only; material sections merged, original local pivot retained.");
-        return 0;
     }
+
+    public static int RunAssemblyBatch(string[] args)
+    {
+        if(args.Length is not (7 or 8)||args[6]!="--authorized")
+            throw new ArgumentException("export-assembly-preview-meshes <authorized-paks> <EGame> <assembly-local.json> <lod-index> <new-directory> --authorized [mappings.usmap]");
+        if(!Directory.Exists(args[1]))throw new DirectoryNotFoundException(args[1]);
+        if(!Enum.TryParse<EGame>(args[2],out var game)||!Enum.IsDefined(game))throw new ArgumentException("Unknown engine profile");
+        if(!int.TryParse(args[4],out int level)||level<0||level>16)throw new ArgumentException("Invalid LOD index");
+        if(File.Exists(args[5])||Directory.Exists(args[5]))throw new ArgumentException("Expected new output directory");
+        if(args.Length==8&&!File.Exists(args[7]))throw new FileNotFoundException("Mappings missing",args[7]);
+        using var input=JsonDocument.Parse(File.ReadAllText(args[3]));
+        var report=input.RootElement;
+        if(report.GetProperty("schema").GetString()!="ai3d.assembly-local-preview.v1")
+            throw new InvalidDataException("Expected assembly-local preview");
+        var paths=report.GetProperty("placements").EnumerateArray()
+            .Select(r=>ValidateObjectPath(r.GetProperty("mesh_path").GetString()??""))
+            .Distinct(StringComparer.Ordinal).OrderBy(p=>p,StringComparer.Ordinal).ToArray();
+        if(paths.Length is <1 or >128)throw new InvalidDataException("Expected 1–128 distinct mesh references");
+        using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));
+        if(args.Length==8)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[7]);
+        provider.Initialize();provider.Mount();
+        Directory.CreateDirectory(args[5]);
+        int n=0,ok=0;
+        var records=new List<object>();
+        foreach(var path in paths)
+        {
+            string file=$"mesh_{++n:D4}.glb";
+            string outputPath=Path.Combine(args[5],file);
+            string status;
+            string? error=null;
+            try{Export(provider,path,level,outputPath);status="exported";ok++;}
+            catch(Exception ex){status="unavailable";error=ex.GetType().Name+": "+ex.Message;
+                if(File.Exists(outputPath))File.Delete(outputPath);}
+            records.Add(new{mesh_path=path,file,status,error});
+            Console.WriteLine($"[{n}/{paths.Length}] {status}: {path}");
+        }
+        var index=new{schema="ai3d.assembly-preview-mesh-library.v1",engine=game.ToString(),
+            source_package=report.GetProperty("package").GetString(),lod=level,
+            unique_meshes=paths.Length,exported=ok,unavailable=paths.Length-ok,records};
+        using(var output=new FileStream(Path.Combine(args[5],"index.json"),FileMode.CreateNew,FileAccess.Write))
+            JsonSerializer.Serialize(output,index,new JsonSerializerOptions{WriteIndented=true});
+        Console.WriteLine($"Unique meshes exported: {ok}/{paths.Length}");
+        return ok==paths.Length?0:3;
+    }
+
     public static int SelfTest()
     {
         uint[] source=[0,1,2,0,2,3,0,0,1];
