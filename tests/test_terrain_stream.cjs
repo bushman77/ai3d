@@ -14,3 +14,12 @@ test("resident triangle budget",()=>{
  const index={cells:[{x:0,y:0,pages:Object.keys(pages)}],pages};
  assert.equal(stream.plan(index,[500,500],100,1016,false).length,3);
 });
+
+test("block landscape pages have independent budget and ignore vertical distance",()=>{
+ const pages={rock:{draw_triangles:1,placements:1,meshes:1},land:{candidate:true,block_landscape:true,draw_triangles:100,placements:4,meshes:4}};
+ const index={cells:[{x:0,y:0,pages:["rock","land"]}],pages};
+ const spatial={bin_m:128,broad:[],bins:{"0,0":["rock","land"]},pages:{rock:{lo:[0,0,0],hi:[10,10,10]},land:{lo:[0,0,500],hi:[10,10,600]}}};
+ assert.deepEqual(Array.from(stream.spatialPlan(index,spatial,[5,5,0],50,true)),["rock"]);
+ assert.deepEqual(Array.from(stream.landscapePlan(index,spatial,[5,5,0],50)),["land"]);
+ assert.deepEqual(Array.from(stream.landscapePlan(index,spatial,[100,100,0],50)),[]);
+});

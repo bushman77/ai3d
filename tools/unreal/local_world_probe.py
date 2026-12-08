@@ -113,7 +113,7 @@ class LocalProbe:
         for i in ids:
             m=self.pages.index["pages"][i];r=self.by_page.get(i,{})
             results.append(dict(id=i,root_cell=self.page_cells.get(i),candidate=bool(m.get("candidate")),
-                label=m.get("label",i),placements=m["placements"],draw_triangles=m["draw_triangles"],
+                label=m.get("label",i),block_landscape=bool(m.get("block_landscape")),placements=m["placements"],draw_triangles=m["draw_triangles"],
                 bounds_m=self.spatial["pages"][i],distance_m=distance(self.spatial["pages"][i],pos),
                 package=r.get("package"),actor=r.get("actor")))
         # Root-distance inventory is separate from mesh-bounds associations.
