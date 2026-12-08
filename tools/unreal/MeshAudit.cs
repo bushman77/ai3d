@@ -53,7 +53,7 @@ internal static class MeshAudit
             lo,hi,error,buffers,footprint,issues.ToArray());
     }
 
-    private static (string Path,int X,int Y)[] ReadGrid(JsonElement grid,EGame game,out double spacing)
+    internal static (string Path,int X,int Y)[] ReadGrid(JsonElement grid,EGame game,out double spacing)
     {
         if(grid.GetProperty("schema").GetString()!="ai3d.unreal-grid-inspection.v1"||
            grid.GetProperty("engine").GetString()!=game.ToString()||

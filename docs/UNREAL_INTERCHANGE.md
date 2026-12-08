@@ -121,3 +121,20 @@ transforms. No source mesh data is written beyond aggregate diagnostics.
 Exit 3 means one or more meshes need review; report retained. A matching local
 .usmap may be supplied as the last argument. No automatic assembly manifest is
 emitted until placement and authorization are established.
+
+## EQ-004D: sampled surface topology audit
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- test-topology-audit
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- audit-grid-topology /path/to/paks GAME_UE5_2 /path/to/grid.json /new/path/topology.json
+
+Consumes EQ-004B metadata; loads mesh positions/indices in memory only. Counts
+raw and 0.1 cm rounded XYZ-bin edge incidence, non-manifold edges, collapsed
+triangles after quantization and zero projected area triangles. Samples each
+nominal tile on a 64x64 cell-center grid for coverage, strict triangle interior
+overlap and multiple elevations (1 cm threshold). Samples each adjacent pair
+at 128 points on the exact nominal boundary, comparing elevations where both
+surfaces have a unique height within tolerance. Identity rotation/scale and
+no additional offsets are hypothetical, not verified. No exact area, hole
+intent, continuous seam validation, repair, welding or asset export is claimed.
+Exit 3 means incomplete or sampled checks require review; JSON is retained.
+Optional matching local .usmap is accepted. Use authorized sources only.
