@@ -84,3 +84,22 @@ failed package inspection, but a diagnostic JSON may still be written.
 Existing output is not replaced. A complete export pass does not prove schema
 coverage or world placement. Unversioned properties may require matching mappings.
 Use only assets you are authorized to inspect or convert; no archive key submission.
+
+## EQ-004B: batch level grid metadata inspection
+
+    dotnet build tools/unreal/UnrealInterchange.csproj
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- test-grid-inspector
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- inspect-grid /path/to/paks GAME_UE5_2 'full/indexed/tile_x{x}_y{y}.umap' 8 8 0 0 10000 /new/path/grid.json
+
+Arguments after pattern are width, height, expected X/Y origin in cm, expected
+positive spacing in cm, new report path, and optionally a matching local
+.usmap. The expected Z is zero. Archives are mounted once. Each level is
+inspected using EQ-004A and the full report is retained in the consolidated
+JSON. Expected coordinates are checked to 0.1 cm (1 mm). Requires exactly
+one static mesh component linked to its actor root; flags repeated mesh
+references for review, unresolved or nonidentity serialized rotations/scales,
+attachment/template evidence, and incomplete level inspection. Absent
+rotation/scale are counted separately, not treated as proven identity.
+Status serialized_grid_consistent is NOT proof of world-space placement.
+Exit 3 indicates review required; report is retained. No meshes extracted.
+The self-test checks synthetic metadata without mounting game containers.

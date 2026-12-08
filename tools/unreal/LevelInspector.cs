@@ -57,6 +57,18 @@ internal static class LevelInspector
         if(args.Length==6) provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[5]);
         provider.Initialize();
         provider.Mount();
+        var result=Inspect(provider,game,args[3],args.Length==6);
+        var options=new JsonSerializerOptions { WriteIndented=true };
+        using(var output=new FileStream(args[4],FileMode.CreateNew,FileAccess.Write))
+            JsonSerializer.Serialize(output,result.Report,options);
+        Console.WriteLine(JsonSerializer.Serialize(result.Summary,options));
+        Console.WriteLine($"Report: {args[4]}");
+        return result.Status=="serialized_metadata_read" ? 0 : 3;
+    }
+
+    internal static (object Report, object Summary, string Status) Inspect(
+        DefaultFileProvider provider,EGame game,string path,bool mappingsSupplied)
+    {
         var records=new List<Dictionary<string,object?>>();
         var errors=new List<object>();
         var types=new Dictionary<string,int>();
@@ -64,7 +76,7 @@ internal static class LevelInspector
         string? flags=null, packageError=null;
         try
         {
-            var package=provider.LoadPackage(args[3]);
+            var package=provider.LoadPackage(path);
             flags=package.Summary.PackageFlags.ToString();
             count=package.ExportsLazy.Length;
             for(int i=0;i<count;i++)
@@ -141,8 +153,8 @@ internal static class LevelInspector
         var status=packageError!=null ? "package_failed" :
             errors.Count>0 || worlds==0 || levels==0 ? "partial" : "serialized_metadata_read";
         var summary=new {
-            status, package=args[3], engine=game.ToString(), package_flags=flags,
-            mappings_supplied=args.Length==6, mounted_containers=provider.MountedVfs.Count,
+            status, package=path, engine=game.ToString(), package_flags=flags,
+            mappings_supplied=mappingsSupplied, mounted_containers=provider.MountedVfs.Count,
             exports=count, exports_loaded=loaded, world_exports=worlds, level_exports=levels,
             scene_component_candidates=components, static_mesh_component_candidates=meshComponents,
             streaming_candidates=streaming, export_errors=errors.Count, package_error=packageError
@@ -159,11 +171,6 @@ internal static class LevelInspector
             },
             export_types=types, records, errors
         };
-        var options=new JsonSerializerOptions { WriteIndented=true };
-        using(var output=new FileStream(args[4],FileMode.CreateNew,FileAccess.Write))
-            JsonSerializer.Serialize(output,report,options);
-        Console.WriteLine(JsonSerializer.Serialize(summary,options));
-        Console.WriteLine($"Report: {args[4]}");
-        return status=="serialized_metadata_read" ? 0 : 3;
+        return (report,summary,status);
     }
 }
