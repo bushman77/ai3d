@@ -453,3 +453,32 @@ Output is under outputs/architecture/game_packs/ and stays local. LOD distance
 is a suggested 100 m, not a game setting. Collision metadata is copied unchanged
 and incomplete. No server layout changes, terrain deformation, asset installer
 or runtime renderer changes are made; align these with the game separately.
+
+
+### Sealed Continental Gateway family
+
+The six sealed blueprints preserve the original interactive parts and add
+continuous roof perimeter trim, opaque wall backing and small glass perimeter
+trim. Solid vendor wall bays with decorative apertures (including the freight
+depot's non-animated secondary portal) are now backed; the original animated
+entrance leaves and glass panes are unchanged. These are architectural infill
+parts, not a guarantee of watertight geometry. Inspect the actual exported
+models for remaining gaps and door travel clearance.
+
+    python3 -m unittest tests.test_architecture_sealed -v
+    python3 -m ai3d architecture family \
+      --kit outputs/architecture/industrial_outpost \
+      --family examples/architecture/continental_gateway_sealed_family.json \
+      --name continental_gateway_v3
+    python3 -m ai3d architecture settlement \
+      --family outputs/architecture/families/continental_gateway_v3 \
+      --layout examples/architecture/continental_gateway_scene.json \
+      --name continental_gateway_scene_v2 --scene
+    python3 -m ai3d architecture game-pack \
+      --settlement outputs/architecture/settlements/continental_gateway_scene_v2 \
+      --name continental_gateway_game_v2
+
+The earlier family and game pack are untouched. Regenerate the server's
+automatic-door collision layout from the new game pack before switching
+the native client. No purchased asset files are committed. Geometry and
+Blender export require local verification.
