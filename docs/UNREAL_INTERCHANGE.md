@@ -103,3 +103,21 @@ rotation/scale are counted separately, not treated as proven identity.
 Status serialized_grid_consistent is NOT proof of world-space placement.
 Exit 3 indicates review required; report is retained. No meshes extracted.
 The self-test checks synthetic metadata without mounting game containers.
+
+## EQ-004C: aggregate geometry compatibility audit
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- test-mesh-audit
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- audit-grid-meshes /path/to/paks GAME_UE5_2 /path/to/grid.json /new/path/mesh_audit.json
+
+Consumes a consistent EQ-004B report, mounts once, resolves each static mesh
+object reference and examines the first conventional non-skipped LOD (same
+selection as the GLB exporter). Reports vertex/index/triangle counts, invalid
+indices, zero/nonfinite normals, nonfinite positions and UV0, degenerate
+triangles and the one-complete-section requirement. Local XY bounds are
+compared against [0,spacing] in both axes, with 0.1 cm tolerance. A footprint
+mismatch is a review finding, not necessarily corrupt geometry. AABB agreement
+alone does not establish interior coverage, seam compatibility or actual world
+transforms. No source mesh data is written beyond aggregate diagnostics.
+Exit 3 means one or more meshes need review; report retained. A matching local
+.usmap may be supplied as the last argument. No automatic assembly manifest is
+emitted until placement and authorization are established.
