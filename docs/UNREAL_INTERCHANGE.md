@@ -538,3 +538,26 @@ scale:[sx,sy,sz]}]. Coordinates are rebased viewer metres, not Unreal
 absolute coordinates or glTF axes. Only explicit placements are accepted;
 GLB conversion, source assembly transforms, collision and materials remain
 separate future tasks. The renderer uses indexed instanced draw calls.
+
+## EQ-007F: authorized static geometry import
+
+Use export-preview-mesh with an explicit authorized static mesh object
+and conventional LOD index. It merges validated non-overlapping material
+section triangle ranges into a neutral geometry GLB, retaining the local
+pivot and rejecting unavailable LODs or invalid buffers. It does not
+decode Nanite-only data or materials. The Python preview importer accepts
+the strict AI3D static-interchange GLB layout (not arbitrary glTF scenes).
+Choose axes explicitly: ai3d-unreal reverses the exporter Y/Z swap; gltf
+converts right-handed Y-up to Z-up. Neither resolves source world placement.
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- test-preview-mesh-exporter
+    python3 -m unittest discover -s tests -p test_environment_glb.py
+    python3 -m tools.unreal.environment_glb model.glb preview.json --axes ai3d-unreal --position 1000 1000 20 --authorized
+
+Alternatively supply --anchor-sample with a local viewer /sample JSON to
+ground the local mesh minimum Z at a manually selected terrain point,
+or --placements with a list of explicit position_m, rotation_xyzw and scale
+records. Start the viewer with --environment preview.json and click
+"Load supplied environment". "Focus environment" frames the imported mesh.
+Manual or user-supplied placement is not a verified source arrangement.
+No source assets are included.

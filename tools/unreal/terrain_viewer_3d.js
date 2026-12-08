@@ -413,6 +413,7 @@ class Terrain3D {
   this.el("environmentVisible").onchange=()=>this.draw();
   this.el("fixture3d").onclick=()=>this.makeFixture();
   this.el("environmentLoad").onclick=()=>this.loadEnvironment();
+  this.el("environmentFocus").onclick=()=>this.focusEnvironment();
   this.el("environmentClear").onclick=()=>{this.environmentGeneration++;this.clearEnvironment();this.el("environmentStatus").textContent="No environmental layer loaded.";this.draw();};
   this.el("reset3d").onclick=()=>{this.reset();this.draw();};
   this.el("full3d").onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else this.el("scene3d").requestFullscreen().catch(e=>this.status(String(e)));};
@@ -703,7 +704,7 @@ class Terrain3D {
  }
  clearEnvironment(){
   const gl=this.gl;for(const g of this.environmentGroups){gl.deleteBuffer(g.vbo);gl.deleteBuffer(g.ibo);gl.deleteBuffer(g.instances);}
-  this.environmentGroups=[];this.environmentLabel="";
+  this.environmentGroups=[];this.environmentLabel="";this.environmentFocus=null;
  }
  installEnvironment(data,label){
   TerrainEnvironment.validate(data);
@@ -719,6 +720,28 @@ class Terrain3D {
    this.environmentGroups.push({vbo,ibo,instances,count:m.indices.length,placements:placements.length,color:m.color});
   }
   this.environmentLabel=label;
+  this.environmentFocus=null;
+  if(data.placements.length){
+   // Transform all eight local AABB corners for each instance. Conservative
+   // bounds are sufficient for camera framing, not collision.
+   const boxes=new Map();
+   for(const m of data.meshes){
+    const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
+    for(let i=0;i<m.positions.length;i++) {const a=i%3;lo[a]=Math.min(lo[a],m.positions[i]);hi[a]=Math.max(hi[a],m.positions[i]);}
+    boxes.set(m.id,[lo,hi]);
+   }
+   const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
+   for(const p of data.placements){
+    const box=boxes.get(p.mesh),[x,y,z,w]=p.rotation_xyzw;
+    for(let i=0;i<8;i++){
+     const v=[0,1,2].map(a=>box[(i>>a)&1][a]*p.scale[a]);
+     const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+     const q=[x,y,z],t=cross(q,v),u=cross(q,t.map((n,j)=>n+w*v[j]));
+     for(let a=0;a<3;a++){const n=v[a]+2*u[a]+p.position_m[a];lo[a]=Math.min(lo[a],n);hi[a]=Math.max(hi[a],n);}
+    }
+   }
+   this.environmentFocus={lo,hi};
+  }
   this.el("environmentVisible").checked=true;
   this.el("environmentStatus").textContent=label+" · "+this.environmentGroups.length+" unique meshes · "+data.placements.length+" placements · fixed source coordinates";
   this.draw();
@@ -747,8 +770,19 @@ class Terrain3D {
    const data=await this.json("/environment");
    if(gen!==this.environmentGeneration||this.lost)return;
    if(!data)throw Error("Restart viewer with --environment path/to/authorized-preview.json");
-   this.installEnvironment(data,"User-supplied environmental preview");
+   const label=data.placement_status==="manual_grounded_preview_not_source_placement"?
+     "IMPORTED MESH · manual preview, not source placement":"Imported mesh · user-supplied placement (unverified)";
+   this.installEnvironment(data,label);
+   this.focusEnvironment();
   }catch(e){if(gen===this.environmentGeneration)this.el("environmentStatus").textContent=String(e);}
+ }
+ focusEnvironment(){
+  if(!this.environmentFocus)return;
+  const {lo,hi}=this.environmentFocus,ex=Number(this.el("height3d").value);
+  this.center=lo.map((v,i)=>(v+hi[i])/2);this.pan=[0,0];
+  const span=Math.max(20,Math.hypot(hi[0]-lo[0],hi[1]-lo[1],(hi[2]-lo[2])*ex));
+  this.zoom=Math.max(.2,Math.min(60,this.extent*.95/span));
+  this.draw();
  }
  drawEnvironment(){
   if(!this.el("environmentVisible").checked||!this.environmentGroups.length)return;
