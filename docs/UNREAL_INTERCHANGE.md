@@ -251,3 +251,16 @@ The default remains 180 seconds; a timeout reports the final captured
 compiler output and does not publish a partial archive. Retrying export
 recreates OBJ sources but does not rebuild the native terrain or Blender scene.
 A longer timeout is not a guarantee of compiler scalability.
+
+### Native checkerboard EQG writer
+
+Pass `--native-compiler` to `ai3d eqemu export --checkerboard` or
+`ai3d eqemu generate` to bypass EQGZI/Wine. The writer reads the strict
+AI3D OBJ dialect with compact numeric arrays, emits EQGT v2 and EQGZ,
+and uses the existing PFS packer and archive round-trip validator.
+Face corners remain separate, no geometry simplification. The single
+checkerboard material, shader, flags and PNG are explicit; other material
+modes remain on EQGZI. Supports optional white vertex lighting. Binary
+layouts checked against xackery/eqgzi v1.9.3 src/geo.h, src/ter.h,
+src/util.cpp and src/zon.h. EQ Sage and game-client compatibility need
+runtime verification. Test with `python3 -m unittest discover -s tests -p test_eqemu_native.py`.

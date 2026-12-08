@@ -41,6 +41,7 @@ def main(argv=None):
     light.add_argument("--zone", required=True)
     light.add_argument("--output", required=True, type=Path)
     for command in (generate, export):
+        command.add_argument("--native-compiler", action="store_true", help="Write single-material checkerboard EQG directly without EQGZI/Wine")
         command.add_argument("--compiler-timeout", type=int, default=180, metavar="SECONDS", help="EQGZI timeout (1-86400 seconds; default 180)")
         command.add_argument("--white-lighting", action="store_true", help="Add EQGZ v2 white vertex lighting for EQ Sage preview")
     inspect = sub.add_parser("inspect", help="Validate and list PFS archive entries")
@@ -58,6 +59,8 @@ def main(argv=None):
             return 0
         if not 1 <= options.compiler_timeout <= 86400:
             raise ValueError("Compiler timeout must be 1 to 86400 seconds")
+        if options.native_compiler and options.command == "export" and options.materials:
+            raise ValueError("Native compiler supports checkerboard only")
         zone = zone_name(options.zone)
         root = options.output_root.expanduser().resolve()
         root.mkdir(parents=True, exist_ok=True)
@@ -78,12 +81,18 @@ def main(argv=None):
                           "length_eq_units": options.length, "triangles": 2}
             report["status"] = "source_only"
             if not options.source_only:
-                info = compile_zone(source, stage / f"{zone}.eqg", zone,
-                                    options.compiler, options.wine,
-                                    required_textures=report.get("textures", ["terrain.png"]),
-                                    expected_triangles=report["triangles"],
-                                    expected_materials=report.get("material_count", 1),
-                                    white_lighting=options.white_lighting, timeout=options.compiler_timeout)
+                if options.native_compiler:
+                    from .native import compile_native
+                    info = compile_native(source, stage / f"{zone}.eqg", zone,
+                                          expected_triangles=report["triangles"],
+                                          white_lighting=options.white_lighting)
+                else:
+                    info = compile_zone(source, stage / f"{zone}.eqg", zone,
+                                        options.compiler, options.wine,
+                                        required_textures=report.get("textures", ["terrain.png"]),
+                                        expected_triangles=report["triangles"],
+                                        expected_materials=report.get("material_count", 1),
+                                        white_lighting=options.white_lighting, timeout=options.compiler_timeout)
                 info["archive"] = f"{zone}.eqg"
                 report.update(status="archive_validated", archive=info)
             (stage / "report.json").write_text(json.dumps(report, indent=2) + "\n")
