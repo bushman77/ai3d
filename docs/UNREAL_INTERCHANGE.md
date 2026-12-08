@@ -856,3 +856,7 @@ Rerun `audit-block-heightmaps` to a new report path. Each block-local component 
 `decode-block-visibility <authorized-paks> <EGame> <block-heightmap-audit.json> <new-report.json> --authorized [mappings.usmap]`
 
 Reads only exact DataLayer allocations with existing BGRA8 checks. Two-subsection masks require the serialized UV stride to match the stored subsection dimension, and duplicate mask edges must agree before collapse. Output retains exact component path and section base, not atlas-derived world cells. The original world-grid decoder remains single-subsection only. No triangle omission, world registration, threshold verification or cross-component mask seam verification is performed. A failed mask is reported rather than substituted.
+
+## EQ-016A: provisional block landscape registration plan
+
+Run `python3 -m tools.unreal.block_landscape_registration --audit SEAMS.json --visibility MASKS.json --scene SCENE.json --focus X Y --radius 512 --output NEW.json --authorized`. Matches exact package dependencies, validates component/root transforms and mask identities, calculates conservative bounds in the existing provisional viewer coordinates. Incomplete templates withheld entirely; nonprimary links are separate candidates. No geometry exported or rendered, no runtime activation resolved.
