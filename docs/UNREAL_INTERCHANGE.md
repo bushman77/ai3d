@@ -722,3 +722,16 @@ chain can supply inherited values; missing transform/parent fields require
 matching parser defaults. Missing absolute flags remain provisional standard
 defaults; attached or socket roots are rejected. Streaming and activation are
 still unverified. No geometry re-export is needed.
+
+## EQ-011A: batch component provenance and assembly composition
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- inspect-world-component-sources /path/to/authorized/paks GAME_UE5_2 /path/to/assemblies /new/sources --authorized
+    python3 -m tools.unreal.assembly_local_batch /path/to/assemblies /path/to/sources /path/to/instances /new/local --allow-parser-defaults --authorized
+
+Processes mesh-bearing base, visual and unclassified candidate packages separately.
+Packages exclusively classified as collision or LOD remain indexed but are not
+composed here. Reuses decoded local instance buffers; ordinary static components
+can be composed without an instance buffer. Completed template chains may supply
+inherited local fields; parent remapping, sockets, nonpositive scales and shear
+remain review cases. Outputs per-package reports and deduplicated mesh references,
+not an active world scene. Unclassified variants are never automatically activated.

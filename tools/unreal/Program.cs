@@ -15,6 +15,8 @@ try
         return AssemblyInstanceInspector.SelfTest();
     if (args.Length > 0 && args[0] == "inspect-world-root-sources")
         return ComponentTransformSources.RunWorldRoots(args);
+    if (args.Length > 0 && args[0] == "inspect-world-component-sources")
+        return ComponentTransformSources.RunBatch(args);
     if (args.Length > 0 && args[0] == "inspect-component-transform-sources")
         return ComponentTransformSources.Run(args);
     if (args.Length > 0 && args[0] == "inspect-world-instances")

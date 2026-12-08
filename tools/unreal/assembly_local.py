@@ -40,7 +40,7 @@ def compose(parent,child):
     v=rotate(q,[a*b for a,b in zip(s,t)])
     return ([a+b for a,b in zip(p,v)],unit(mul(q,r)),[a*b for a,b in zip(s,u)])
 
-def resolve(assembly,sources,instances):
+def resolve(assembly,sources,instances,*,allow_static=False,allow_templates=False):
     if assembly.get("schema")!="ai3d.unreal-assembly-inspection.v1" or sources.get("schema")!="ai3d.unreal-component-transform-sources.v1" or instances.get("schema")!="ai3d.unreal-assembly-instance-inspection.v1":
         raise ValueError("input_schema_mismatch")
     deps=[d for d in assembly["dependencies"] if d["role"]=="visual" and d["indexed_matches"]==[sources["package"]]]
@@ -51,6 +51,7 @@ def resolve(assembly,sources,instances):
     components={r["path"]:r for r in sources["records"]}
     if len(components)!=len(sources["records"]):raise ValueError("duplicate_component")
     roots={r["path"]:(r.get("root_component") or {}).get("value") or {} for r in rows if "root_component" in r}
+    kinds={r["path"]:r.get("mesh_kind") for r in rows}
     buffers={r["component_path"]:r for r in instances["records"] if r.get("package")==sources["package"] and "component_path" in r}
     memo={}
     def component(path,seen):
@@ -58,7 +59,7 @@ def resolve(assembly,sources,instances):
         if path in seen or len(seen)>=64:raise ValueError("attachment_cycle_or_depth")
         row=components.get(path)
         if row is None:raise ValueError("attachment_parent_missing")
-        if row["template_status"]!="template_chain_ended" or len(row["source_chain"])!=1:
+        if row["template_status"]!="template_chain_ended" or (len(row["source_chain"])!=1 and not allow_templates):
             raise ValueError("template_inheritance_requires_review")
         fields=row["first_serialized_properties"]
         parser=row.get("parser_fields") or {}
@@ -71,7 +72,8 @@ def resolve(assembly,sources,instances):
         local=[]
         for key,pk in (("RelativeLocation","translation_cm"),("RelativeRotation","rotation_deg"),("RelativeScale3D","scale")):
             v=value(key,defaults[key])
-            if parser.get(pk)!=v:raise ValueError("parser_value_mismatch_"+key)
+            inherited=fields.get(key,{}).get("depth",0)>0
+            if parser.get(pk)!=v and not (allow_templates and inherited):raise ValueError("parser_value_mismatch_"+key)
             local.append(v)
         t,r,s=local
         s=vec(s,3)
@@ -94,18 +96,26 @@ def resolve(assembly,sources,instances):
         path=audit["component_path"]
         try:
             buf=buffers.get(path)
-            if buf is None or buf.get("status")!="decoded_local_instances" or not audit.get("mesh_path"):
-                raise ValueError("instance_buffer_or_mesh_unresolved")
-            if buf["mesh_path"]!=audit["mesh_path"]:raise ValueError("mesh_identity_mismatch")
+            if not audit.get("mesh_path"):raise ValueError("mesh_reference_unresolved")
             x=component(path,set())
+            if kinds.get(path) in ("ism","hism","foliage") or not allow_static:
+                if buf is None or buf.get("status")!="decoded_local_instances":
+                    raise ValueError("instance_buffer_unresolved")
+                if buf["mesh_path"]!=audit["mesh_path"]:raise ValueError("mesh_identity_mismatch")
+                items=buf["instances"];expected=buf["instance_count"]
+            elif kinds.get(path) in ("static","static_mesh","static_mesh_candidate","smc") and buf is None:
+                # Ordinary static mesh component has one mesh at its component transform.
+                items=[dict(translation_cm=[0,0,0],rotation_xyzw=[0,0,0,1],scale=[1,1,1])]
+                expected=1
+            else:raise ValueError("unsupported_mesh_component_kind")
             batch=[]
-            for i,r in enumerate(buf["instances"]):
+            for i,r in enumerate(items):
                 s=vec(r["scale"],3)
                 if min(s)<=0:raise ValueError("nonpositive_instance_scale")
                 t,q,s=compose(x,(vec(r["translation_cm"],3),unit(r["rotation_xyzw"]),s))
                 batch.append(dict(mesh_path=audit["mesh_path"],component_path=path,instance_index=i,
                                   position_m=[v/100 for v in t],rotation_xyzw=q,scale=s))
-            if len(batch)!=buf["instance_count"]:raise ValueError("instance_count_mismatch")
+            if len(batch)!=expected:raise ValueError("instance_count_mismatch")
             placements.extend(batch);resolved+=1
         except (ValueError,KeyError,TypeError) as e:
             issues[str(e)]+=1

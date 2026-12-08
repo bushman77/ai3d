@@ -154,7 +154,12 @@ internal static class ComponentTransformSources
         using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));
         if(args.Length==7)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[6]);
         provider.Initialize();provider.Mount();
-        var package=provider.LoadPackage(args[3]);
+        return InspectLevel(provider,game,args[3],args[4]).Errors>0?3:0;
+    }
+
+    private static (int Components,int Errors) InspectLevel(DefaultFileProvider provider,EGame game,string path,string outputPath)
+    {
+        var package=provider.LoadPackage(path);
         var records=new List<object>();
         var errors=new List<object>();
         for(int i=0;i<package.ExportsLazy.Length;i++)
@@ -169,16 +174,71 @@ internal static class ComponentTransformSources
             catch(Exception ex){errors.Add(new{export_index=i+1,error=ex.GetType().Name,message=ex.Message});}
         }
         var summary=new{components=records.Count,export_errors=errors.Count,placement_resolved=false};
-        var result=new{schema="ai3d.unreal-component-transform-sources.v1",engine=game.ToString(),package=args[3],
+        var result=new{schema="ai3d.unreal-component-transform-sources.v1",engine=game.ToString(),package=path,
             summary,records,errors,caveats=new[]{
                 "First serialized values are provenance candidates, not verified effective runtime values.",
                 "Missing properties are not substituted with identity. Parser fields are recorded separately.",
                 "Template attachment references may need instance remapping. Socket and absolute-transform semantics are unresolved.",
                 "No geometry export or world placement."}};
         var options=new JsonSerializerOptions{WriteIndented=true};
-        using(var output=new FileStream(args[4],FileMode.CreateNew,FileAccess.Write))
+        using(var output=new FileStream(outputPath,FileMode.CreateNew,FileAccess.Write))
             JsonSerializer.Serialize(output,result,options);
         Console.WriteLine(JsonSerializer.Serialize(summary,options));
-        return errors.Count>0?3:0;
+        return (records.Count,errors.Count);
+    }
+
+    public static int RunBatch(string[] args)
+    {
+        if(args.Length is not (6 or 7)||args[5]!="--authorized")
+            throw new ArgumentException("inspect-world-component-sources <authorized-paks> <EGame> <assembly-directory> <new-directory> --authorized [mappings.usmap]");
+        if(!Directory.Exists(args[1]))throw new DirectoryNotFoundException(args[1]);
+        if(!Enum.TryParse<EGame>(args[2],out var game)||!Enum.IsDefined(game))throw new ArgumentException("Unknown engine profile");
+        if(Directory.Exists(args[4])||File.Exists(args[4]))throw new ArgumentException("Expected new directory");
+        if(args.Length==7&&!File.Exists(args[6]))throw new FileNotFoundException("Mappings missing",args[6]);
+        using var input=JsonDocument.Parse(File.ReadAllText(Path.Combine(args[3],"index.json")));
+        var index=input.RootElement;
+        if(index.GetProperty("schema").GetString()!="ai3d.unreal-assembly-batch.v1"||
+            index.GetProperty("engine").GetString()!=game.ToString())throw new InvalidDataException("Assembly index mismatch");
+        using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));
+        if(args.Length==7)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[6]);
+        provider.Initialize();provider.Mount();
+        Directory.CreateDirectory(args[4]);
+        var records=new List<object>();
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        int done=0,skipped=0,review=0,components=0,n=0;
+        foreach(var entry in index.GetProperty("packages").EnumerateArray())
+        {
+            string path=entry.GetProperty("package").GetString()!;
+            var roles=entry.GetProperty("roles").EnumerateArray().Select(r=>r.GetString()).ToArray();
+            if(!seen.Add(path))throw new InvalidDataException("Duplicate package");
+            string status;string? file=null,error=null;int count=0;
+            n++;
+            if(entry.GetProperty("mesh_components").GetInt32()==0||
+                !roles.Any(r=>r is "base" or "visual" or "unclassified"))
+            {status="skipped_no_primary_candidate_geometry";skipped++;}
+            else
+            {
+                try
+                {
+                    if(entry.GetProperty("status").GetString()!="serialized_metadata_read")
+                        throw new InvalidDataException("Incomplete assembly metadata");
+                    string name=$"sources_{n:D4}.json";
+                    var result=InspectLevel(provider,game,path,Path.Combine(args[4],name));
+                    file=name;count=result.Components;components+=count;
+                    status=result.Errors==0?"read":"review_required";
+                    if(result.Errors==0)done++;else review++;
+                }
+                catch(Exception ex){status="failed";error=ex.GetType().Name+": "+ex.Message;review++;}
+            }
+            records.Add(new{package=path,roles,file,status,error,components=count});
+            Console.WriteLine($"[{n}] {status} components={count}: {path}");
+        }
+        var summary=new{packages=n,read_packages=done,skipped_packages=skipped,review_packages=review,
+            components,placement_resolved=false};
+        using(var stream=new FileStream(Path.Combine(args[4],"index.json"),FileMode.CreateNew,FileAccess.Write))
+            JsonSerializer.Serialize(stream,new{schema="ai3d.unreal-world-component-sources.v1",engine=game.ToString(),summary,records},
+                new JsonSerializerOptions{WriteIndented=true});
+        Console.WriteLine(JsonSerializer.Serialize(summary,new JsonSerializerOptions{WriteIndented=true}));
+        return review>0?3:0;
     }
 }
