@@ -56,7 +56,7 @@ def field_context(report,field):
         d=pick(fields,part)
     return dict(value=d,context=context)
 
-def build(audit_path,scene_path,local_dir,definitions_dir,primary_dir,output):
+def build(audit_path,scene_path,local_dir,definitions_dir,primary_dir,output,facilities=False):
     rows=select(load(audit_path));scene=load(scene_path)
     local=load(local_dir/"index.json");defs=load(definitions_dir/"index.json")
     index=load(primary_dir/"index.json")
@@ -65,6 +65,14 @@ def build(audit_path,scene_path,local_dir,definitions_dir,primary_dir,output):
             defs["schema"]=="ai3d.unreal-block-definition-batch.v1" and
             index["schema"]=="ai3d.world-preview-pages.v1" and
             local["engine"]==defs["engine"],"Invalid input indexes")
+    facility_groups=[]
+    if facilities:
+        from .facility_catalog import catalog
+        facility_rows,facility_groups=catalog(scene,local)
+        selected={(r["actor"],r["package"]):r for r in rows}
+        for r in facility_rows:selected[r["actor"],r["package"]]=r
+        rows=list(selected.values())
+    facility_by={g["id"]:g for g in facility_groups}
     roots={r["actor"]:(c["x"],c["y"],r) for c in scene["cells"] for r in c["roots"]}
     cells={(c["x"],c["y"]):c for c in index["cells"]}
     local_by={r["package"]:r for r in local["packages"]}
@@ -98,7 +106,7 @@ def build(audit_path,scene_path,local_dir,definitions_dir,primary_dir,output):
         x,y,root=roots[r["actor"]]
         require(root["definition"]==r["definition"] and root["position_m"]==r["root_position_m"],"Root identity mismatch")
         dep=[p for p in scene["definitions"][r["definition"]]["packages"] if p["package"]==r["package"]]
-        require(len(dep)==1 and not dep[0]["primary_candidate"] and dep[0]["local_file"]==r["local_file"],"Dependency mismatch")
+        require(len(dep)==1 and dep[0]["primary_candidate"]==r.get("primary_candidate",False) and dep[0]["local_file"]==r["local_file"],"Dependency mismatch")
         dep=dep[0];d=definition(r["definition"]);contexts=[]
         for link in r["dependency_links"]:
             for field in link["fields"]:
@@ -120,7 +128,7 @@ def build(audit_path,scene_path,local_dir,definitions_dir,primary_dir,output):
             write(output/"pages"/(ident+".json"),page.data())
             ids.append(ident)
             index["pages"][ident]=dict(placements=len(page.rows),meshes=len(page.ids),
-                draw_triangles=page.draw,candidate=True,
+                draw_triangles=page.draw,candidate=True,facility_id=r.get("facility_id"),
                 label=f"Candidate {n}: {Path(r['package']).stem} (part {len(ids)})")
         if r["local_file"]:
             ps=placements(r["package"],r["local_file"])
@@ -140,7 +148,8 @@ def build(audit_path,scene_path,local_dir,definitions_dir,primary_dir,output):
                     if not page.add(row,meshes[ident]):counts["page_budget_omission"]+=1;continue
                 counts["paged_placements"]+=1
             if page.rows:save(page)
-        cells[x,y]["pages"].extend(ids)
+        if not r.get("primary_candidate",False):cells[x,y]["pages"].extend(ids)
+        if r.get("facility_id"):facility_by[r["facility_id"]]["page_ids"].extend(ids)
         totals.update(counts)
         records.append(dict(number=n,actor=r["actor"],definition=r["definition"],package=r["package"],
             root_cell=[x,y],root_position_m=r["root_position_m"],page_ids=ids,counts=dict(counts),
@@ -148,6 +157,11 @@ def build(audit_path,scene_path,local_dir,definitions_dir,primary_dir,output):
         print(f"[{n}/{len(rows)}] cell ({x},{y}) {Path(r['package']).name}: {len(ids)} pages, {counts['paged_placements']} placements",flush=True)
     summary=dict(associations=len(rows),candidate_pages=sum(len(r["page_ids"]) for r in records),**dict(totals))
     index["summary"]["underground_candidates"]=summary
+    if facilities:
+        index["facilities"]=facility_groups
+        summary["facility_groups"]=len(facility_groups)
+        summary["facility_groups_with_pages"]=sum(bool(g["page_ids"]) for g in facility_groups)
+        write(output/"facility_report.json",dict(schema="ai3d.facility-candidates.v1",activation_resolved=False,groups=facility_groups))
     write(output/"index.json",index)
     write(output/"candidate_report.json",dict(schema="ai3d.underground-candidate-pages.v1",
         summary=summary,activation_resolved=False,placement_resolved=False,records=records))
@@ -159,5 +173,6 @@ def main():
         p.add_argument("--"+name,type=Path,required=True)
     p.add_argument("--provisional",required=True,action="store_true")
     p.add_argument("--authorized",required=True,action="store_true")
-    a=p.parse_args();build(a.audit,a.scene,a.local,a.definitions,a.world_pages,a.output)
+    p.add_argument("--facilities",action="store_true",help="Include named facility packages regardless of opening overlap")
+    a=p.parse_args();build(a.audit,a.scene,a.local,a.definitions,a.world_pages,a.output,a.facilities)
 if __name__=="__main__":main()

@@ -360,6 +360,9 @@ const TerrainStream={
     if(includeCandidates&&candidate[i])ordered.push(candidate[i]);
    }
   }
+  return this.budget(index,ordered);
+ },
+ budget(index,ordered){
   let triangles=0,placements=0,meshes=0;const result=[];
   for(const id of ordered){
    const p=index.pages[id];
@@ -539,12 +542,14 @@ class Terrain3D {
   const gl=this.gl;for(const g of groups){gl.deleteBuffer(g.vbo);gl.deleteBuffer(g.ibo);gl.deleteBuffer(g.instances);}
  }
  stopStream(){
-  this.el("autoStream").checked=false;this.streamEpoch++;this.streamSignature="";
+  this.el("autoStream").checked=false;this.el("facilitySelect").value="";this.el("facilityStatus").textContent="";this.streamEpoch++;this.streamSignature="";
   clearTimeout(this.streamTimer);this.streamTimer=null;
   for(const entry of this.streamGroups.values())this.disposeGroups(entry.groups);
   this.streamGroups.clear();this.el("streamStatus").textContent="";
  }
  streamPlan(){
+  const facility=this.worldPages.facilities?.find(g=>g.id===this.el("facilitySelect").value);
+  if(facility)return TerrainStream.budget(this.worldPages,facility.page_ids);
   const camera=this.camera(),ray=TerrainCamera.ray([0,0],camera);
   // Center of view at pivot elevation, falling back to the view plane near horizon.
   let focus=ray.origin;
@@ -877,6 +882,24 @@ class Terrain3D {
    const index=await this.json("/world-pages");
    if(!index){this.loadEnvironment(true);return;}
    this.worldPages=index;
+   if(index.facilities?.length){
+    this.el("facilityControls").hidden=false;
+    const select=this.el("facilitySelect");
+    for(const g of index.facilities){
+     const o=document.createElement("option");o.value=g.id;o.textContent=g.label+" · "+g.page_ids.length+" pages";o.disabled=!g.page_ids.length;select.append(o);
+    }
+    const focus=()=>{
+     const g=index.facilities.find(g=>g.id===select.value);
+     if(!g){this.el("facilityStatus").textContent="Normal world streaming";this.scheduleStream(true);return;}
+     this.center=g.root_position_m.slice();this.pan=[0,0];this.zoom=Math.max(.02,Math.min(4096,this.extent/600));
+     this.el("freePivot").checked=true;this.el("autoStream").checked=true;this.el("environmentVisible").checked=true;
+     this.environmentGeneration++;this.clearEnvironment();
+     const ids=TerrainStream.budget(index,g.page_ids);
+     this.el("facilityStatus").textContent="Isolated candidate facility · "+ids.length+"/"+g.page_ids.length+" pages within budget · activation unverified";
+     this.scheduleStream(true);this.draw();
+    };
+    select.onchange=focus;this.el("facilityFocus").onclick=focus;
+   }
    const controls=this.el("worldPageControls"),cell=this.el("worldCell");
    controls.hidden=false;cell.replaceChildren();
    const add=(value,label)=>{const o=document.createElement("option");o.value=value;o.textContent=label;cell.append(o);};
