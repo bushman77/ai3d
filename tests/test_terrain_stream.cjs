@@ -23,3 +23,10 @@ test("block landscape pages have independent budget and ignore vertical distance
  assert.deepEqual(Array.from(stream.landscapePlan(index,spatial,[5,5,0],50)),["land"]);
  assert.deepEqual(Array.from(stream.landscapePlan(index,spatial,[100,100,0],50)),[]);
 });
+
+test("landscape budget reports omitted nearby pages",()=>{
+ const pages=Object.fromEntries(Array.from({length:20},(_,i)=>["land"+i,{candidate:true,block_landscape:true,draw_triangles:1,placements:1,meshes:1}]));
+ const spatial={pages:Object.fromEntries(Object.keys(pages).map(id=>[id,{lo:[0,0,0],hi:[10,10,10]}]))};
+ const s=stream.landscapeSelection({pages},spatial,[5,5,0],50);
+ assert.equal(s.nearby,20);assert.equal(s.selected.length,16);
+});

@@ -21,3 +21,14 @@ class LandscapePageTests(unittest.TestCase):
         v,i,_=geometry(row,struct.pack("<16H",*[32768]*16),None,2)
         self.assertEqual(v[-3:],[3,3,0])
         self.assertEqual(len(i),24)
+
+class CoverageTests(unittest.TestCase):
+    def test_all_primary_inventory(self):
+        from tools.unreal.block_landscape_pages import coverage_inventory
+        p=dict(actor="a",package="p",classification="primary_candidate",status="provisional_bounds",component_count=4)
+        q=dict(actor="b",package="q",classification="other_candidate",status="provisional_bounds",component_count=8)
+        r=dict(actor="c",package="r",classification="primary_candidate",status="template_review_required")
+        d=coverage_inventory(dict(placements=[p,q,r]),[p],True)
+        self.assertEqual(d["selected_components"],4)
+        self.assertEqual(d["withheld_reasons"],{"nonprimary_variant":1,"template_review_required":1})
+        with self.assertRaises(ValueError):coverage_inventory(dict(placements=[p,q,r]),[],True)

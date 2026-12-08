@@ -39,6 +39,23 @@ def geometry(row,raw,mask,step):
             indices.extend((a,b,c,b,d,c))
     return vertices,indices,omitted
 
+def coverage_inventory(registration,selected,all_primary):
+    """Account for every linked instance, including withheld variants."""
+    placements=registration["placements"]
+    def key(p):return (p["actor"],p["package"])
+    chosen={key(p) for p in selected}
+    require(len(chosen)==len(selected) and len({key(p) for p in placements})==len(placements),"duplicate landscape instance")
+    eligible=[p for p in placements if p["classification"]=="primary_candidate" and p["status"]=="provisional_bounds"]
+    if all_primary:require(chosen=={key(p) for p in eligible},"incomplete primary selection")
+    require(chosen<={key(p) for p in eligible},"unexpected selection")
+    withheld=[dict(actor=p["actor"],package=p["package"],classification=p["classification"],status=p["status"],
+        component_count=p.get("component_count"),reason=("outside_focus" if p["status"]=="provisional_bounds" and p["classification"]=="primary_candidate" else "nonprimary_variant" if p["status"]=="provisional_bounds" else p["status"]))
+        for p in placements if key(p) not in chosen]
+    return dict(linked_instances=len(placements),eligible_primary_instances=len(eligible),
+        eligible_primary_components=sum(p["component_count"] for p in eligible),
+        selected_instances=len(selected),selected_components=sum(p["component_count"] for p in selected),
+        withheld_instances=len(withheld),withheld_reasons=dict(Counter(p["reason"] for p in withheld)),withheld=withheld)
+
 def build(samples_path,visibility_path,registration_path,world_dir,output,step,all_primary=False):
     a=load(samples_path);v=load(visibility_path);r=load(registration_path)
     require(a["schema"]=="ai3d.block-heightmap-audit.v1" and a["samples_included"] and a["summary"]["height_data_decoded"],"invalid sample report")
@@ -50,10 +67,12 @@ def build(samples_path,visibility_path,registration_path,world_dir,output,step,a
     require(set(levels)==set(planned),"template inventory changed")
     selected=[p for p in (r["placements"] if all_primary else r["nearby"]) if p["classification"]=="primary_candidate" and p["status"]=="provisional_bounds"]
     require(bool(selected),"no primary landscape candidates")
+    coverage=coverage_inventory(r,selected,all_primary)
     packages={p["package"] for p in selected}
     for k in packages:require(encode(template(levels[k],masks))==encode(planned[k]),"registration template changed: "+k)
     index=load(world_dir/"index.json")
     require(index["schema"]=="ai3d.world-preview-pages.v1","invalid page library")
+    require(not any(p.get("block_landscape") for p in index["pages"].values()),"use original world pages, not a previous landscape preview")
     require(not output.exists(),"output exists")
     output.mkdir();(output/"pages").mkdir();(output/"meshes").mkdir()
     for ident in index["pages"]:
@@ -89,7 +108,8 @@ def build(samples_path,visibility_path,registration_path,world_dir,output,step,a
             meshes[mid]=dict(vertices=len(vertices)//3,indices=len(indices),bytes=len(rawmesh),
                 span_m=math.dist(*row["bounds_m"]),mesh_path=ident,block_landscape=True)
             ids[ident]=mid;counts["landscape_meshes"]+=1
-    for p in selected:
+    for number,p in enumerate(selected,1):
+        if number%25==0 or number==len(selected):print(f"[{number}/{len(selected)}] landscape instances",flush=True)
         root=vec(p["root_position_m"],3);q=unit(p["root_rotation_xyzw"]);s=vec(p["root_scale"],3)
         require(all(0<x<=1000 for x in s),"invalid block scale")
         key=tuple(math.floor(x/1016) for x in root[:2])
@@ -105,9 +125,9 @@ def build(samples_path,visibility_path,registration_path,world_dir,output,step,a
             index["pages"][pid]=dict(placements=len(page.rows),meshes=len(page.ids),draw_triangles=page.draw,
                 candidate=True,block_landscape=True,label="Block landscape: "+Path(p["package"]).stem)
             cells[key]["pages"].append(pid);page_ids.append(pid);counts["landscape_pages"]+=1
-        for c in planned[p["package"]]["components"]:
+        for c in sorted(planned[p["package"]]["components"],key=lambda c:(math.floor(c["section_xy"][1]/(4*(c["logical_side"]-1))),math.floor(c["section_xy"][0]/(4*(c["logical_side"]-1))),c["section_xy"][1],c["section_xy"][0])):
             mid=ids[c["component"]]
-            if mid is None:continue
+            if mid is None:counts["fully_masked_placements"]+=1;continue
             row=dict(mesh=mid,position_m=root,rotation_xyzw=q,scale=s)
             if len(page.rows)>=24 or not page.add(row,meshes[mid]):
                 require(bool(page.rows),"single landscape exceeds budget")
@@ -116,11 +136,13 @@ def build(samples_path,visibility_path,registration_path,world_dir,output,step,a
         if page.rows:save()
         records.append(dict(actor=p["actor"],definition=p["definition"],package=p["package"],page_ids=page_ids,
             root_cell=list(key),activation_resolved=False,block_landscape=True))
-    index["summary"]["block_landscape_preview"]=dict(counts,selected_instances=len(selected),sample_step=step,focus_only=not all_primary)
+    require(counts["landscape_placements"]+counts["fully_masked_placements"]==coverage["selected_components"],"component coverage mismatch")
+    index["summary"]["block_landscape_preview"]=dict(counts,selected_instances=len(selected),sample_step=step,focus_only=not all_primary,
+        coverage={k:v for k,v in coverage.items() if k!="withheld"})
     report["records"].extend(records)
     write(output/"candidate_report.json",report)
     write(output/"index.json",index)
-    write(output/"block_landscape_report.json",dict(schema="ai3d.block-landscape-preview.v1",summary=index["summary"]["block_landscape_preview"],records=records,
+    write(output/"block_landscape_report.json",dict(schema="ai3d.block-landscape-preview.v1",summary=index["summary"]["block_landscape_preview"],records=records,withheld=coverage["withheld"],
         caveats=["Provisional world registration and threshold 128; conservative any-sample quad omission.",
                  "Existing base terrain is not modified; overlapping surfaces may remain.",
                  "Coarse preview, not native-resolution or original physics."]))
