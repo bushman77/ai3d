@@ -502,3 +502,20 @@ authorized sources only.
 
 Optional final matching local mappings.usmap. Exit 3 means bounded scan
 review required. An opaque property is not a proven empty field.
+
+## EQ-007D: candidate assembly sublevel inspection
+
+Read an EQ-007C definition report and an indexed map path inventory.
+Classify explicit base, art, LOD and art-collision level candidates using
+field paths and names. Resolve only unique indexed map matches and retain
+the full level metadata plus mesh ownership/root/attachment audit. Other
+sublevels and nested dependencies are not recursively inspected. Missing
+or ambiguous matches remain explicit; LOD and collision candidates are
+not combined with visual candidates. This is not a scene placement manifest.
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- test-assembly-inspector
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- inspect-assembly /path/to/authorized/paks GAME_UE5_2 /path/to/definition.json /path/to/indexed-maps.txt /new/path/assembly.json --authorized
+
+Optional final matching local mappings.usmap. Exit 3 indicates incomplete
+source metadata or missing/ambiguous/partial candidate packages. No geometry
+export or transform synthesis. Use only authorized source data.
