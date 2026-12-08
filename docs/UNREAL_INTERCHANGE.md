@@ -600,3 +600,14 @@ selected paths; it records section metadata without assigning fabricated grid
 coordinates. Its separate schema is intentionally not accepted by the existing
 rectangular heightmap audit. Additional coverage, overlap, scale, and source
 registration must be verified before decoding/combining the new terrain.
+
+## EQ-008B: sparse native terrain preview
+
+Combine complete native and additional landscape reports using merge_landscapes;
+signed package-name coordinates are candidates only. The heightmap audit accepts
+the sparse inspection schema; the native adapter independently checks root
+locations against the original (0,0) origin, common scale, and component layout
+before publishing a sparse atlas manifest. It fails closed on incompatible data.
+Spatial audit and the viewer accept sparse signed coordinates, preserving holes
+and the original grid origin. Terrain normalization is disabled for sparse grids.
+Sparse manifests are not accepted by the existing rectangular EQG stitcher.

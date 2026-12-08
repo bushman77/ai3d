@@ -84,18 +84,20 @@ internal static class HeightmapAudit
         if(args.Length==6&&!File.Exists(args[5]))throw new FileNotFoundException("Mappings missing",args[5]);
         using var input=JsonDocument.Parse(File.ReadAllText(args[3]));
         var source=input.RootElement;
-        if(source.GetProperty("schema").GetString()!="ai3d.unreal-landscape-inspection.v1"||
+        bool sparse=source.GetProperty("schema").GetString()=="ai3d.unreal-landscape-sparse-inspection.v1";
+        if((!sparse&&source.GetProperty("schema").GetString()!="ai3d.unreal-landscape-inspection.v1")||
            source.GetProperty("engine").GetString()!=game.ToString()||
            source.GetProperty("summary").GetProperty("status").GetString()!="native_component_references_found")
             throw new InvalidDataException("Expected complete EQ-005A report for selected engine");
         int width=source.GetProperty("width").GetInt32(),height=source.GetProperty("height").GetInt32();
         var levels=source.GetProperty("levels").EnumerateArray().ToArray();
-        if(width<1||height<1||(long)width*height>4096||levels.Length!=width*height)throw new InvalidDataException("Incomplete grid");
+        int minX=sparse?source.GetProperty("min_x").GetInt32():0,minY=sparse?source.GetProperty("min_y").GetInt32():0;
+        if(width<1||height<1||(long)width*height>4096||levels.Length<1||levels.Length>(long)width*height||(!sparse&&levels.Length!=width*height))throw new InvalidDataException("Invalid grid");
         var coords=new HashSet<(int,int)>();
         foreach(var l in levels)
         {
             int x=l.GetProperty("x").GetInt32(),y=l.GetProperty("y").GetInt32();
-            if(x<0||x>=width||y<0||y>=height||!coords.Add((x,y))||!l.GetProperty("complete").GetBoolean())throw new InvalidDataException("Invalid level row");
+            if(x<minX||x>=minX+width||y<minY||y>=minY+height||!coords.Add((x,y))||!l.GetProperty("complete").GetBoolean())throw new InvalidDataException("Invalid level row");
         }
         using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));
         if(args.Length==6)provider.MappingsContainer=new FileUsmapTypeMappingsProvider(args[5]);
@@ -175,7 +177,7 @@ internal static class HeightmapAudit
             atlas_overlap_pairs=overlapPairs,unique_heightmap_textures=textures.Count,bgra8_full_size_mip_textures=suitable,
             root_transforms_reported=roots,components_with_layer_allocations=layerRecords,visibility_name_candidates=visibilityCandidates,
             mounted_containers=provider.MountedVfs.Count,height_data_decoded=false,shared_heights_validated=false,visibility_resolved=false,placement_resolved=false};
-        var report=new{schema="ai3d.heightmap-metadata-audit.v1",engine=game.ToString(),source_report=args[3],summary,
+        var report=new{schema="ai3d.heightmap-metadata-audit.v1",engine=game.ToString(),source_report=args[3],sparse_grid=sparse,summary,
             caveats=new[]{"Mip metadata does not prove bulk payload availability or linear layout; no bulk data explicitly read.",
                 "Atlas bounds and overlap checks are per owning level; pixel values and shared component heights remain untested on source.",
                 "Visibility-name matches are candidates, not verified visibility masks. Root transforms are serialized local properties only."},

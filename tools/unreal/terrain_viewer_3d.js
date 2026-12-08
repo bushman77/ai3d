@@ -494,7 +494,7 @@ class Terrain3D {
  normalActive(){return this.normalPlan&&this.el("compare3d").value==="after";}
  offset(k){return this.normalActive()?this.normalPlan.offsets.get(k)||0:this.offsets.get(k)||0;}
  async normalize(){
-  if(this.normalBusy||this.normalPlan||!this.selected)return;
+  if(this.info.sparse_grid||this.normalBusy||this.normalPlan||!this.selected)return;
   const scope=this.el("normalScope").value,t=this.selected;
   const keys=this.info.tiles.filter(p=>scope==="all"||scope==="selected"&&p.x===t.x&&p.y===t.y||
    scope==="near"&&Math.abs(p.x-t.x)<=1&&Math.abs(p.y-t.y)<=1).map(p=>this.key(p.x,p.y));
@@ -671,7 +671,8 @@ class Terrain3D {
   for(const id of ["offset3d","step3d","raise3d","lower3d"])this.el(id).disabled=lock;
   this.el("undo3d").disabled=lock||!this.history.length;
   this.el("resetTile3d").disabled=lock||!v;this.el("resetAll3d").disabled=lock||!this.offsets.size;
-  this.el("normalize3d").disabled=lock;this.el("discard3d").disabled=this.normalBusy||!this.normalPlan;
+  this.el("normalize3d").disabled=lock||this.info.sparse_grid;
+  if(this.info.sparse_grid)this.el("normalStatus").textContent="Normalization disabled for sparse terrain; source elevations preserved.";this.el("discard3d").disabled=this.normalBusy||!this.normalPlan;
   this.el("compare3d").disabled=this.normalBusy||!this.normalPlan;
   for(const id of ["normalScope","normalAlign","normalStitch","normalWidth","normalStrength","normalSlope","slopeThreshold","slopeRadius","slopeStrength","globalLimit","globalSlope"])this.el(id).disabled=lock;
   this.el("editCount").textContent=this.normalActive()?this.normalPlan.changed.length+" normalized · preview":this.offsets.size+" modified · session preview";
@@ -685,7 +686,7 @@ class Terrain3D {
   this.selected=t;this.editUI();this.ensureEdges(this.selectedKey());
   const edge=this.el("edge3d");edge.replaceChildren();
   for(const [name,dx,dy] of [["west",-1,0],["east",1,0],["north",0,-1],["south",0,1]]){
-   const x=t.x+dx,y=t.y+dy;if(x<0||y<0||x>=this.info.width||y>=this.info.height)continue;
+   const x=t.x+dx,y=t.y+dy;if(!this.info.tiles.some(p=>p.x===x&&p.y===y))continue;
    const opt=document.createElement("option");opt.value=name;opt.textContent=name+" → ("+x+","+y+")";edge.append(opt);
   }
   const bad=this.info.seams.find(s=>s.stats.over_tolerance>0&&(this.key(...s.a)===this.key(t.x,t.y)||this.key(...s.b)===this.key(t.x,t.y)));

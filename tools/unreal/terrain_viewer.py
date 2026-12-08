@@ -228,7 +228,10 @@ class Terrain:
     def __init__(self, manifest, audit, metadata=None):
         path=Path(manifest).resolve()
         m=json.loads(path.read_text())
-        require(m["schema"]=="ai3d.heightfield-atlas-grid.v1","Unsupported atlas manifest")
+        self.sparse=m["schema"]=="ai3d.heightfield-atlas-sparse-grid.v1"
+        require(self.sparse or m["schema"]=="ai3d.heightfield-atlas-grid.v1","Unsupported atlas manifest")
+        self.min_x,self.min_y=(m["min_x"],m["min_y"]) if self.sparse else (0,0)
+        require(type(self.min_x) is int and type(self.min_y) is int,"Invalid grid origin")
         self.w,self.h=m["width"],m["height"]
         self.c,self.q=m["components_per_axis"],m["subsection_quads"]
         self.unit,self.spacing=m["height_unit_m"],m["sample_spacing_m"]
@@ -243,11 +246,11 @@ class Terrain:
         for row in m["tiles"]:
             k=(row["x"],row["y"])
             p=path.parent/row["file"]
-            require(type(k[0]) is int and type(k[1]) is int and 0<=k[0]<self.w and 0<=k[1]<self.h
+            require(type(k[0]) is int and type(k[1]) is int and self.min_x<=k[0]<self.min_x+self.w and self.min_y<=k[1]<self.min_y+self.h
                     and k not in self.paths and p.parent==path.parent and not p.is_symlink()
                     and p.suffix.lower()==".bgra" and p.stat().st_size==self.bytes,"Invalid atlas row")
             self.paths[k]=p
-        require(len(self.paths)==self.w*self.h,"Incomplete grid")
+        require(0<len(self.paths)<=self.w*self.h and (self.sparse or len(self.paths)==self.w*self.h),"Incomplete grid")
         a=json.loads(Path(audit).read_text())
         require(a["schema"]=="ai3d.heightfield-spatial-audit.v1" and a["sample_spacing_m"]==self.spacing
                 and a["height_unit_m"]==self.unit,"Audit scale/schema mismatch")
@@ -271,7 +274,7 @@ class Terrain:
                     "root_transforms":[{k:r.get(k) for k in ("path","relative_location_cm","relative_rotation_deg","relative_scale")} for r in roots],
                     "errors":level.get("errors",[])}
             require(self.metadata.keys()==self.paths.keys(),"Incomplete source metadata")
-        self.info={"width":self.w,"height":self.h,"samples":self.n,"spacing_m":self.spacing,
+        self.info={"width":self.w,"height":self.h,"min_x":self.min_x,"min_y":self.min_y,"sparse_grid":self.sparse,"samples":self.n,"spacing_m":self.spacing,
             "min_m":self.lo,"max_m":self.hi,"tolerance_m":a["seam_tolerance_m"],
             "summary":a["summary"],"seams":a["seams"],
             "orientations":a["suspect_orientations"],"candidates":a["suspect_edge_candidates"],

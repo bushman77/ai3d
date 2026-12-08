@@ -106,3 +106,23 @@ class TerrainViewerTests(unittest.TestCase):
         half=slope_preview(f,9,1,1,2,3,.5)
         self.assertAlmostEqual(half["deltas_m"][40],full["deltas_m"][40]/2,places=5)
         self.assertEqual(slope_preview(f,9,1,1,2,3,0)["deltas_m"],[])
+
+
+class SparseTerrainTests(unittest.TestCase):
+    def test_sparse_signed_coordinates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            raw=fixture()
+            (root/"a.bgra").write_bytes(raw)
+            (root/"b.bgra").write_bytes(raw)
+            rows=[dict(x=-1,y=0,file="a.bgra"),dict(x=0,y=1,file="b.bgra")]
+            m=dict(schema="ai3d.heightfield-atlas-sparse-grid.v1",width=2,height=2,min_x=-1,min_y=0,
+                   components_per_axis=2,subsection_quads=3,sample_spacing_m=1,height_unit_m=1,tiles=rows)
+            a=dict(schema="ai3d.heightfield-spatial-audit.v1",sample_spacing_m=1,height_unit_m=1,
+                   seam_tolerance_m=.1,summary={},seams=[],suspect_orientations=[],suspect_edge_candidates=[],
+                   tiles=[dict(x=r["x"],y=r["y"],min_m=0,max_m=66/128,source_sha256=hashlib.sha256(raw).hexdigest()) for r in rows])
+            (root/"m.json").write_text(json.dumps(m));(root/"a.json").write_text(json.dumps(a))
+            t=Terrain(root/"m.json",root/"a.json")
+            self.assertEqual(t.sample((-1,0),0,0)["grid_m"],[-6,0])
+            self.assertEqual(len(t.paths),2)
+            with self.assertRaises(ValueError):t.field((0,0))

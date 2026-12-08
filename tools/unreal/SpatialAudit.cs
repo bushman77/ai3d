@@ -9,7 +9,7 @@ internal static class SpatialAudit
     private static readonly JsonSerializerOptions Json=new(){WriteIndented=true,PropertyNamingPolicy=JsonNamingPolicy.SnakeCaseLower};
     private sealed record Atlas(int X,int Y,string File);
     private sealed record Input(string Schema,int Width,int Height,int ComponentsPerAxis,int SubsectionQuads,
-        double SampleSpacingM,double HeightUnitM,Atlas[] Tiles);
+        double SampleSpacingM,double HeightUnitM,Atlas[] Tiles,int MinX=0,int MinY=0);
     private sealed record EdgeStats(int Samples,int Exact,int OverTolerance,double MeanSignedM,double MaeM,
         double RmseM,double MaxAbsM,double OffsetRemovedRmseM,double OffsetRemovedMaxM,double ProfileStddevM);
     private sealed record Jump(int X,int Y,string Axis,double FromM,double ToM,double AbsDeltaM,bool NearComponentBoundary);
@@ -105,11 +105,12 @@ internal static class SpatialAudit
         var input=JsonSerializer.Deserialize<Input>(File.ReadAllText(manifest),Json)
             ??throw new InvalidDataException("Invalid manifest");
         int w=input.Width,h=input.Height,c=input.ComponentsPerAxis,q=input.SubsectionQuads;
-        Require(input.Schema=="ai3d.heightfield-atlas-grid.v1"&&w>0&&h>0&&(long)w*h<=256&&
+        bool sparse=input.Schema=="ai3d.heightfield-atlas-sparse-grid.v1";
+        Require((sparse||input.Schema=="ai3d.heightfield-atlas-grid.v1")&&w>0&&h>0&&(long)w*h<=256&&
             c is >=1 and <=16&&q is >=1 and <=255&&(q&(q+1))==0&&
-            input.Tiles!=null&&input.Tiles.Length==w*h&&double.IsFinite(input.HeightUnitM)&&input.HeightUnitM>0&&input.HeightUnitM<=100&&
+            input.Tiles!=null&&input.Tiles.Length>0&&input.Tiles.Length<=w*h&&(sparse||input.Tiles.Length==w*h)&&double.IsFinite(input.HeightUnitM)&&input.HeightUnitM>0&&input.HeightUnitM<=100&&
             double.IsFinite(input.SampleSpacingM)&&input.SampleSpacingM>0&&
-            suspectX>=0&&suspectX<w&&suspectY>=0&&suspectY<h,"Invalid grid manifest or target");
+            input.Tiles.Any(t=>t.X==suspectX&&t.Y==suspectY),"Invalid grid manifest or target");
         int side=c*(q+1);
         Require((long)side*side*4<=64*1024*1024,"One atlas exceeds 64 MiB audit budget");
         var started=Stopwatch.StartNew();
@@ -118,7 +119,7 @@ internal static class SpatialAudit
         string dir=Path.GetDirectoryName(Path.GetFullPath(manifest))!;
         foreach(var t in input.Tiles.OrderBy(t=>t.Y).ThenBy(t=>t.X))
         {
-            Require(t.X>=0&&t.X<w&&t.Y>=0&&t.Y<h&&!tiles.ContainsKey((t.X,t.Y))&&
+            Require(t.X>=input.MinX&&t.X<input.MinX+w&&t.Y>=input.MinY&&t.Y<input.MinY+h&&!tiles.ContainsKey((t.X,t.Y))&&
                 !string.IsNullOrWhiteSpace(t.File)&&Path.GetFileName(t.File)==t.File&&
                 t.File.EndsWith(".bgra",StringComparison.OrdinalIgnoreCase)&&files.Add(t.File),"Invalid atlas row");
             string path=Path.Combine(dir,t.File);
@@ -132,7 +133,7 @@ internal static class SpatialAudit
             var stats=Scan(f,q,input.HeightUnitM,slope*input.SampleSpacingM);
             tiles.Add((t.X,t.Y),new(t.X,t.Y,sha,dup,Heightfield.LocalHeight(lo)*input.HeightUnitM,
                 Heightfield.LocalHeight(hi)*input.HeightUnitM,stats,Edges(f)));
-            Console.WriteLine($"[{tiles.Count}/{w*h}] tile ({t.X},{t.Y}): max native sample rise {stats.MaxAbsDeltaM:F3} m; steep samples {stats.OverThreshold}; component-adjacent {stats.NearComponentBoundaryOverThreshold}");
+            Console.WriteLine($"[{tiles.Count}/{input.Tiles.Length}] tile ({t.X},{t.Y}): max native sample rise {stats.MaxAbsDeltaM:F3} m; steep samples {stats.OverThreshold}; component-adjacent {stats.NearComponentBoundaryOverThreshold}");
         }
         var seams=new List<object>();
         int exact=0,within=0,large=0;

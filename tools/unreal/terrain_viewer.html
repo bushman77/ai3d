@@ -186,11 +186,12 @@ async function select(t){
 }
 async function init(){
  info=await get("/info");
- $("summary").textContent=info.width+" × "+info.height+" tiles | "+info.spacing_m+" m native spacing | "+info.summary.large_mismatch_seams+" major seams";
+ $("summary").textContent=info.tiles.length+" tiles · "+info.width+" × "+info.height+" bounding grid | "+info.spacing_m+" m native spacing | "+info.summary.large_mismatch_seams+" major seams";
  $("grid").style.gridTemplateColumns="repeat("+info.width+",minmax(0,1fr))";
  $("grid").style.aspectRatio=info.width+"/"+info.height;
  for(const t of info.tiles.slice().sort((a,b)=>a.y-b.y||a.x-b.x)){
   const el=document.createElement("button");el.className="cell";el.type="button";el.title="Tile "+key(t.x,t.y);
+  el.style.gridColumn=String(t.x-(info.min_x||0)+1);el.style.gridRow=String(t.y-(info.min_y||0)+1);
   if(key(t.x,t.y)===key(...info.summary.suspect))el.classList.add("suspect");
   const img=document.createElement("img");img.alt="";el.append(img);
   const label=document.createElement("span");label.textContent=key(t.x,t.y);el.append(label);

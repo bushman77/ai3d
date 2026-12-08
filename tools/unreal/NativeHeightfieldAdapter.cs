@@ -54,8 +54,10 @@ internal static class NativeHeightfieldAdapter
             Str(input.GetProperty("summary"),"status")=="heightmap_metadata_compatible","Expected successful EQ-005B metadata report");
         var levels=input.GetProperty("levels").EnumerateArray().ToArray();
         Require(levels.Length is >0 and <=256,"Unsupported grid size");
-        int w=levels.Max(l=>l.GetProperty("x").GetInt32())+1,h=levels.Max(l=>l.GetProperty("y").GetInt32())+1;
-        Require(w>0&&h>0&&(long)w*h==levels.Length,"Incomplete rectangular grid");
+        bool sparse=input.TryGetProperty("sparse_grid",out var sparseFlag)&&sparseFlag.GetBoolean();
+        int minX=levels.Min(l=>l.GetProperty("x").GetInt32()),minY=levels.Min(l=>l.GetProperty("y").GetInt32());
+        int w=levels.Max(l=>l.GetProperty("x").GetInt32())-minX+1,h=levels.Max(l=>l.GetProperty("y").GetInt32())-minY+1;
+        Require(w>0&&h>0&&(long)w*h<=256&&(sparse||(minX==0&&minY==0&&(long)w*h==levels.Length)),"Invalid rectangular or sparse grid");
         var origin=levels.Single(l=>l.GetProperty("x").GetInt32()==0&&l.GetProperty("y").GetInt32()==0);
         var root0=origin.GetProperty("roots").EnumerateArray().Single();
         var originCm=Vec(root0,"relative_location_cm");
@@ -79,14 +81,14 @@ internal static class NativeHeightfieldAdapter
             foreach(var level in levels)
             {
                 int x=level.GetProperty("x").GetInt32(),y=level.GetProperty("y").GetInt32();
-                Require(x>=0&&x<w&&y>=0&&y<h&&coords.Add((x,y)),"Duplicate or invalid tile coordinate");
+                Require(x>=minX&&x<minX+w&&y>=minY&&y<minY+h&&coords.Add((x,y)),"Duplicate or invalid tile coordinate");
                 Require(level.GetProperty("errors").GetArrayLength()==0,"Prior audit errors");
                 var root=level.GetProperty("roots").EnumerateArray().Single();
                 CheckTransform(root);
                 Require(root.GetProperty("attach_parent").ValueKind==JsonValueKind.Null,"Attached landscape root unsupported");
                 var loc=Vec(root,"relative_location_cm");var s=Vec(root,"relative_scale");
                 Require(Near(loc[0],originCm[0]+x*quads*scale[0])&&Near(loc[1],originCm[1]+y*quads*scale[1])&&Near(loc[2],originCm[2])&&
-                    s.Zip(scale).All(a=>Near(a.First,a.Second)),"Root placement or scale mismatch");
+                    s.Zip(scale).All(a=>Near(a.First,a.Second)),$"Root placement or scale mismatch at ({x},{y}): loc={string.Join(",",loc)} scale={string.Join(",",s)} expected loc={originCm[0]+x*quads*scale[0]},{originCm[1]+y*quads*scale[1]},{originCm[2]} scale={string.Join(",",scale)}");
                 string rootPath=Str(root,"path");
                 var rows=level.GetProperty("components").EnumerateArray().ToArray();
                 Require(rows.Length==c*c,"Incomplete component grid");
@@ -133,7 +135,7 @@ internal static class NativeHeightfieldAdapter
                 tiles.Add(new{x,y,file});
                 Console.WriteLine($"[{x},{y}] native mip zero: {side} x {side}, {bytes.Length} bytes");
             }
-            WriteJson(Path.Combine(stage,"atlases.json"),new{schema="ai3d.heightfield-atlas-grid.v1",width=w,height=h,components_per_axis=c,
+            WriteJson(Path.Combine(stage,"atlases.json"),new{schema=sparse?"ai3d.heightfield-atlas-sparse-grid.v1":"ai3d.heightfield-atlas-grid.v1",width=w,height=h,min_x=minX,min_y=minY,components_per_axis=c,
                 subsection_quads=q,sample_spacing_m=scale[0]/100,height_unit_m=scale[2]/100,tiles});
             WriteJson(Path.Combine(stage,"source_report.json"),new{source="native_unreal_heightmap_mip_zero",engine=game.ToString(),
                 atlas_count=tiles.Count,atlas_side=side,bytes_written=4L*side*side*tiles.Count,source_origin_cm=originCm,source_scale=scale,
