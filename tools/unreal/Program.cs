@@ -5,6 +5,15 @@ using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 
 try
 {
+    if (args.Length == 2 && args[0] == "heightfield-fixture")
+    {
+        HeightfieldGrid.Fixture(args[1]);
+        return 0;
+    }
+    if (args.Length == 5 && args[0] == "stitch-heightfields" && args[4] == "--authorized")
+        return HeightfieldGrid.Run(args[1],args[2],int.Parse(args[3],System.Globalization.CultureInfo.InvariantCulture));
+    if (args.Length == 1 && args[0] == "test-heightfield-grid")
+        return HeightfieldGrid.SelfTest();
     if (args.Length > 0 && args[0] == "audit-heightmaps")
         return HeightmapAudit.Run(args);
     if (args.Length == 1 && args[0] == "test-heightmap-audit")
@@ -69,7 +78,7 @@ try
     }
     else
     {
-        Console.Error.WriteLine("Usage: audit-heightmaps (see docs/UNREAL_INTERCHANGE.md) | test-heightmap-audit | inspect-landscapes (see docs/UNREAL_INTERCHANGE.md) | test-heightfield | audit-grid-topology (see docs/UNREAL_INTERCHANGE.md) | audit-grid-meshes (see docs/UNREAL_INTERCHANGE.md) | inspect-grid (see docs/UNREAL_INTERCHANGE.md) | inspect-level <paks-dir> <EGame> <level.umap> <report.json> [mappings.usmap] | fixture <out.glb> | grid-fixture <new-directory> | export <paks-dir> <EGame> <asset-path> <out.glb> --authorized");
+        Console.Error.WriteLine("Usage: heightfield-fixture <new-dir> | stitch-heightfields <atlas-manifest.json> <new-dir> <sample-step> --authorized | test-heightfield-grid | audit-heightmaps (see docs/UNREAL_INTERCHANGE.md) | test-heightmap-audit | inspect-landscapes (see docs/UNREAL_INTERCHANGE.md) | test-heightfield | audit-grid-topology (see docs/UNREAL_INTERCHANGE.md) | audit-grid-meshes (see docs/UNREAL_INTERCHANGE.md) | inspect-grid (see docs/UNREAL_INTERCHANGE.md) | inspect-level <paks-dir> <EGame> <level.umap> <report.json> [mappings.usmap] | fixture <out.glb> | grid-fixture <new-directory> | export <paks-dir> <EGame> <asset-path> <out.glb> --authorized");
         return 2;
     }
     return 0;

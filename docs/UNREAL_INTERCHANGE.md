@@ -175,3 +175,29 @@ fixture tests exact raw 16-bit shared edges along both axes and detects a
 single altered sample. Mip metadata compatibility is not proof of decoded
 pixels, world placement, source seam continuity or reuse rights. Exit 3 means
 review required; JSON retained. Optional final argument: matching local usmap.
+
+## EQ-005C: stitch original or authorized decoded heightfield atlases
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- test-heightfield-grid
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- heightfield-fixture outputs/unreal/height005c_atlases
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- stitch-heightfields outputs/unreal/height005c_atlases/atlases.json outputs/unreal/height005c_mesh 32 --authorized
+    ~/opt/blender-4.5.17-linux-x64/blender --background --python-exit-code 1 --python tools/unreal/assemble_terrain.py -- outputs/unreal/height005c_mesh/manifest.json outputs/unreal/height005c_mesh/assembled.blend
+    python3 -m ai3d eqemu export --scene outputs/unreal/height005c_mesh/assembled.blend --zone height005c --blender ~/opt/blender-4.5.17-linux-x64/blender --checkerboard --white-lighting
+
+Fixture uses an original analytic elevation function, 64 raw 1024x1024 BGRA8
+atlases (256 MiB disk), 8x8 components per tile, 127 quads per component,
+one subsection, nominal 1 m sample spacing and 1 m per decoded local height
+unit. Input schema ai3d.heightfield-atlas-grid.v1 describes a regular row-major
+component atlas layout, explicit dimensions and scales, and local .bgra files.
+Only already decoded linear mip-zero tightly packed pixels are accepted.
+The authorized flag asserts the caller's rights, not license verification.
+Stitcher verifies every duplicated component sample and every adjacent tile
+edge exactly before writing any GLBs, including unsampled points. Retains
+per-tile unique heightfields in memory; caps total stored samples at 100M
+and mesh triangles at 2.5M. Uniform per-tile stride always includes the last
+sample even if the stride does not divide the tile width. Normals use native
+neighbor heights. No resampling, averaging, hole filling or visibility mask.
+The default example stride 32 produces 131072 triangles across 8128 m square;
+GLBs use local positions, manifest places them in Blender metres. Full-resolution
+geometry is intentionally rejected by the budget. No cooked game texture
+extraction, custom world offsets, original material or collision conversion.
