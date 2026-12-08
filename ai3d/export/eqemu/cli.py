@@ -24,6 +24,16 @@ def main(argv=None):
     generate.add_argument("--wine", default="wine")
     generate.add_argument("--source-only", action="store_true")
     generate.add_argument("--output-root", type=Path, default=REPO_ROOT / "outputs" / "eqemu")
+    export = sub.add_parser("export", help="Export static Blender geometry with a diagnostic texture")
+    export.add_argument("--scene", type=Path, required=True)
+    export.add_argument("--zone", required=True)
+    export.add_argument("--blender", default=os.environ.get("AI3D_BLENDER", "blender"))
+    export.add_argument("--scale", type=float, default=2.0, help="EQ units per Blender unit (provisional)")
+    export.add_argument("--checkerboard", action="store_true", required=True, help="Explicitly replace scene materials for geometry testing")
+    export.add_argument("--compiler", default=os.environ.get("AI3D_EQGZI", "~/opt/eqemu-tools/eqgzi"))
+    export.add_argument("--wine", default="wine")
+    export.add_argument("--source-only", action="store_true")
+    export.add_argument("--output-root", type=Path, default=REPO_ROOT / "outputs" / "eqemu")
     inspect = sub.add_parser("inspect", help="Validate and list PFS archive entries")
     inspect.add_argument("archive", type=Path)
     inspect.add_argument("--zone", help="Also require matching TER and ZON signatures")
@@ -42,10 +52,15 @@ def main(argv=None):
         with tempfile.TemporaryDirectory(prefix=".eqemu-", dir=root) as temp:
             stage = Path(temp) / "zone"
             stage.mkdir()
-            source = generate_sources(stage / "source", zone, options.width, options.length)
-            report = {"zone": zone, "width_eq_units": options.width,
-                      "length_eq_units": options.length, "triangles": 2,
-                      "status": "source_only"}
+            if options.command == "export":
+                from .scene import export_scene
+                source, report = export_scene(stage / "source", options.scene, zone,
+                                              options.blender, options.scale)
+            else:
+                source = generate_sources(stage / "source", zone, options.width, options.length)
+                report = {"zone": zone, "width_eq_units": options.width,
+                          "length_eq_units": options.length, "triangles": 2}
+            report["status"] = "source_only"
             if not options.source_only:
                 info = compile_zone(source, stage / f"{zone}.eqg", zone,
                                     options.compiler, options.wine)

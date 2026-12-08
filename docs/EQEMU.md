@@ -28,3 +28,22 @@ This is structural validation, not a complete semantic EQG decoder.
 The tests use synthetic archive entries and do not require Wine. Client
 rendering, server map and navigation, Blender scene conversion, coordinate
 calibration and licensed asset integration are separate milestones.
+
+## EQ-002B: Blender geometry diagnostic
+
+    python3 -m ai3d eqemu export --scene path/to/scene.blend --zone gateway_test \
+        --blender /path/to/blender --checkerboard --source-only
+
+Omit --source-only to compile with EQGZI. The diagnostic exporter intentionally
+replaces all materials with the checkerboard and exports evaluated visible mesh
+instances at frame 1 as static triangles. It applies world transforms, explicit
+(-Y,X,Z) orientation, inverse-transpose normals, mirrored winding correction,
+and active UVs (planar fallback when absent). Default scale is a provisional
+2 EQ units per Blender unit; use --scale to override. Cameras and lights are not
+geometry. Animated doors are frozen and not usable as doors. Do not deploy this
+as a production zone. Source geometry must be appropriately licensed.
+
+    AI3D_BLENDER=/path/to/blender python3 -m unittest discover -s tests -p 'test_eqemu*.py' -v
+
+Real material conversion, semantic archive geometry validation, client testing
+and server integration remain pending.
