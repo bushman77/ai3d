@@ -371,3 +371,11 @@ orbit uses the current pivot elevation plane. The additional CPU copy is
 the sampled display vertex buffer only, not full-resolution heightfields.
 
     node --test tests/test_terrain_camera.cjs
+
+## EQ-006G: drag-first navigation
+
+Plain left-drag pans the map. Hold Ctrl while left-dragging to orbit about
+the picked terrain point. Pressing or releasing Ctrl during a drag switches
+modes without a camera jump; Shift-drag and middle/right drag remain pan
+shortcuts. Cursor-anchored scroll zoom is unchanged. Both Ctrl keys are
+accepted through the browser's ctrlKey modifier.

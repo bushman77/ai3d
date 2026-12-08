@@ -41,3 +41,11 @@ test("pick interpolates actual triangle and final unequal grid interval",()=>{
  const p=[850,700,50]; // final cell, u=.75 v=.5 => z=50
  near(cam.pick(cam.project(p,c),c,[m]),p);
 });
+
+test("plain drag pans and Ctrl-left drag orbits",()=>{
+ assert.equal(cam.dragMode(0,false),"pan");
+ assert.equal(cam.dragMode(0,true),"orbit");
+ assert.equal(cam.dragMode(0,true,true),"pan");
+ assert.equal(cam.dragMode(1,true),"pan");
+ assert.equal(cam.dragMode(2,true),"pan");
+});

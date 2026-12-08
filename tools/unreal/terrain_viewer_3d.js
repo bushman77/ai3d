@@ -2,6 +2,9 @@
 // These functions mirror the orthographic vertex shader. All screen
 // coordinates are normalized device coordinates (NDC), with Y up.
 const TerrainCamera = {
+ dragMode(button,ctrl,shift=false){
+  return button===0&&ctrl&&!shift?"orbit":"pan";
+ },
  project(p,c){
   const x=p[0]-c.center[0],y=p[1]-c.center[1],z=(p[2]-c.center[2])*c.exaggeration;
   const a=Math.cos(c.yaw)*x-Math.sin(c.yaw)*y,b=Math.sin(c.yaw)*x+Math.cos(c.yaw)*y;
@@ -142,8 +145,9 @@ class Terrain3D {
   this.cv.onpointerdown=e=>{
    if(drag||![0,1,2].includes(e.button))return;
    e.preventDefault();this.cv.setPointerCapture(e.pointerId);
-   drag={id:e.pointerId,x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button!==0};
-   if(!drag.pan){
+   drag={id:e.pointerId,x:e.clientX,y:e.clientY,button:e.button,
+    mode:TerrainCamera.dragMode(e.button,e.ctrlKey,e.shiftKey)};
+   if(drag.mode==="orbit"){
     const screen=this.screen(e),camera=this.camera();
     const point=TerrainCamera.pick(screen,camera,this.meshes.values());
     // Rebase the camera without any visual jump. The picked world point
@@ -156,7 +160,19 @@ class Terrain3D {
   this.cv.onpointermove=e=>{
    if(!drag||drag.id!==e.pointerId)return;
    const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;
-   if(drag.pan){this.pan[0]+=2*dx/this.cv.clientWidth;this.pan[1]-=2*dy/this.cv.clientHeight;}
+   const mode=TerrainCamera.dragMode(drag.button,e.ctrlKey,e.shiftKey);
+   if(mode!==drag.mode){
+    // Allow Ctrl to be pressed or released during the same drag.
+    // Anchor at the current pointer when entering orbit; do not apply
+    // the movement delta from the previous navigation mode.
+    drag.mode=mode;
+    if(mode==="orbit"){
+     const camera=this.camera(),point=TerrainCamera.pick(this.screen(e),camera,this.meshes.values());
+     this.center=point;this.pan=TerrainCamera.project(point,camera);
+    }
+    this.draw();return;
+   }
+   if(mode==="pan"){this.pan[0]+=2*dx/this.cv.clientWidth;this.pan[1]-=2*dy/this.cv.clientHeight;}
    else{this.yaw+=dx*.008;this.pitch=Math.max(.04,Math.min(1.56,this.pitch+dy*.008));}
    this.draw();
   };
