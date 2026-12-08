@@ -138,3 +138,24 @@ no additional offsets are hypothetical, not verified. No exact area, hole
 intent, continuous seam validation, repair, welding or asset export is claimed.
 Exit 3 means incomplete or sampled checks require review; JSON is retained.
 Optional matching local .usmap is accepted. Use authorized sources only.
+
+## EQ-005A: native landscape discovery and heightfield decoder foundation
+
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- test-heightfield
+    dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- inspect-landscapes /path/to/authorized/paks GAME_UE5_2 'full/indexed/tile_x{x}_y{y}.umap' 8 8 /new/path/native_landscapes.json
+
+Inspect non-LOD level packages for native Landscape/StreamingProxy actors,
+LandscapeComponent and collision component exports, explicit section bases,
+subsection dimensions, texture references, scale/bias and visibility-related
+weightmap metadata. No texture payload is read explicitly. Missing serialized
+fields are preserved as unknown. Exit 3 is an inspection/references review
+result; report retained. References found does not guarantee available pixels.
+The independent Heightfield decoder accepts only already decoded tightly packed
+linear mip-zero BGRA8 atlas pixels with explicit integer component offsets and
+1x1 or 2x2 subsections. It validates duplicate border heights and removes extra
+texels, decodes R:G to unsigned 16-bit samples and converts to local height
+(encoding - 32768)/128. Tested by an original in-memory fixture only; actual
+cooked mip decoding, atlas offset derivation, visibility masks, XY offsets,
+world transforms, cross-component stitching and EQG output are not implemented.
+Reference: https://dev.epicgames.com/documentation/unreal-engine/landscape-technical-guide-in-unreal-engine
+Use authorized sources only; no asset extraction or license assertion inferred.
