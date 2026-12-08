@@ -344,6 +344,32 @@ const TerrainEnvironment={
 };
 if(typeof module!=="undefined")module.exports=Object.assign(TerrainCamera,{normalize:TerrainNormalize,environment:TerrainEnvironment});
 
+// Root-cell paging is an approximation, not geometry-frustum culling.
+// Hard caps apply to resident pages, including candidate previews.
+const TerrainStream={
+ plan(index,focus,span,tileSize,includeCandidates){
+  if(span>tileSize*5)return index.overview?[index.overview]:[];
+  const dist=c=>Math.hypot((c.x+.5)*tileSize-focus[0],(c.y+.5)*tileSize-focus[1]);
+  const near=index.cells.filter(c=>dist(c)<=Math.max(tileSize*1.25,span*.8+tileSize*.7)).sort((a,b)=>dist(a)-dist(b));
+  const ordered=[];
+  // Nearest cell first; interleave primary and candidate detail when opted in.
+  for(const c of near){
+   const primary=c.pages.filter(id=>!index.pages[id].candidate),candidate=c.pages.filter(id=>index.pages[id].candidate);
+   for(let i=0;i<Math.max(primary.length,includeCandidates?candidate.length:0);i++){
+    if(primary[i])ordered.push(primary[i]);
+    if(includeCandidates&&candidate[i])ordered.push(candidate[i]);
+   }
+  }
+  let triangles=0,placements=0,meshes=0;const result=[];
+  for(const id of ordered){
+   const p=index.pages[id];
+   if(result.length>=8)break;
+   if(triangles+p.draw_triangles>24000000||placements+p.placements>60000||meshes+p.meshes>384)continue;
+   result.push(id);triangles+=p.draw_triangles;placements+=p.placements;meshes+=p.meshes;
+  }
+  return result;
+ }
+};
 class Terrain3D {
  constructor(info){
   this.info=info;this.cv=document.getElementById("terrain3d");this.el=id=>document.getElementById(id);
@@ -351,6 +377,7 @@ class Terrain3D {
   if(!this.gl)throw Error("WebGL2 unavailable; 2D inspection remains available.");
   this.meshes=new Map();this.generation=0;this.profileGeneration=0;this.selected=null;this.offsets=new Map();this.edgeCache=new Map();this.history=[];this.normalPlan=null;this.normalBusy=false;
   this.environmentGroups=[];this.environmentGeneration=0;this.environmentLabel="";
+  this.streamGroups=new Map();this.streamEpoch=0;this.streamSignature="";this.streamTimer=null;
   this.yaw=-.65;this.pitch=.75;this.zoom=1;this.pan=[0,0];this.center=[0,0,0];this.homeCenter=[0,0,0];this.extent=1;
   this.tileSize=(info.samples-1)*info.spacing_m;
   const gl=this.gl;
@@ -415,7 +442,13 @@ class Terrain3D {
   this.el("seams3d").onchange=()=>this.draw();
   this.el("terrainVisible").onchange=()=>this.draw();
   this.el("environmentVisible").onchange=()=>this.draw();
-  this.el("fixture3d").onclick=()=>this.makeFixture();
+  this.el("fixture3d").onclick=()=>{this.stopStream();this.makeFixture();};
+  this.el("autoStream").onchange=()=>{if(this.el("autoStream").checked){this.environmentGeneration++;this.clearEnvironment();this.el("environmentVisible").checked=true;this.scheduleStream(true);}else{this.stopStream();if(this.worldPages)this.chooseWorldCell();}};
+  this.el("streamCandidates").onchange=()=>this.scheduleStream(true);
+  this.el("cameraDown").onclick=()=>this.moveCameraZ(-50);
+  this.el("cameraUp").onclick=()=>this.moveCameraZ(50);
+  this.el("cameraZ").onchange=()=>{const z=this.el("cameraZ").valueAsNumber;if(Number.isFinite(z))this.moveCameraZ(z-this.center[2]);};
+  this.cv.onkeydown=e=>{if(e.key==="PageDown"||e.key==="PageUp"){e.preventDefault();this.moveCameraZ(e.key==="PageDown"?-25:25);}};
   const vi=this.info.visibility_preview;
   if(vi){
    this.el("visibilityControl").hidden=false;this.el("visibility3d").checked=true;
@@ -424,7 +457,7 @@ class Terrain3D {
   }
   this.el("environmentLoad").onclick=()=>this.loadEnvironment();
   this.el("environmentFocus").onclick=()=>this.focusEnvironment();
-  this.el("environmentClear").onclick=()=>{this.environmentGeneration++;this.clearEnvironment();this.el("environmentStatus").textContent="No environmental layer loaded.";this.draw();};
+  this.el("environmentClear").onclick=()=>{this.stopStream();this.environmentGeneration++;this.clearEnvironment();this.el("environmentStatus").textContent="No environmental layer loaded.";this.draw();};
   this.el("reset3d").onclick=()=>{this.reset();this.draw();};
   this.el("world3d").onclick=()=>{const scope=this.el("scope3d");if(scope.value!=="world"){scope.value="world";this.load();}else{this.reset();this.draw();}};
   this.el("viewOnly3d").onclick=()=>{const b=this.el("viewOnly3d"),active=this.el("scene3d").classList.toggle("view-only");b.setAttribute("aria-pressed",String(active));b.textContent=active?"Show diagnostics":"Hide diagnostics";};
@@ -442,10 +475,10 @@ class Terrain3D {
   let drag=null;
   this.cv.onpointerdown=e=>{
    if(drag||![0,1,2].includes(e.button))return;
-   e.preventDefault();this.cv.setPointerCapture(e.pointerId);
+   e.preventDefault();this.cv.focus({preventScroll:true});this.cv.setPointerCapture(e.pointerId);
    drag={id:e.pointerId,x:e.clientX,y:e.clientY,button:e.button,
     mode:TerrainCamera.dragMode(e.button,e.ctrlKey,e.shiftKey),startX:e.clientX,startY:e.clientY,moved:e.ctrlKey||e.shiftKey||e.button!==0};
-   if(drag.mode==="orbit"){
+   if(drag.mode==="orbit"&&!this.el("freePivot").checked){
     const screen=this.screen(e),camera=this.camera();
     const point=TerrainCamera.pick(screen,camera,this.meshes.values());
     // Rebase the camera without any visual jump. The picked world point
@@ -473,19 +506,20 @@ class Terrain3D {
     // Anchor at the current pointer when entering orbit; do not apply
     // the movement delta from the previous navigation mode.
     drag.mode=mode;
-    if(mode==="orbit"){
+    if(mode==="orbit"&&!this.el("freePivot").checked){
      const camera=this.camera(),point=TerrainCamera.pick(this.screen(e),camera,this.meshes.values());
      this.center=point;this.pan=TerrainCamera.project(point,camera);
     }
     this.draw();return;
    }
    if(mode==="pan"){this.pan[0]+=2*dx/this.cv.clientWidth;this.pan[1]-=2*dy/this.cv.clientHeight;}
-   else{this.yaw+=dx*.008;this.pitch=Math.max(.04,Math.min(1.56,this.pitch+dy*.008));}
+   else{this.yaw+=dx*.008;this.pitch=Math.max(this.el("freePivot").checked?-1.56:.04,Math.min(1.56,this.pitch+dy*.008));}
    this.draw();
   };
   this.cv.addEventListener("wheel",e=>{
    e.preventDefault();
    const screen=this.screen(e),delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?this.cv.clientHeight:1);
+   if(e.shiftKey){this.moveCameraZ(-delta*.25);return;}
    const next=Math.max(.02,Math.min(4096,this.zoom*Math.exp(-delta*.001)));
    this.pan=TerrainCamera.zoomPan(this.pan,screen,this.zoom,next);
    this.zoom=next;this.draw();
@@ -495,6 +529,63 @@ class Terrain3D {
   this.initWorldPages();
  }
  status(s){this.el("status3d").textContent=s;}
+ moveCameraZ(delta){
+  if(!Number.isFinite(delta))return;
+  this.el("freePivot").checked=true;
+  this.center[2]=Math.max(-100000,Math.min(100000,this.center[2]+delta));
+  this.draw();
+ }
+ disposeGroups(groups){
+  const gl=this.gl;for(const g of groups){gl.deleteBuffer(g.vbo);gl.deleteBuffer(g.ibo);gl.deleteBuffer(g.instances);}
+ }
+ stopStream(){
+  this.el("autoStream").checked=false;this.streamEpoch++;this.streamSignature="";
+  clearTimeout(this.streamTimer);this.streamTimer=null;
+  for(const entry of this.streamGroups.values())this.disposeGroups(entry.groups);
+  this.streamGroups.clear();this.el("streamStatus").textContent="";
+ }
+ streamPlan(){
+  const camera=this.camera(),ray=TerrainCamera.ray([0,0],camera);
+  // Center of view at pivot elevation, falling back to the view plane near horizon.
+  let focus=ray.origin;
+  if(Math.abs(ray.direction[2])>.2){
+   const t=(camera.center[2]-ray.origin[2])/ray.direction[2];
+   focus=TerrainCamera.point(ray,t);
+  }
+  const span=2*this.extent/this.zoom/Math.min(1,Math.max(.1,camera.aspect));
+  return TerrainStream.plan(this.worldPages,focus,span,this.tileSize,this.el("streamCandidates").checked);
+ }
+ scheduleStream(force=false){
+  if(!this.worldPages||this.lost||!this.el("autoStream").checked)return;
+  const ids=this.streamPlan(),signature=ids.join(",");
+  if(!force&&signature===this.streamSignature)return;
+  this.streamSignature=signature;const gen=++this.streamEpoch;
+  clearTimeout(this.streamTimer);
+  this.streamTimer=setTimeout(()=>this.updateStream(ids,gen),120);
+ }
+ async updateStream(ids,gen){
+  if(gen!==this.streamEpoch||this.lost||!this.el("autoStream").checked)return;
+  const keep=new Set(ids);
+  for(const [id,entry] of this.streamGroups)if(!keep.has(id)){this.disposeGroups(entry.groups);this.streamGroups.delete(id);}
+  this.el("streamStatus").textContent="Loading "+ids.length+" budgeted pages…";
+  this.draw();
+  let failures=0;
+  for(const id of ids){
+   if(gen!==this.streamEpoch||this.lost||!this.el("autoStream").checked)return;
+   if(this.streamGroups.has(id))continue;
+   try{
+    const data=await this.json("/world-page?id="+encodeURIComponent(id));
+    if(gen!==this.streamEpoch||this.lost||!this.el("autoStream").checked)return;
+    const groups=this.uploadEnvironment(data);
+    this.streamGroups.set(id,{groups,placements:data.placements.length});
+    this.draw();
+   }catch(e){if(gen!==this.streamEpoch)return;failures++;this.el("streamStatus").textContent=String(e);}
+  }
+  if(gen!==this.streamEpoch)return;
+  const total=[...this.streamGroups.values()].reduce((n,e)=>n+e.placements,0);
+  this.el("streamStatus").textContent=this.streamGroups.size+"/"+ids.length+" pages · "+total+" placements · "+failures+" failures · "+(ids[0]==="overview"?"world overview subset":"nearby root-cell detail (budgeted)");
+  this.el("environmentStatus").textContent="AUTOMATIC PREVIEW · registration and candidate activation unverified";
+ }
  async json(url){const r=await fetch(url);if(!r.ok)throw Error(url+": "+r.statusText);return r.json();}
  key(x,y){return x+","+y;}
  selectedKey(){return this.selected?this.key(this.selected.x,this.selected.y):"";}
@@ -720,10 +811,9 @@ class Terrain3D {
   const gl=this.gl;for(const g of this.environmentGroups){gl.deleteBuffer(g.vbo);gl.deleteBuffer(g.ibo);gl.deleteBuffer(g.instances);}
   this.environmentGroups=[];this.environmentLabel="";this.environmentFocus=null;
  }
- installEnvironment(data,label){
+ uploadEnvironment(data){
   TerrainEnvironment.validate(data);
-  this.clearEnvironment();
-  const gl=this.gl,by=new Map();
+  const gl=this.gl,by=new Map(),groups=[];
   for(const p of data.placements){if(!by.has(p.mesh))by.set(p.mesh,[]);by.get(p.mesh).push(p);}
   for(const m of data.meshes){
    const placements=by.get(m.id)||[];if(!placements.length)continue;
@@ -731,8 +821,12 @@ class Terrain3D {
    gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(m.positions),gl.STATIC_DRAW);
    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(m.indices),gl.STATIC_DRAW);
    gl.bindBuffer(gl.ARRAY_BUFFER,instances);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(placements.flatMap(p=>[...p.position_m,...p.scale,...p.rotation_xyzw])),gl.STATIC_DRAW);
-   this.environmentGroups.push({vbo,ibo,instances,count:m.indices.length,placements:placements.length,color:m.color});
+   groups.push({vbo,ibo,instances,count:m.indices.length,placements:placements.length,color:m.color});
   }
+  return groups;
+ }
+ installEnvironment(data,label){
+  const groups=this.uploadEnvironment(data);this.clearEnvironment();this.environmentGroups=groups;
   this.environmentLabel=label;
   this.environmentFocus=null;
   if(data.placements.length){
@@ -798,10 +892,13 @@ class Terrain3D {
     cell.value=key;this.chooseWorldCell();
    };
    this.el("environmentLoad").onclick=()=>this.chooseWorldCell();
-   this.chooseWorldCell();
+   // Populate manual selectors without replacing the auto-streamed scene.
+   const overviewOption=document.createElement("option");overviewOption.value=index.overview||"";overviewOption.textContent="Overview (manual)";this.el("worldPage").replaceChildren(overviewOption);
+   this.el("autoStream").checked=true;this.scheduleStream(true);
   }catch(e){this.el("environmentStatus").textContent=String(e);}
  }
  chooseWorldCell(){
+  this.stopStream();
   const cell=this.el("worldCell").value,page=this.el("worldPage"),index=this.worldPages;
   const ids=cell==="overview"?(index.overview?[index.overview]:[]):index.cells.find(c=>c.x+","+c.y===cell)?.pages||[];
   page.replaceChildren();
@@ -813,6 +910,7 @@ class Terrain3D {
   else{this.environmentGeneration++;this.clearEnvironment();this.draw();}
  }
  async loadWorldPage(id){
+  this.stopStream();
   const gen=++this.environmentGeneration;
   this.el("worldPageStatus").textContent="Loading "+id+"…";
   try{
@@ -849,10 +947,11 @@ class Terrain3D {
   this.draw();
  }
  drawEnvironment(){
-  if(!this.el("environmentVisible").checked||!this.environmentGroups.length)return;
+  const groups=this.el("autoStream").checked?[...this.streamGroups.values()].flatMap(e=>e.groups):this.environmentGroups;
+  if(!this.el("environmentVisible").checked||!groups.length)return;
   const gl=this.gl,u=this.uniform;
   gl.uniform1i(u.environmentMode,1);gl.uniform1i(u.lineMode,2);gl.uniform1f(u.zOffset,0);
-  for(const g of this.environmentGroups){
+  for(const g of groups){
    gl.uniform3fv(u.tint,g.color);
    gl.bindBuffer(gl.ARRAY_BUFFER,g.vbo);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
    gl.bindBuffer(gl.ARRAY_BUFFER,g.instances);
@@ -916,6 +1015,8 @@ class Terrain3D {
  }
  draw(){
   if(this.lost)return;
+  if(document.activeElement!==this.el("cameraZ"))this.el("cameraZ").value=this.center[2].toFixed(2);
+  this.scheduleStream();
   const gl=this.gl,cv=this.cv,u=this.uniform;
   const ratio=Math.min(2,window.devicePixelRatio||1),w=Math.max(1,Math.round(cv.clientWidth*ratio)),h=Math.max(1,Math.round(cv.clientHeight*ratio));
   if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}
