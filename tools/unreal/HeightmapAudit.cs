@@ -41,6 +41,18 @@ internal static class HeightmapAudit
         }
         return(n,mismatches,max);
     }
+    // Block-local section coordinates are candidates until the attachment and
+    // serialized component translation independently agree. A missing zero
+    // translation is explicitly labelled as a provisional default.
+    private static string SectionStatus(int x,int y,int quads,double[]? location,string? parent,HashSet<string> roots)
+    {
+        if(parent is null||!roots.Contains(parent))return "root_attachment_unresolved";
+        if(quads<=0||x%quads!=0||y%quads!=0)return "section_grid_mismatch";
+        if(location is null)return x==0&&y==0?"provisional_zero_translation":"missing_nonzero_translation";
+        if(location.Length!=3||!location.All(double.IsFinite)||Math.Abs(location[0]-x)>1e-5||
+           Math.Abs(location[1]-y)>1e-5||Math.Abs(location[2])>1e-5)return "section_translation_mismatch";
+        return "serialized_translation_matches_section";
+    }
     private static object? Property<T>(UObject o,string name,Func<T,object?> format)
     {
         if(!o.Properties.Any(p=>p.Name.Text==name))return null;
@@ -109,6 +121,7 @@ internal static class HeightmapAudit
         var rows=new List<object>();
         var textures=new Dictionary<string,TextureInfo>(StringComparer.Ordinal);
         int total=0,rectOk=0,roots=0,layerRecords=0,visibilityCandidates=0,failed=0,overlapPairs=0,decoded=0,decodeFailures=0,expectedRoots=0;
+        int seamPairs=0,seamMismatchPairs=0,seamSamples=0,seamMismatches=0,sectionVerified=0,sectionDefaults=0,sectionReview=0,duplicateSections=0;
         foreach(var l in levels)
         {
             int? x=localBlocks?null:l.GetProperty("x").GetInt32(),y=localBlocks?null:l.GetProperty("y").GetInt32();
@@ -120,6 +133,11 @@ internal static class HeightmapAudit
             total+=expected.Length;
             expectedRoots+=records.Count(r=>r.TryGetProperty("root_component",out _));
             var payloads=new Dictionary<string,byte[]>(StringComparer.Ordinal);
+            var rootPaths=new HashSet<string>(StringComparer.Ordinal);
+            var fields=new Dictionary<(string Root,int X,int Y,int Quads),(string Component,ushort[,] Data)>();
+            var seamRows=new List<object>();
+            var sectionRows=new List<object>();
+            var duplicateKeys=new HashSet<(string Root,int X,int Y,int Quads)>();
             try
             {
                 var package=provider.LoadPackage(path);
@@ -132,7 +150,7 @@ internal static class HeightmapAudit
                     {
                         string rootPath=ReferencePath(actor,"root_component");
                         var root=objects[rootPath];
-                        rootRows.Add(Transform(root));roots++;
+                        rootRows.Add(Transform(root));rootPaths.Add(rootPath);roots++;
                     }
                     catch(Exception e){errors.Add("Root: "+e.Message);}
                 }
@@ -186,6 +204,24 @@ internal static class HeightmapAudit
                                     min_local_height=Heightfield.LocalHeight(min),max_local_height=Heightfield.LocalHeight(max),
                                     duplicated_subsection_edges_validated=n==2};
                                 decoded++;
+                                int sx=component.SectionBaseX,sy=component.SectionBaseY;
+                                bool explicitLocation=component.Properties.Any(p=>p.Name.Text=="RelativeLocation");
+                                double[]? location=component.TryGetValue<FVector>(out var loc,"RelativeLocation")&&explicitLocation
+                                    ?new double[]{loc.X,loc.Y,loc.Z}:null;
+                                string? parent=component.TryGetValue<FPackageIndex>(out var par,"AttachParent")?par.ResolvedObject?.GetPathName():null;
+                                string sectionStatus=SectionStatus(sx,sy,q*n,location,parent,rootPaths);
+                                if(explicitLocation&&location is null)sectionStatus="undecoded_translation";
+                                if(component.Template is not null)sectionStatus="template_requires_review";
+                                if(sectionStatus=="serialized_translation_matches_section")sectionVerified++;
+                                else if(sectionStatus=="provisional_zero_translation")sectionDefaults++;
+                                else sectionReview++;
+                                sectionRows.Add(new{component=componentPath,root=parent,section_x=sx,section_y=sy,
+                                    component_quads=q*n,serialized_location=location,section_status=sectionStatus});
+                                if(parent is not null&&rootPaths.Contains(parent))
+                                {
+                                    var key=(parent,sx,sy,q*n);
+                                    if(!fields.TryAdd(key,(componentPath,field))){duplicateSections++;duplicateKeys.Add(key);}
+                                }
                             }
                             catch(Exception ex){decodeFailures++;sampleAudit=new{status="review_required",error=ex.GetType().Name+": "+ex.Message};}
                         }
@@ -201,8 +237,24 @@ internal static class HeightmapAudit
                 }
             }
             catch(Exception e){errors.Add("Package: "+e.Message);}
+            foreach(var kv in fields)
+            {
+                var k=kv.Key;
+                if(duplicateKeys.Contains(k))continue;
+                foreach(bool alongX in new[]{true,false})
+                {
+                    var neighbor=(k.Root,k.X+(alongX?k.Quads:0),k.Y+(alongX?0:k.Quads),k.Quads);
+                    if(duplicateKeys.Contains(neighbor)||!fields.TryGetValue(neighbor,out var other))continue;
+                    var edge=Edge(kv.Value.Data,other.Data,alongX);
+                    seamPairs++;seamSamples+=edge.Samples;seamMismatches+=edge.Mismatches;
+                    if(edge.Mismatches>0)seamMismatchPairs++;
+                    seamRows.Add(new{a=kv.Value.Component,b=other.Component,axis=alongX?"x":"y",
+                        samples=edge.Samples,mismatches=edge.Mismatches,max_encoded_difference=edge.MaxDifference});
+                }
+            }
             if(errors.Count>0||expected.Length!=l.GetProperty("landscape_components").GetInt32())failed++;
-            rows.Add(new{x,y,package=path,expected_components=expected.Length,roots=rootRows,components,errors});
+            rows.Add(new{x,y,package=path,expected_components=expected.Length,roots=rootRows,components,errors,
+                section_checks=sectionRows,neighbor_edge_checks=seamRows});
             Console.WriteLine($"[{(localBlocks?path:$"{x},{y}")}] components={components.Count}/{expected.Length}, roots={rootRows.Count}, errors={errors.Count}, decoded_total={decoded}");
         }
         int suitable=textures.Values.Count(t=>t.Format=="PF_B8G8R8A8"&&t.FullSizeMip);
@@ -211,7 +263,7 @@ internal static class HeightmapAudit
             levels=levels.Length,levels_with_errors=failed,components=total,atlas_rectangles_nonoverlapping_with_prior=rectOk,
             atlas_overlap_pairs=overlapPairs,unique_heightmap_textures=textures.Count,bgra8_full_size_mip_textures=suitable,
             root_transforms_reported=roots,components_with_layer_allocations=layerRecords,visibility_name_candidates=visibilityCandidates,
-            mounted_containers=provider.MountedVfs.Count,height_data_decoded=localBlocks&&decoded==total&&total>0,decoded_components=decoded,decode_failures=decodeFailures,shared_heights_validated=false,visibility_resolved=false,placement_resolved=false};
+            mounted_containers=provider.MountedVfs.Count,height_data_decoded=localBlocks&&decoded==total&&total>0,decoded_components=decoded,decode_failures=decodeFailures,section_serialized_matches=sectionVerified,section_provisional_zero_defaults=sectionDefaults,section_review_required=sectionReview,duplicate_section_keys=duplicateSections,neighbor_edges_checked=seamPairs,neighbor_edges_with_mismatch=seamMismatchPairs,neighbor_edge_samples=seamSamples,neighbor_edge_sample_mismatches=seamMismatches,shared_heights_validated=false,visibility_resolved=false,placement_resolved=false};
         var report=new{schema=localBlocks?"ai3d.block-heightmap-audit.v1":"ai3d.heightmap-metadata-audit.v1",engine=game.ToString(),source_report=args[3],sparse_grid=sparse,summary,
             caveats=new[]{localBlocks?"Native sample ranges are in landscape-local units; no geometry or raw texture payload is exported.":"Mip metadata does not prove bulk payload availability or linear layout; no bulk data explicitly read.",
                 "Atlas bounds and overlap checks are per owning level; pixel values and shared component heights remain untested on source.",
@@ -244,7 +296,15 @@ internal static class HeightmapAudit
         if(Edge(f,east,true)!=(4,0,0)||Edge(f,south,false)!=(4,0,0))throw new Exception("Shared edge");
         east[2,0]+=7;
         if(Edge(f,east,true)!=(4,1,7))throw new Exception("Mismatch");
-        Console.WriteLine("Heightmap audit self-test: 6 checks passed");
+        var roots=new HashSet<string>{"root"};
+        if(SectionStatus(126,0,126,[126,0,0],"root",roots)!="serialized_translation_matches_section"||
+           SectionStatus(0,0,126,null,"root",roots)!="provisional_zero_translation"||
+           SectionStatus(126,0,126,null,"root",roots)!="missing_nonzero_translation"||
+           SectionStatus(126,0,126,[0,0,0],"root",roots)!="section_translation_mismatch"||
+           SectionStatus(0,0,126,null,"other",roots)!="root_attachment_unresolved"||
+           SectionStatus(1,0,126,[1,0,0],"root",roots)!="section_grid_mismatch")
+            throw new Exception("Section validation");
+        Console.WriteLine("Heightmap audit self-test: 12 checks passed");
         return 0;
     }
 }

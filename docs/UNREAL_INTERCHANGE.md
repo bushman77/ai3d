@@ -846,3 +846,7 @@ Replays the unchanged transform acceptance logic against previous local summarie
 `audit-block-heightmaps <authorized-paks> <EGame> <landscape-package-inspection.json> <new-report.json> --authorized [mappings.usmap]`
 
 Uses the existing atlas rectangle and Heightfield.Decode checks for one- and two-subsection components, without assigning artificial world-grid coordinates. Reports actual native sample ranges, root transform properties, parser and serialized section bases and exact DataLayer allocation counts. Duplicate subsection height disagreement, unsupported texture layout and missing payloads are reported. No raw asset payload is written; no runtime registration, inter-component seams or visibility masks are verified. Original grid input retains its previous semantics.
+
+## EQ-015D: block landscape section and seam validation
+
+Rerun `audit-block-heightmaps` to a new report path. Each block-local component is checked against its declared root and parser section base. Explicit relative translations must agree; omitted zero translations remain labelled provisional. Adjacent equal-resolution components under the same root are compared using their decoded edge heights, without averaging or modifying them. Duplicate section keys are reported and excluded from edge pairing. This is a diagnostic of parser section coordinates, not proof that every expected neighbor or runtime variant is present; `shared_heights_validated` remains false pending full topology/registration validation. Existing grid audit results retain their original meaning.
