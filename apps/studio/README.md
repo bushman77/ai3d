@@ -349,7 +349,7 @@ runtime requirements. Keep existing user output and model directories.
 
 ## UI-006B — Local inference providers and executable discovery
 
-Settings / Inference engines detects llama.cpp and Ollama executables
+Settings / Inference providers detects llama.cpp and Ollama executables
 from known installation locations, PATH and user overrides, and the
 LM Studio lms CLI where present. It probes local server model-list APIs
 on configurable loopback ports (llama.cpp 8080, Ollama 11434,
