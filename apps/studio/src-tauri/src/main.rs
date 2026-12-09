@@ -253,15 +253,13 @@ async fn model_hub(app: tauri::AppHandle, repository: String, mut request: serde
         use std::{io::Write, process::{Command, Stdio}};
         let _guard = MODEL_HUB_LOCK.try_lock().map_err(|_| "Another Model Hub operation is running.")?;
         let root = checked_root(&repository)?;
-        let helper=root.join("ai3d/studio_model_hub.py");
-        if !helper.is_file(){return Err("Model Hub source is missing from this workspace. Install a current AI3D Studio package or select a complete development checkout.".into());}
         let python=dependencies::model_hub_python(&app,&root)?;
         let root_path=display_path(&root);
-        let helper_path=display_path(&helper);
+        let helper=include_str!(concat!(env!("OUT_DIR"),"/studio_model_hub.py"));
         let input = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
         if input.len() > 65536 { return Err("Model Hub request too large".into()); }
         let mut cmd=Command::new(python);
-        cmd.args(["-I","-X","utf8",&helper_path]).current_dir(root_path)
+        cmd.args(["-I","-X","utf8","-c",helper]).current_dir(root_path)
             .env("PYTHONUTF8","1").env("HF_HUB_DISABLE_PROGRESS_BARS","1");
         #[cfg(windows)] {
             use std::os::windows::process::CommandExt;
