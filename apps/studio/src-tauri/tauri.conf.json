@@ -25,6 +25,13 @@
     }
   },
   "bundle": {
-    "active": false
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "shortDescription": "AI3D Studio development environment",
+    "longDescription": "Local AI3D Studio desktop interface. An AI3D checkout and separate processing runtimes are required."
   }
 }
