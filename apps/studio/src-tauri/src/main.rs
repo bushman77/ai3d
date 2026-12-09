@@ -1,0 +1,224 @@
+use serde::{Deserialize, Serialize};
+use std::{env, fs, path::{Path, PathBuf}};
+use tauri::Manager;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Settings {
+    repository: String,
+    #[serde(default)]
+    last_project: Option<String>,
+}
+#[derive(Debug, Serialize)]
+struct Project {
+    name: String,
+    kind: &'static str,
+    detail: &'static str,
+    path: String,
+    evidence: String,
+    modified: u64,
+}
+#[derive(Serialize)]
+struct Runtime {
+    name: &'static str,
+    location: Option<String>,
+    detail: &'static str,
+}
+#[derive(Serialize)]
+struct Inventory {
+    projects: Vec<Project>,
+    runtimes: Vec<Runtime>,
+    warnings: Vec<String>,
+}
+
+fn default_settings() -> Settings {
+    let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from).unwrap_or_default();
+    let cwd = env::current_dir().unwrap_or_default();
+    let root = cwd.ancestors().find(|p| p.join("ai3d/cli.py").is_file())
+        .map(Path::to_path_buf).unwrap_or_else(|| home.join("ai3d"));
+    Settings { repository: root.to_string_lossy().into_owned(), last_project: None }
+}
+fn checked_root(value: &str) -> Result<PathBuf, String> {
+    let root = Path::new(value).canonicalize().map_err(|e| format!("Repository: {e}"))?;
+    if !root.join("ai3d/cli.py").is_file() {
+        return Err("Choose the AI3D repository directory (containing ai3d/cli.py).".into());
+    }
+    Ok(root)
+}
+fn settings_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_config_dir().map_err(|e| e.to_string())?.join("settings.json"))
+}
+#[tauri::command]
+fn load_settings(app: tauri::AppHandle) -> Result<Settings, String> {
+    match fs::read(settings_path(&app)?) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("Settings: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(default_settings()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+#[tauri::command]
+fn save_settings(app: tauri::AppHandle, mut settings: Settings) -> Result<Settings, String> {
+    settings.repository = checked_root(&settings.repository)?.to_string_lossy().into_owned();
+    let path = settings_path(&app)?;
+    let parent = path.parent().ok_or("Missing settings directory")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("tmp");
+    let data = serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?;
+    fs::write(&tmp, data).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    Ok(settings)
+}
+
+fn folders(parent: &Path, warnings: &mut Vec<String>) -> Vec<PathBuf> {
+    let mut result = Vec::new();
+    let entries = match fs::read_dir(parent) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return result,
+        Err(e) => { warnings.push(format!("{}: {e}", parent.display())); return result; }
+    };
+    for (i, entry) in entries.enumerate() {
+        if i >= 5000 {
+            warnings.push(format!("{}: directory scan capped at 5000 entries", parent.display()));
+            break;
+        }
+        match entry {
+            Ok(e) if e.file_type().map(|t| t.is_dir()).unwrap_or(false) => result.push(e.path()),
+            Ok(_) => {},
+            Err(e) => warnings.push(e.to_string()),
+        }
+    }
+    result.sort();
+    result
+}
+fn add_project(projects: &mut Vec<Project>, path: &Path, kind: &'static str, detail: &'static str, evidence: &str) {
+    let file = path.join(evidence);
+    if !file.is_file() { return; }
+    let modified = fs::metadata(&file).and_then(|m| m.modified()).ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    projects.push(Project {
+        name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        kind, detail, path: path.to_string_lossy().into_owned(), evidence: evidence.into(), modified,
+    });
+}
+fn world_index(path: &Path) -> bool {
+    let index = path.join("index.json");
+    // Parse bounded metadata only; never load geometry on the home page.
+    if !fs::metadata(&index).map(|m| m.len() <= 32 * 1024 * 1024).unwrap_or(false) { return false; }
+    let Ok(bytes) = fs::read(index) else { return false; };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return false; };
+    value.get("schema").and_then(|v| v.as_str()) == Some("ai3d.world-preview-pages.v1")
+        && path.join("pages").is_dir() && path.join("meshes").is_dir()
+}
+fn discover(root: &Path) -> (Vec<Project>, Vec<String>) {
+    let out = root.join("outputs");
+    let mut projects = Vec::new();
+    let mut warnings = Vec::new();
+    for path in folders(&out, &mut warnings) {
+        for (file, detail) in [("07_rigged.glb", "Rigged character"), ("06_game.glb", "Game mesh"),
+            ("05_painted.glb", "Textured mesh"), ("03_shape.glb", "Generated shape"), ("01_reference.png", "Reference image")] {
+            if path.join(file).is_file() {
+                add_project(&mut projects, &path, "Characters", detail, file);
+                break;
+            }
+        }
+    }
+    let arch = out.join("architecture");
+    for path in folders(&arch, &mut warnings) {
+        if path.join("modules").is_dir() { add_project(&mut projects, &path, "Architecture", "Module kit", "manifest.json"); }
+    }
+    for (folder, evidence, detail) in [("buildings", "building.glb", "Building"),
+        ("families", "family.json", "Building family"), ("settlements", "settlement.blend", "Settlement scene"),
+        ("game_packs", "pack.json", "Game asset pack")] {
+        for path in folders(&arch.join(folder), &mut warnings) {
+            add_project(&mut projects, &path, "Architecture", detail, evidence);
+        }
+    }
+    for path in folders(&out.join("unreal"), &mut warnings) {
+        if world_index(&path) { add_project(&mut projects, &path, "Worlds", "World page library", "index.json"); }
+    }
+    for path in folders(&out.join("eqemu"), &mut warnings) {
+        let file = format!("{}.eqg", path.file_name().unwrap_or_default().to_string_lossy());
+        add_project(&mut projects, &path, "Exports", "EQG archive", &file);
+    }
+    projects.sort_by(|a,b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
+    (projects, warnings)
+}
+fn locate(names: &[&str], candidates: &[PathBuf]) -> Option<String> {
+    let explicit = candidates.iter().find(|p| p.is_file()).cloned();
+    let found = explicit.or_else(|| {
+        let paths = env::var_os("PATH")?;
+        for dir in env::split_paths(&paths) {
+            for name in names {
+                let p = dir.join(name);
+                if p.is_file() { return Some(p); }
+                #[cfg(windows)] {
+                    let p = dir.join(format!("{name}.exe"));
+                    if p.is_file() { return Some(p); }
+                }
+            }
+        }
+        None
+    });
+    found.map(|p| p.to_string_lossy().into_owned())
+}
+fn runtimes(root: &Path) -> Vec<Runtime> {
+    let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default();
+    let entries = [
+        ("Python", vec!["python3","python"], vec![], "Core processing"),
+        ("Blender", vec!["blender"], vec![home.join("opt/blender-4.5.17-linux-x64/blender")], "Mesh and rigging"),
+        ("NVIDIA utilities", vec!["nvidia-smi"], vec![], "GPU utility (not a CUDA compatibility test)"),
+        ("stable-diffusion.cpp", vec!["sd-cli"], vec![root.join("stable-diffusion.cpp/build/bin/sd-cli")], "Image generation"),
+        ("Hunyuan3D", vec![], vec![root.join("Hunyuan3D-2/.venv/bin/python")], "Separate Python environment"),
+        ("Paint3D", vec![], vec![root.join("AiGameKit/.venv/bin/python")], "Separate Python environment"),
+        (".NET", vec!["dotnet"], vec![], "Unreal interchange"),
+        ("Native EQG writer", vec![], vec![root.join("ai3d/export/eqemu/native.py")], "Compiler source"),
+        ("Wine", vec!["wine"], vec![], "Optional EQGZI compatibility"),
+    ];
+    entries.into_iter().map(|(name,names,paths,detail)| Runtime {
+        name, location: locate(&names, &paths), detail,
+    }).collect()
+}
+#[tauri::command]
+async fn scan_workspace(repository: String) -> Result<Inventory, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = checked_root(&repository)?;
+        let (projects, warnings) = discover(&root);
+        Ok(Inventory { projects, runtimes: runtimes(&root), warnings })
+    }).await.map_err(|e| e.to_string())?
+}
+
+fn main() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![load_settings, save_settings, scan_workspace])
+        .run(tauri::generate_context!())
+        .expect("Unable to start AI3D Studio");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn discovers_only_recognized_local_outputs() {
+        let root = env::temp_dir().join(format!("ai3d-studio-test-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let paths = ["outputs/mara/07_rigged.glb", "outputs/mara/06_game.glb",
+            "outputs/architecture/families/gateway/family.json", "outputs/eqemu/test/test.eqg",
+            "outputs/unrelated/random.json"];
+        for file in paths {
+            let p = root.join(file);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, "").unwrap();
+        }
+        let world = root.join("outputs/unreal/world");
+        fs::create_dir_all(world.join("pages")).unwrap();
+        fs::create_dir_all(world.join("meshes")).unwrap();
+        fs::write(world.join("index.json"), r#"{"schema":"ai3d.world-preview-pages.v1"}"#).unwrap();
+        let (projects, warnings) = discover(&root);
+        fs::remove_dir_all(root).unwrap();
+        assert!(warnings.is_empty());
+        assert_eq!(projects.len(), 4);
+        assert!(projects.iter().any(|p| p.kind=="Worlds"));
+        assert!(projects.iter().any(|p| p.name=="mara" && p.evidence=="07_rigged.glb"));
+        assert!(!projects.iter().any(|p| p.name=="unrelated"));
+    }
+}
