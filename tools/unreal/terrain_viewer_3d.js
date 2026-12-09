@@ -480,7 +480,11 @@ const TerrainStream={
   });
   const limits={pages:8,draw_triangles:24000000,placements:60000,meshes:384};
   const details={};
-  const selected=this.budget(index,ordered,details,limits);
+  const terrainLimits={pages:12,draw_triangles:2000000,placements:1024,meshes:192};
+  const terrainOrder=ordered.filter(id=>index.pages[id].nested_landscape);
+  const architectureOrder=ordered.filter(id=>!index.pages[id].nested_landscape);
+  const terrainSelected=this.budget(index,terrainOrder,details,terrainLimits);
+  const selected=[...terrainSelected,...this.budget(index,architectureOrder,details,limits)];
   const pages=ordered.map(id=>{
    const p=index.pages[id],score=scores.get(id),indexed=Number.isFinite(score[0]);
    return {id,label:p.label||"",priority_structure:indexed&&score[5]<=0,
@@ -492,7 +496,8 @@ const TerrainStream={
   for(const id of selected)for(const k of ["draw_triangles","placements","meshes"])used[k]+=index.pages[id][k];
   return {selected,total:ids.length,indexed:ids.filter(id=>boxes[id]||spatial?.pages?.[id]).length,
    structural_radius_m:64,nearby_structure_pages:nearby.length,
-   selected_structure_pages:nearby.filter(p=>p.selected).length,limits,used,pages};
+   selected_structure_pages:nearby.filter(p=>p.selected).length,limits:Object.fromEntries(Object.keys(limits).map(k=>[k,limits[k]+(terrainOrder.length?terrainLimits[k]:0)])),used,pages,
+   terrain:{selected:terrainSelected,total:terrainOrder.length,limits:terrainLimits},architecture_limits:limits};
  },
  budget(index,ordered,details=null,limits={pages:8,draw_triangles:24000000,placements:60000,meshes:384}){
   let triangles=0,placements=0,meshes=0;const result=[];
@@ -624,6 +629,13 @@ const WalkCollision={
    }
   }
   const hit=this.envRay(candidates,o,dir,max,n=>Math.abs(n[2])>1e-6);
+  return hit?{...hit,z:o[2]-hit.t}:null;
+ },
+ // Indoor spawn is bounded to the current level, never the exterior roof.
+ facilitySurface(groups,position){
+  const o=[position[0],position[1],position[2]+2],candidates=[];
+  for(const g of groups){const m=g.collider;if(!m)continue;for(const r of m.instances){if(Math.abs(r.c[0]-o[0])<=r.radius&&Math.abs(r.c[1]-o[1])<=r.radius&&r.c[2]+r.radius>=o[2]-12&&r.c[2]-r.radius<=o[2])candidates.push([m,r]);}}
+  const hit=this.envRay(candidates,o,[0,0,-1],12,n=>Math.abs(n[2])>=.55);
   return hit?{...hit,z:o[2]-hit.t}:null;
  },
  // Inspect each resident mesh instance independently from above its bounds.
@@ -909,7 +921,7 @@ class Terrain3D {
  walkGroups(){
   if(!this.el("environmentVisible").checked)return [];
   const groups=this.el("autoStream").checked?[...this.streamGroups.entries()].filter(([id])=>!this.worldPages?.pages[id]?.block_landscape||this.el("streamLandscapes").checked).flatMap(([,e])=>e.groups):this.environmentGroups;
-  return groups.filter(g=>this.meshGroupVisible(g)&&(g.collider?.source==="block landscape"||this.el("walkMeshes").checked));
+  return groups.filter(g=>this.meshGroupVisible(g)&&(g.collider?.source==="block landscape"||g.collider?.source==="nested landscape"||this.el("walkMeshes").checked));
  }
  resolveSurface(w,ids){
   // Only use the requested resident pages, not stale pages from the previous view.
@@ -918,7 +930,9 @@ class Terrain3D {
   const meshes=this.el("terrainVisible").checked?[...this.meshes.values()]:[];
   const active=this.el("autoStream").checked?ids.flatMap(id=>this.streamGroups.get(id)?.groups||[]):this.environmentGroups;
   const structural=this.el("environmentVisible").checked&&this.el("walkMeshes").checked?active.filter(g=>this.meshGroupVisible(g)&&g.collider?.source!=="block landscape"&&this.worldPages?.pages[g.pageId]?.supplemental_kind!=="vegetation"):[];
-  const hit=WalkCollision.spawnSurface(meshes,groups.filter(g=>this.meshGroupVisible(g)),structural,w.feet,this.el("visibility3d").checked);
+  const facility=this.el("facilitySelect").value;
+  const nested=active.filter(g=>this.el("environmentVisible").checked&&this.meshGroupVisible(g)&&(g.collider?.source==="nested landscape"||this.el("walkMeshes").checked&&this.worldPages?.pages[g.pageId]?.nested_interior&&!/_Props|_Foliage/i.test(this.worldPages.pages[g.pageId].label||"")));
+  const hit=facility?WalkCollision.facilitySurface(nested,w.feet):WalkCollision.spawnSurface(meshes,groups.filter(g=>this.meshGroupVisible(g)),structural,w.feet,this.el("visibility3d").checked);
   w.surfacePending=false;
   if(!hit||Math.abs(hit.n[2])<.55){
    w.surfaceError=hit?"Top surface too steep — choose another position":"No walkable surface at this position — reposition the camera or use Walk from pivot";
@@ -937,7 +951,7 @@ class Terrain3D {
   let feet=this.center.slice();
   if(this.freeLook)feet[2]-=1.7;
   else if(Math.abs(ray.direction[2])>.05)feet=TerrainCamera.point(ray,(this.center[2]-ray.origin[2])/ray.direction[2]);
-  if(surface&&this.worldPages&&this.el("facilitySelect").value){this.el("walkStatus").textContent="Exit isolated facility preview before walking on the world surface.";return;}
+  if(surface&&this.el("facilitySelect").value&&(!this.el("autoStream").checked||!this.spatial||!this.el("environmentVisible").checked)){this.el("walkStatus").textContent="Enable automatic streaming, local bounds index and environmental geometry for facility walking.";return;}
   if(surface&&this.worldPages&&this.el("streamLandscapes").checked&&(!this.el("autoStream").checked||!this.spatial||!this.el("environmentVisible").checked)){
    this.el("walkStatus").textContent="Enable automatic streaming, local bounds index and environmental geometry for block landscape surface walking.";return;
   }
@@ -1157,7 +1171,7 @@ class Terrain3D {
    try{
     const data=await this.json("/world-page?id="+encodeURIComponent(id));
     if(gen!==this.streamEpoch||this.lost||!this.el("autoStream").checked)return;
-    const groups=this.uploadEnvironment(data,this.worldPages.pages[id]?.block_landscape?"block landscape":"mesh");
+    const groups=this.uploadEnvironment(data,this.worldPages.pages[id]?.nested_landscape?"nested landscape":this.worldPages.pages[id]?.block_landscape?"block landscape":"mesh");
     for(const g of groups)g.pageId=id;
     this.streamGroups.set(id,{groups,placements:data.placements.length});
     this.landscapeStatus(ids);this.draw();
@@ -1173,7 +1187,7 @@ class Terrain3D {
   if(f){
    const resident=f.selected.filter(id=>this.streamGroups.has(id)).length;
    const residentStructure=f.pages.filter(p=>p.priority_structure&&this.streamGroups.has(p.id)).length;
-   this.el("facilityStatus").textContent="Isolated facility · "+resident+"/"+f.selected.length+" selected pages resident · "+(f.total-f.selected.length)+" of "+f.total+" omitted by budget · "+(f.indexed===f.total?"local XYZ streaming":f.indexed+" pages indexed; remaining order fixed")+" · nearby structure "+residentStructure+"/"+f.nearby_structure_pages+" resident; "+f.selected_structure_pages+" selected · activation unverified";
+   this.el("facilityStatus").textContent="Isolated facility · "+resident+"/"+f.selected.length+" selected pages resident · "+(f.total-f.selected.length)+" of "+f.total+" omitted by budget · "+(f.indexed===f.total?"local XYZ streaming":f.indexed+" pages indexed; remaining order fixed")+" · nearby structure "+residentStructure+"/"+f.nearby_structure_pages+" resident; "+f.selected_structure_pages+" selected · native terrain "+(f.terrain?.selected.filter(id=>this.streamGroups.has(id)).length||0)+"/"+(f.terrain?.total||0)+" pages resident · activation unverified";
   }
   const c=this.candidateSelection;
   const residentCandidates=c?c.selected.filter(id=>this.streamGroups.has(id)).length:0;
