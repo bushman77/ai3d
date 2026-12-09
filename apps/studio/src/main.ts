@@ -1,14 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
+import { openModelHub, renderModelHub, handleHubClick, handleHubChange, handleHubForm } from "./modelHub";
 
 type Settings = { repository: string; last_project: string | null };
 type Project = { name: string; kind: string; detail: string; path: string; evidence: string; modified: number };
 type Runtime = { name: string; location: string | null; detail: string };
 type Inventory = { projects: Project[]; runtimes: Runtime[]; warnings: string[] };
-type Page = "Home" | "Projects" | "Characters" | "Architecture" | "Worlds" | "Asset library" | "Exports" | "Job manager" | "Runtime manager" | "Settings";
+type Page = "Home" | "Projects" | "Characters" | "Architecture" | "Worlds" | "Asset library" | "Exports" | "Model Hub" | "Job manager" | "Runtime manager" | "Settings";
 const navigation: [Page,string][] = [
   ["Home","⌂"],["Projects","▤"],["Characters","♙"],["Architecture","▥"],["Worlds","◎"],
-  ["Asset library","▦"],["Exports","⇧"],["Job manager","≡"],["Runtime manager","⚙"],["Settings","⚒"]
+  ["Asset library","▦"],["Exports","⇧"],["Model Hub","◈"],["Job manager","≡"],["Runtime manager","⚙"],["Settings","⚒"]
 ];
 const descriptions: Record<string,string> = {
   Characters:"Reference generation · multiview · shape · texture · rigging",
@@ -39,7 +40,7 @@ const webgl = (() => {
     return "WebGL2 context available";
   } catch { return "WebGL2 unavailable"; }
 })();
-function navigate(next: Page) { page = next; search = ""; selected = null; render(); }
+function navigate(next: Page) { page = next; search = ""; selected = null; render(); if(next==="Model Hub")openModelHub(settings.repository,render); }
 function card(p: Project) {
   const date = p.modified ? new Date(p.modified*1000).toLocaleDateString() : "Unknown";
   return `<button class="project-card" data-project="${escape(p.path)}">
@@ -83,6 +84,7 @@ function home() {
 }
 function content() {
   if (page==="Home") return home();
+  if (page==="Model Hub") return renderModelHub();
   if (page==="Settings") return `<h1>Settings</h1>${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">The existing terrain renderer will be integrated in a later milestone.</p></section>`;
   if (page==="Runtime manager") return `<h1>Runtime manager</h1><p class="lead">Local tool discovery. Paths are detected, not executed or version-validated.</p>
     <button data-action="scan" ${busy?"disabled":""}>Refresh detection</button>
@@ -104,7 +106,7 @@ function render() {
     <main>${error?`<div role="alert" class="notice error">${escape(error)} <button data-page="Settings">Settings</button></div>`:""}
     ${message?`<div role="status" class="notice">${escape(message)}</div>`:""}
     ${(inventory?.warnings||[]).map(w=>`<div class="notice">${escape(w)}</div>`).join("")}
-    ${content()}</main><footer><span>${escape(webgl)}</span><span>UI-001 · Project discovery · No pipeline execution</span></footer></div></div>`;
+    ${content()}</main><footer><span>${escape(webgl)}</span><span>UI-002 · Model Hub · No inference execution</span></footer></div></div>`;
   const input = document.querySelector<HTMLInputElement>("#search");
   if (input) input.oninput = () => {
     const pos = input.selectionStart; search = input.value; render();
@@ -122,6 +124,7 @@ async function scan() {
 }
 app.addEventListener("click",async event=>{
   const target=(event.target as Element).closest<HTMLElement>("button");if(!target)return;
+  if(target.dataset.hub){await handleHubClick(target,render);return;}
   const destination=target.dataset.page as Page|undefined;
   if(destination){navigate(destination);return;}
   const id=target.dataset.project;
@@ -142,8 +145,11 @@ app.addEventListener("click",async event=>{
     }break;
   }
 });
+app.addEventListener("change",event=>{const target=event.target;if(target instanceof HTMLInputElement||target instanceof HTMLSelectElement)handleHubChange(target,render);});
 app.addEventListener("submit",async event=>{
-  if((event.target as HTMLFormElement).id!=="settings-form")return;
+  const form=event.target as HTMLFormElement;
+  if(form.dataset.hubForm){event.preventDefault();await handleHubForm(form,render);return;}
+  if(form.id!=="settings-form")return;
   event.preventDefault();if(busy)return;
   const repository=(document.querySelector<HTMLInputElement>("#repository")?.value||"").trim();
   busy=true;error="";message="";render();
