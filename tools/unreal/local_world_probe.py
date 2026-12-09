@@ -187,7 +187,7 @@ class LocalProbe:
         self.candidates=load(p)["records"] if p.exists() else []
         self.by_page={i:r for r in self.candidates for i in r["page_ids"]}
         self.page_cells={i:[c["x"],c["y"]] for c in pages.index["cells"] for i in c["pages"]}
-    def probe(self,pos,radius,facility=None):
+    def probe(self,pos,radius,facility=None,floor_audit=False):
         require(len(pos)==3 and all(math.isfinite(v) and abs(v)<=1e6 for v in pos) and 10<=radius<=2000,"Invalid probe position or radius")
         t=self.terrain;span=(t.n-1)*t.spacing
         k=(math.floor(pos[0]/span),math.floor(pos[1]/span))
@@ -238,6 +238,13 @@ class LocalProbe:
                              "Native mask sample uses provisional orientation and threshold. No geometry modified."])
         if facility:
             result["isolated_facility"]=isolated_diagnostics(self.pages.directory,self.pages.index,self.spatial,facility,pos)
+        if floor_audit:
+            require(facility,"Floor audit requires an isolated facility")
+            if __package__:
+                from .facility_floor_audit import audit
+            else:
+                from facility_floor_audit import audit
+            result["facility_floor_audit"]=audit(self.pages.directory,self.pages.index,facility,pos)
         return result
 def main():
     p=argparse.ArgumentParser(description=__doc__)
