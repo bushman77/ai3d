@@ -691,6 +691,7 @@ class Terrain3D {
   layout(location=2) in vec3 instanceScale;
   layout(location=3) in vec4 instanceRotation;
   uniform int environmentMode,firstPerson;
+  uniform vec2 depthRange;
   uniform vec3 center;
   uniform vec2 rotation,pan,viewport;
   uniform float zoom,extent,exaggeration,zOffset;
@@ -711,7 +712,7 @@ class Terrain3D {
    float depth=cp*b+sp*p.z;
    vec2 screen=vec2(a,vertical)*zoom/extent;
    screen.x*=viewport.y/viewport.x;
-   if(firstPerson==1){float z=-depth;float near=.05,far=5000.;float f=1.428148;gl_Position=vec4(a*f*viewport.y/viewport.x,vertical*f,((far+near)*z-2.*far*near)/(far-near),z);}
+   if(firstPerson==1){float z=-depth;float near=depthRange.x,far=depthRange.y;float f=1.428148;gl_Position=vec4(a*f*viewport.y/viewport.x,vertical*f,((far+near)*z-2.*far*near)/(far-near),z);}
    else gl_Position=vec4(screen+pan,clamp(-depth/(extent*20.0),-.99,.99),1.);
   }`;
   const fs=`#version 300 es
@@ -720,7 +721,7 @@ class Terrain3D {
   in float elev;
   uniform vec2 heights;
   uniform vec3 tint;
-  uniform int lineMode;
+  uniform int lineMode,unlitDiagnostic;
   out vec4 color;
   void main(){
    if(lineMode==1){color=vec4(tint,1.);return;}
@@ -728,6 +729,7 @@ class Terrain3D {
    vec3 low=vec3(.15,.28,.40),mid=vec3(.42,.52,.33),high=vec3(.83,.72,.52);
    vec3 base=t<.5?mix(low,mid,t*2.):mix(mid,high,(t-.5)*2.);
    if(lineMode==2)base=tint;
+   if(unlitDiagnostic==1){color=vec4(base,1.);return;}
    vec3 n=normalize(cross(dFdx(world),dFdy(world)));
    if(n.z<0.)n=-n;
    float lit=.38+.62*max(0.,dot(n,normalize(vec3(-.45,-.35,1.))));
@@ -738,7 +740,7 @@ class Terrain3D {
   gl.attachShader(this.program,v);gl.attachShader(this.program,f);gl.linkProgram(this.program);
   gl.deleteShader(v);gl.deleteShader(f);
   if(!gl.getProgramParameter(this.program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(this.program));
-  this.uniform={};for(const k of ["center","rotation","pan","viewport","zoom","extent","exaggeration","heights","tint","lineMode","zOffset","environmentMode","firstPerson"])this.uniform[k]=gl.getUniformLocation(this.program,k);
+  this.uniform={};for(const k of ["center","rotation","pan","viewport","zoom","extent","exaggeration","heights","tint","lineMode","zOffset","environmentMode","firstPerson","depthRange","unlitDiagnostic"])this.uniform[k]=gl.getUniformLocation(this.program,k);
   this.line=gl.createBuffer();
   this.el("scope3d").onchange=()=>{this.exitWalk();this.load();};
   this.el("detail3d").onchange=()=>{this.exitWalk();this.load();};
@@ -755,6 +757,9 @@ class Terrain3D {
   this.el("probeFloor").onclick=()=>this.probeLocal(true);
   this.el("isolateLoad").onclick=()=>this.loadIsolatedInstance();
   this.el("isolateMode").onchange=()=>this.draw();
+  this.el("depthRange").onchange=()=>this.draw();
+  this.el("unlitDiagnostic").onchange=()=>this.draw();
+  this.depthBits=gl.getParameter(gl.DEPTH_BITS);
   this.el("isolateDown").onclick=()=>{this.exitWalk();this.setFreeLook(true);this.pitch=Math.PI/2;this.draw();};
   this.el("isolateClear").onclick=()=>{this.clearIsolatedInstance();this.draw();};
   this.el("probeFloorView").onclick=()=>{
@@ -1707,6 +1712,10 @@ class Terrain3D {
   gl.viewport(0,0,w,h);gl.clearColor(.045,.07,.10,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   gl.useProgram(this.program);gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);
   gl.uniform1i(u.firstPerson,this.walk||this.freeLook?1:0);
+  const depth=this.el("depthRange").value,range=depth==="near"?[.5,5000]:depth==="indoor"?[.5,500]:[.05,5000];
+  const unlit=this.el("unlitDiagnostic").checked;
+  gl.uniform2fv(u.depthRange,range);gl.uniform1i(u.unlitDiagnostic,unlit?1:0);
+  this.el("depthStatus").textContent=this.depthBits+"-bit depth buffer | "+(this.walk||this.freeLook?range.join("–")+" m":"orthographic (range unchanged)")+" | "+(unlit?"unlit":"lit");
   gl.uniform3fv(u.center,this.center);gl.uniform2f(u.rotation,this.yaw,this.pitch);gl.uniform2fv(u.pan,this.pan);gl.uniform2f(u.viewport,w,h);
   gl.uniform1f(u.zoom,this.zoom);gl.uniform1f(u.extent,this.extent);gl.uniform1f(u.exaggeration,this.walk||this.freeLook?1:Number(this.el("height3d").value));gl.uniform2f(u.heights,this.info.min_m,this.info.max_m);
   gl.uniform1i(u.environmentMode,0);gl.uniform1i(u.lineMode,0);gl.enableVertexAttribArray(0);
@@ -1725,6 +1734,7 @@ class Terrain3D {
    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,masked?m.maskIbo:m.ibo);gl.drawElements(gl.TRIANGLES,masked?m.maskCount:m.count,gl.UNSIGNED_INT,0);
   }
   this.drawEnvironment();
+  if(iso&&mode==="normal")this.el("isolateStatus").textContent="Normal scene | "+iso.pid+" #"+iso.index+" "+iso.meshId+" | target group resident now "+!!this.streamGroups.get(iso.pid)?.groups.some(g=>g.meshId===iso.meshId)+" | hidden now "+this.hiddenMeshGroups.has(iso.pid+"/"+iso.meshId);
   if(this.walk||this.freeLook)return;
   // Diagnostic outlines are deliberately visible even behind surfaces.
   gl.disable(gl.DEPTH_TEST);gl.uniform1i(u.lineMode,1);
