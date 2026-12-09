@@ -7,7 +7,7 @@ import { openModelHub, renderModelHub, handleHubClick, handleHubChange, handleHu
 import { type Performance, defaultPerformance, initializeHardware, openSystemSettings, refreshHardware, selectSettingsSection, renderSystemSettings, parsePerformance } from "./systemSettings";
 
 type Settings = { repository: string; last_project: string | null; performance: Performance };
-type Project = { name: string; kind: string; detail: string; path: string; evidence: string; modified: number };
+type Project = { name: string; kind: string; detail: string; path: string; evidence: string; modified: number; has_preview:boolean; viewer_available:boolean };
 type Runtime = { name: string; location: string | null; detail: string };
 type Inventory = { projects: Project[]; runtimes: Runtime[]; warnings: string[] };
 type Page = "Home" | "Projects" | "Characters" | "Architecture" | "Worlds" | "Asset library" | "Exports" | "Model Hub" | "Job manager" | "Settings";
@@ -30,6 +30,10 @@ let selected: Project | null = null;
 let search = "";
 let busy = false;
 let starting = true;
+let viewerBusy=false, activeViewer:{project:string;url:string}|null=null;
+const previewCache=new Map<string,string|null>();
+const previewPending=new Set<string>();
+let previewEpoch=0, previewObserver:IntersectionObserver|null=null;
 let message = "";
 let error = "";
 const escape = (value: unknown): string => String(value ?? "").replace(/[&<>"']/g, char =>
@@ -46,10 +50,45 @@ const webgl = (() => {
   } catch { return "WebGL2 unavailable"; }
 })();
 function navigate(next: Page) { page = next; search = ""; selected = null; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
+function art(p:Project){
+  const preview=previewCache.get(p.path);
+  return '<span class="project-art '+escape(p.kind.toLowerCase())+(preview?' has-preview':'')+'"'+(p.has_preview?' data-preview-project="'+escape(p.path)+'"':'')+'>'+
+    (preview?'<img alt="" src="'+escape(preview)+'">':'<span>'+symbol(p.kind)+'</span>')+'<small>'+escape(p.kind)+'</small></span>';
+}
+function hydratePreviews(){
+  previewObserver?.disconnect();
+  const epoch=previewEpoch;
+  const load=async(el:HTMLElement)=>{
+    const path=el.dataset.previewProject;
+    if(!path||previewPending.has(path)||previewCache.has(path))return;
+    previewPending.add(path);
+    try{
+      const data=await invoke<string|null>("project_thumbnail",{project:path});
+      if(epoch!==previewEpoch)return;
+      previewCache.set(path,data);
+      if(data&&data.startsWith("data:image/jpeg;base64,")){
+        for(const element of document.querySelectorAll<HTMLElement>("[data-preview-project]")){
+          if(element.dataset.previewProject!==path)continue;
+          const img=document.createElement("img");img.alt="";img.src=data;
+          element.querySelector(":scope > span")?.remove();
+          element.prepend(img);element.classList.add("has-preview");
+        }
+      }
+    }catch{if(epoch===previewEpoch)previewCache.set(path,null);}
+    finally{previewPending.delete(path);}
+  };
+  const observer=new IntersectionObserver(entries=>{
+    for(const entry of entries){if(entry.isIntersecting){observer.unobserve(entry.target);void load(entry.target as HTMLElement);}}
+  },{rootMargin:"100px"});
+  previewObserver=observer;
+  for(const el of document.querySelectorAll<HTMLElement>("[data-preview-project]")){
+    if(!previewCache.has(el.dataset.previewProject||""))observer.observe(el);
+  }
+}
 function card(p: Project) {
   const date = p.modified ? new Date(p.modified*1000).toLocaleDateString() : "Unknown";
   return `<button class="project-card" data-project="${escape(p.path)}">
-    <span class="project-art ${escape(p.kind.toLowerCase())}"><span>${symbol(p.kind)}</span><small>${escape(p.kind)}</small></span>
+    ${art(p)}
     <span class="project-info"><strong>${escape(p.name)}</strong><span>${escape(p.detail)}</span><small>${escape(date)}</small></span>
   </button>`;
 }
@@ -66,12 +105,11 @@ function settingsForm() {
 }
 function details(p: Project) {
   return `<section class="panel"><div class="section-head"><h2>Selected project</h2><button data-action="clear">Close</button></div>
-    <h3>${escape(p.name)}</h3><p>${escape(p.detail)}</p><dl>
+    <div class="project-detail-preview">${art(p)}</div><h3>${escape(p.name)}</h3><p>${escape(p.detail)}</p><dl>
     <dt>Directory</dt><dd class="path">${escape(p.path)}</dd>
     <dt>Detected artifact</dt><dd>${escape(p.evidence)}</dd>
     <dt>Availability</dt><dd>File detected; contents not fully validated</dd>
-    </dl><p class="muted">Pipeline execution and the embedded 3D viewer are subsequent integration milestones.</p>
-    <button data-action="copy">Copy project path</button></section>`;
+    </dl><div class="actions">${p.kind==="Worlds"?`<button class="primary" data-action="open-world-viewer" ${viewerBusy||!p.viewer_available?"disabled":""}>${viewerBusy?"Starting viewer…":"Open world viewer"}</button>`:""}<button data-action="choose-project-preview" ${busy?"disabled":""}>${p.has_preview?"Change preview":"Choose screenshot"}</button><button data-action="copy">Copy project path</button></div>${p.kind==="Worlds"&&!p.viewer_available?`<p class="muted">Viewer profile missing or incomplete. Add a studio-viewer.json with matching terrain and spatial index files; no world data will be guessed.</p>`:p.kind==="Worlds"?`<p class="muted">Opens the existing terrain viewer in your default browser. Capture preview in the viewer, then choose the screenshot here.</p>`:`<p class="muted">Interactive viewers for this project type are not connected yet.</p>`}${activeViewer?`<p class="muted">Active viewer: ${escape(activeViewer.project)}</p><button data-action="stop-world-viewer" ${viewerBusy?"disabled":""}>Stop viewer</button>`:""}</section>`;
 }
 function home() {
   const last = projects().find(p => p.path===settings.last_project);
@@ -79,7 +117,7 @@ function home() {
   return `<div class="eyebrow">YOUR DEVELOPMENT ENVIRONMENT</div>
     <h1>Welcome to AI3D Studio.</h1><p class="lead">Create, reconstruct and export game worlds.</p>
     <div class="actions"><button class="primary" data-page="Projects">Browse projects</button>
-    <button data-page="Settings">Register checkout</button><button data-action="scan" ${busy?"disabled":""}>Refresh inventory</button></div>
+    <button data-page="Settings">Workspace settings</button><button data-action="scan" ${busy?"disabled":""}>Refresh inventory</button></div>
     <div class="metrics">${(["Characters","Architecture","Worlds","Exports"] as const).map(k=>`<button class="metric" data-page="${k}"><span>${symbol(k)} ${label(k)}</span><strong>${projects().filter(p=>p.kind===k).length}</strong><small>Detected outputs</small></button>`).join("")}</div>
     <div class="section-head"><h2>Recent projects</h2><button data-page="Projects">View all</button></div>
     ${inventory?cards(recent):'<div class="empty">Discovering local project outputs…</div>'}
@@ -90,13 +128,13 @@ function home() {
 function content() {
   if (page==="Home") return home();
   if (page==="Model Hub") return renderModelHub();
-  if (page==="Settings") return renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">The existing terrain renderer will be integrated in a later milestone.</p></section>`,settings.performance);
+  if (page==="Settings") return renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">World projects with matching viewer profiles can launch the existing terrain renderer.</p></section>`,settings.performance);
   if (page==="Job manager") return '<h1>Job manager</h1><section class="panel"><h2>Processing controller</h2><p>Not connected yet. Existing CLI pipelines continue to work independently. No jobs are simulated or started by Studio.</p></section>';
   const rows = projects().filter(p=>(page==="Projects"||page==="Asset library"||p.kind===page)
     && (!search||[p.name,p.detail,p.path].join(" ").toLowerCase().includes(search.toLowerCase())));
   return `<h1>${escape(label(page))}</h1><p class="lead">${escape(descriptions[page]||"Browse all recognized local pipeline outputs.")}</p>
     <div class="actions"><input id="search" aria-label="Filter projects" placeholder="Filter projects…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button></div>
-    <p class="muted">${rows.length} matching output${rows.length===1?"":"s"}</p>${cards(rows)}${selected?details(selected):""}`;
+    <p class="muted">${rows.length} matching output${rows.length===1?"":"s"}</p>${selected?details(selected):""}${cards(rows)}`;
 }
 function render() {
   app.innerHTML = `<div class="shell"><aside class="sidebar">
@@ -108,7 +146,8 @@ function render() {
     <main>${error?`<div role="alert" class="notice error">${escape(error)} <button data-page="Settings">Settings</button></div>`:""}
     ${message?`<div role="status" class="notice">${escape(message)}</div>`:""}
     ${(inventory?.warnings||[]).map(w=>`<div class="notice">${escape(w)}</div>`).join("")}
-    ${content()}</main><footer><span>${escape(webgl)}</span><span>UI-006 · Workspace provisioning</span></footer></div></div>`;
+    ${content()}</main><footer><span>${escape(webgl)}</span><span>UI-008A · Project previews and viewer</span></footer></div></div>`;
+  hydratePreviews();
   const input = document.querySelector<HTMLInputElement>("#search");
   if (input) input.oninput = () => {
     const pos = input.selectionStart; search = input.value; render();
@@ -120,6 +159,7 @@ async function scan() {
   busy=true;error="";message="";render();
   try {
     inventory=await invoke<Inventory>("scan_workspace",{repository:settings.repository});
+    previewEpoch++;previewCache.clear();
     selected=projects().find(p=>p.path===selected?.path)||null;
   } catch(e) { inventory=null;selected=null;error=String(e); }
   finally {busy=false;render();}
@@ -164,6 +204,21 @@ app.addEventListener("click",async event=>{
     render();return;
   }
   switch(target.dataset.action){
+    case "open-world-viewer":if(selected?.viewer_available&&!viewerBusy){
+      if(!window.confirm("Open this local world in the terrain viewer? Confirm you have permission to inspect its data."))break;
+      viewerBusy=true;error="";message="Starting world viewer…";render();
+      try{activeViewer=await invoke<{project:string;url:string}>("open_world_viewer",{project:selected.path,authorized:true});message="World viewer opened: "+activeViewer.url;}
+      catch(e){error=String(e);message="";}finally{viewerBusy=false;render();}
+    }break;
+    case "stop-world-viewer":if(!viewerBusy){
+      viewerBusy=true;try{await invoke("stop_world_viewer");activeViewer=null;message="World viewer stopped.";}catch(e){error=String(e);}finally{viewerBusy=false;render();}
+    }break;
+    case "choose-project-preview":if(selected&&!busy){
+      const path=selected.path;
+      busy=true;error="";
+      try{const changed=await invoke<boolean>("choose_project_preview",{project:path});busy=false;if(changed){await scan();message="Project screenshot saved.";render();}}
+      catch(e){busy=false;error=String(e);render();}
+    }break;
     case "scan":await scan();break;
     case "clear":selected=null;render();break;
     case "copy":if(selected){
