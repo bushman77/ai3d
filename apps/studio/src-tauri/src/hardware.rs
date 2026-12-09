@@ -1,5 +1,6 @@
 //! Cross-platform, read-only hardware inventory. No inference or GPU allocation.
 use serde::Serialize;
+use tauri::Manager;
 use serde_json::Value;
 use std::{fs, io::Read, path::Path, process::{Command, Stdio}, thread, time::{Duration, Instant}};
 
@@ -42,6 +43,7 @@ struct Probe {
 #[derive(Debug, Serialize)]
 pub struct Hardware {
     schema: &'static str,
+    captured_at_unix_ms: u64,
     os: String,
     architecture: &'static str,
     cpu: Option<String>,
@@ -274,14 +276,63 @@ pub fn snapshot()->Hardware{
         mount:d.mount_point().to_string_lossy().into_owned(),filesystem:d.file_system().to_string_lossy().into_owned(),
         total_bytes:d.total_space(),available_bytes:d.available_space()}).collect();
     if gpus.is_empty(){warnings.push("No hardware graphics adapter was identified. This does not prove that the system has no GPU.".into());}
-    Hardware{schema:"ai3d.hardware.v1",os:sysinfo::System::long_os_version().unwrap_or_else(||std::env::consts::OS.into()),
+    Hardware{schema:"ai3d.hardware.v1",captured_at_unix_ms:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis().min(u64::MAX as u128) as u64,os:sysinfo::System::long_os_version().unwrap_or_else(||std::env::consts::OS.into()),
         architecture:std::env::consts::ARCH,cpu:system.cpus().first().and_then(|c|nonempty(c.brand())),
         logical_cores:system.cpus().len(),total_ram_bytes:system.total_memory(),available_ram_bytes:system.available_memory(),
         swap_bytes:system.total_swap(),free_swap_bytes:system.free_swap(),gpus,drives,volumes,probes,warnings}
 }
+// Machine-local cache; not part of a project or repository. Only fresh probes
+// may replace it. Consumers must distinguish a saved snapshot from live data.
+static SNAPSHOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn cache_path(app:&tauri::AppHandle)->Result<std::path::PathBuf,String>{
+    Ok(app.path().app_config_dir().map_err(|e|e.to_string())?.join("hardware.json"))
+}
+fn save_snapshot(path:&Path, hardware:&Hardware)->Result<(),String>{
+    let parent=path.parent().ok_or("Missing hardware cache directory")?;
+    fs::create_dir_all(parent).map_err(|e|e.to_string())?;
+    let data=serde_json::to_vec_pretty(hardware).map_err(|e|e.to_string())?;
+    let tmp=path.with_extension("json.tmp");
+    fs::write(&tmp,data).map_err(|e|e.to_string())?;
+    if let Err(e)=fs::rename(&tmp,path){
+        let _=fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+fn read_snapshot(path:&Path)->Result<Option<Value>,String>{
+    let file=match fs::File::open(path){
+        Ok(f)=>f,
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),
+        Err(e)=>return Err(e.to_string()),
+    };
+    let mut bytes=Vec::new();
+    file.take(4*1024*1024+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+    if bytes.len()>4*1024*1024{return Err("Hardware cache exceeds 4 MiB".into());}
+    let value:Value=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
+    if value["schema"].as_str()!=Some("ai3d.hardware.v1")
+        || value["captured_at_unix_ms"].as_u64().is_none()
+        || !["gpus","drives","volumes","probes","warnings"].iter().all(|k|value[*k].is_array())
+        || !["total_ram_bytes","available_ram_bytes","swap_bytes","free_swap_bytes","logical_cores"].iter().all(|k|value[*k].as_u64().is_some())
+        || !["os","architecture"].iter().all(|k|value[*k].is_string()){
+        return Err("Unrecognized hardware cache; refresh hardware to regenerate it.".into());
+    }
+    Ok(Some(value))
+}
 #[tauri::command]
-pub async fn hardware_snapshot()->Result<Hardware,String>{
-    tauri::async_runtime::spawn_blocking(snapshot).await.map_err(|e|e.to_string())
+pub fn hardware_cached(app:tauri::AppHandle)->Result<Option<Value>,String>{
+    read_snapshot(&cache_path(&app)?)
+}
+#[tauri::command]
+pub async fn hardware_snapshot(app:tauri::AppHandle)->Result<Hardware,String>{
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard=SNAPSHOT_LOCK.lock().map_err(|_|"Hardware snapshot lock failed")?;
+        let mut hardware=snapshot();
+        let persisted=cache_path(&app).and_then(|path|save_snapshot(&path,&hardware));
+        if let Err(e)=persisted {
+            hardware.warnings.push(format!("Hardware detected, but profile could not be saved: {e}"));
+        }
+        Ok(hardware)
+    }).await.map_err(|e|e.to_string())?
 }
 
 #[cfg(test)]
@@ -293,6 +344,24 @@ mod tests {
         assert_eq!(vendor_name(0x8086),"Intel");
         assert_eq!(pci("00000000:01:00.0"),Some("0000:01:00.0".into()));
         assert_eq!(pci("invalid"),None);
+    }
+    #[test] fn saved_hardware_cache_roundtrip(){
+        let dir=std::env::temp_dir().join(format!("ai3d-hardware-test-{}-{}",std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let path=dir.join("hardware.json");
+        assert!(read_snapshot(&path).unwrap().is_none());
+        let mut h=Hardware{schema:"ai3d.hardware.v1",captured_at_unix_ms:1234,os:"Test OS".into(),
+            architecture:"x86_64",cpu:None,logical_cores:4,total_ram_bytes:16*1024*1024*1024,
+            available_ram_bytes:10*1024*1024*1024,swap_bytes:0,free_swap_bytes:0,
+            gpus:vec![],drives:vec![],volumes:vec![],probes:vec![],warnings:vec![]};
+        save_snapshot(&path,&h).unwrap();
+        assert_eq!(read_snapshot(&path).unwrap().unwrap()["captured_at_unix_ms"],serde_json::json!(1234));
+        h.captured_at_unix_ms=2345;
+        save_snapshot(&path,&h).unwrap();
+        assert_eq!(read_snapshot(&path).unwrap().unwrap()["captured_at_unix_ms"],serde_json::json!(2345));
+        fs::write(&path,b"{}").unwrap();
+        assert!(read_snapshot(&path).is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
     #[test] fn memory_units_and_unknown(){
         assert_eq!(mib("6144"),Some(6*1024*1024*1024));
