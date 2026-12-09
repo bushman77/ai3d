@@ -346,3 +346,33 @@ machine without an AI3D checkout. The home screen should start with zero
 projects, not a missing repository error. Inspect Settings / General for
 the managed workspace path, and Settings / Dependencies for remaining
 runtime requirements. Keep existing user output and model directories.
+
+## UI-006B — Local inference providers and executable discovery
+
+Settings / Inference engines detects llama.cpp and Ollama executables
+from known installation locations, PATH and user overrides, and the
+LM Studio lms CLI where present. It probes local server model-list APIs
+on configurable loopback ports (llama.cpp 8080, Ollama 11434,
+LM Studio 1234, other OpenAI-compatible 8000). Ports are conventions,
+not service identity checks. No proxies, redirects, LAN or cloud
+endpoints, credentials, model loading or inference requests are used.
+Responses are bounded and timed out. Save one preferred provider and
+ports in per-user inference.json; preference remains even when offline.
+This config is not yet connected to actual inference jobs or Model Hub
+assignments. No automatic provider substitution or server launch.
+
+Settings / Dependencies / Asset processing / Blender / Installation
+details now searches versioned directories under Program Files,
+Program Files (x86), common per-user locations, default Steam paths,
+Linux /opt and ~/opt, as well as PATH and existing configured paths.
+Browse opens a native file picker for supported runtime overrides;
+select blender.exe on Windows, then Save and rescan. This persists
+the executable path for detection, not legacy pipeline execution.
+Custom install locations, Store apps and other Steam libraries may
+still need manual selection. Detection is not a Blender compatibility
+test. No software installation is performed.
+
+Run the Studio test menu, build installers, verify native dialogs
+on both OSes, and test an installed/offline provider and a responding
+local server. The new Rust HTTP client is loopback-only and the dialog
+plugin is invoked through a constrained native command.
