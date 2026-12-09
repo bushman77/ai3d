@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { renderCompute } from "./computeSettings";
 import { openInference, renderInference } from "./inferenceSettings";
 import { renderDependencies, openDependencies } from "./dependencySettings";
 
@@ -52,7 +53,7 @@ export function renderSystemSettings(general:string,p:Performance){
     (pending&&(section==="Hardware"||section==="Storage")?'<div role="status" class="notice">Detecting hardware…</div>':'')+
     (hw&&(section==="Hardware"||section==="Storage")?'<p class="muted">'+(freshness==="saved"?"Saved profile · not refreshed this session":"Last detected")+' · '+e(new Date(hw.captured_at_unix_ms).toLocaleString())+' · available memory and disk space are snapshots, not live values.</p>':'')+(problem?'<div role="alert" class="notice error">'+e(problem)+'</div>':'')+
     ((section==="Hardware"||section==="Storage")?(hw?.warnings||[]).map(w=>'<div class="notice">'+e(w)+'</div>').join(""):"")+
-    (section==="General"?general:section==="Hardware"?hardware():section==="Storage"?storage():section==="Dependencies"?renderDependencies(false,hw?.gpus||[],!!hw&&freshness==="current"&&hw.gpus.length>0):section==="Compute backends"?renderDependencies(true,hw?.gpus||[],!!hw&&freshness==="current"&&hw.gpus.length>0):section==="Inference engines"?renderInference():performance(p));
+    (section==="General"?general:section==="Hardware"?hardware():section==="Storage"?storage():section==="Dependencies"?renderDependencies(false,hw?.gpus||[],!!hw&&freshness==="current"&&hw.gpus.length>0):section==="Compute backends"?renderCompute()+renderDependencies(true,hw?.gpus||[],!!hw&&freshness==="current"&&hw.gpus.length>0):section==="Inference engines"?renderInference():performance(p));
 }
 export function parsePerformance(form:HTMLFormElement):Performance{
   const d=new FormData(form);
