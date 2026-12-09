@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { renderDependencies, openDependencies } from "./dependencySettings";
 
 export type Performance = {ram_budget_gib:number|null;vram_budget_gib:number|null;allow_cpu_offload:boolean;minimum_free_gib:number};
 export const defaultPerformance:Performance={ram_budget_gib:null,vram_budget_gib:null,allow_cpu_offload:true,minimum_free_gib:2};
@@ -6,7 +7,8 @@ type Gpu={id:string;vendor:string;vendor_id:number;device_id:number;name:string;
 type Drive={id:string;manufacturer:string|null;model:string|null;transport:string|null;capacity_bytes:number|null;source:string};
 type Volume={name:string;mount:string;filesystem:string;total_bytes:number;available_bytes:number};
 export type Hardware={schema:string;captured_at_unix_ms:number;os:string;architecture:string;cpu:string|null;logical_cores:number;total_ram_bytes:number;available_ram_bytes:number;swap_bytes:number;free_swap_bytes:number;gpus:Gpu[];drives:Drive[];volumes:Volume[];probes:{name:string;status:string;evidence:string}[];warnings:string[]};
-type Section="General"|"Hardware"|"Performance"|"Storage";
+type Section="General"|"Hardware"|"Performance"|"Storage"|"Dependencies"|"Compute backends";
+const sections:Section[]=["General","Hardware","Storage","Dependencies","Compute backends","Performance"];
 let section:Section="General", hw:Hardware|null=null, pending=false, problem="", freshness:"saved"|"current"="saved";
 export function getHardwareProfile(){return hw?{snapshot:hw,freshness}:null;}
 const e=(v:unknown)=>String(v??"Unknown").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
@@ -25,8 +27,8 @@ export async function initializeHardware(redraw:()=>void){
   finally{pending=false;}
   await refreshHardware(redraw);
 }
-export function openSystemSettings(redraw:()=>void){if(!hw&&!pending&&(section==="Hardware"||section==="Storage"))void refreshHardware(redraw);}
-export function selectSettingsSection(next:string,redraw:()=>void){if(["General","Hardware","Performance","Storage"].includes(next)){section=next as Section;redraw();openSystemSettings(redraw);}}
+export function openSystemSettings(redraw:()=>void,repository:string){if(!hw&&!pending&&(section==="Hardware"||section==="Storage"))void refreshHardware(redraw);if(section==="Dependencies"||section==="Compute backends")void openDependencies(repository,redraw); }
+export function selectSettingsSection(next:string,redraw:()=>void,repository:string){if(sections.includes(next as Section)){section=next as Section;redraw();openSystemSettings(redraw,repository);}}
 function hardware(){
   if(!hw)return '<section class="panel"><p>Hardware inventory not loaded.</p></section>';
   return '<div class="hardware-metrics">'+metric("Operating system",hw.os)+metric("Architecture",hw.architecture)+metric("Logical CPU cores",String(hw.logical_cores))+metric("System RAM",gib(hw.total_ram_bytes))+'</div>'+
@@ -45,11 +47,11 @@ function performance(p:Performance){
   return '<section class="panel"><h2>Resource policy</h2><p>Memory budgets are planning preferences, not enforced runtime limits. Blank means automatic. Shared GPU memory is not additional dedicated VRAM.</p><form id="performance-form" class="hub-form"><label>RAM budget (GiB)<input name="ram_budget_gib" type="number" min="0.25" max="65536" step="any" value="'+e(p.ram_budget_gib??"")+'" placeholder="Automatic"></label><label>Dedicated VRAM budget (GiB)<input name="vram_budget_gib" type="number" min="0.25" max="65536" step="any" value="'+e(p.vram_budget_gib??"")+'" placeholder="Automatic"></label><label class="setting-checkbox"><input name="allow_cpu_offload" type="checkbox" '+(p.allow_cpu_offload?"checked":"")+'> Consider CPU offloading where supported</label><label>Minimum free disk space after model download (GiB)<input name="minimum_free_gib" type="number" min="0" max="65536" step="any" required value="'+e(p.minimum_free_gib)+'"></label><p class="muted">The storage reserve is checked before new Hugging Face file downloads. Memory and offload preferences will guide a future compatibility estimator.</p><button type="submit" class="primary">Save resource policy</button></form></section>';
 }
 export function renderSystemSettings(general:string,p:Performance){
-  return '<h1>Settings</h1><p class="lead">Manage your workstation and local development environment.</p><div class="hub-tabs">'+["General","Hardware","Performance","Storage"].map(s=>'<button data-settings-section="'+s+'" class="'+(section===s?"active":"")+'">'+s+'</button>').join("")+'<button data-action="refresh-hardware" '+(pending?"disabled":"")+'>Refresh hardware</button></div>'+
+  return '<h1>Settings</h1><p class="lead">Manage your workstation and local development environment.</p><div class="hub-tabs">'+sections.map(s=>'<button data-settings-section="'+s+'" class="'+(section===s?"active":"")+'">'+s+'</button>').join("")+'<button data-action="refresh-hardware" '+(pending?"disabled":"")+'>Refresh hardware</button></div>'+
     (pending&&(section==="Hardware"||section==="Storage")?'<div role="status" class="notice">Detecting hardware…</div>':'')+
     (hw&&(section==="Hardware"||section==="Storage")?'<p class="muted">'+(freshness==="saved"?"Saved profile · not refreshed this session":"Last detected")+' · '+e(new Date(hw.captured_at_unix_ms).toLocaleString())+' · available memory and disk space are snapshots, not live values.</p>':'')+(problem?'<div role="alert" class="notice error">'+e(problem)+'</div>':'')+
     ((section==="Hardware"||section==="Storage")?(hw?.warnings||[]).map(w=>'<div class="notice">'+e(w)+'</div>').join(""):"")+
-    (section==="General"?general:section==="Hardware"?hardware():section==="Storage"?storage():performance(p));
+    (section==="General"?general:section==="Hardware"?hardware():section==="Storage"?storage():section==="Dependencies"?renderDependencies():section==="Compute backends"?renderDependencies(true):performance(p));
 }
 export function parsePerformance(form:HTMLFormElement):Performance{
   const d=new FormData(form);
