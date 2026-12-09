@@ -27,7 +27,7 @@ def unique(rows):
     require(len(result)==len(rows),"Duplicate package")
     return result
 
-def run(assemblies,sources,instances,output):
+def run(assemblies,sources,instances,output,*,allow_mirrored=False):
     a=index(assemblies,"ai3d.unreal-assembly-batch.v1")
     s=index(sources,"ai3d.unreal-world-component-sources.v1")
     i=index(instances,"ai3d.unreal-world-instance-batch.v1")
@@ -55,7 +55,7 @@ def run(assemblies,sources,instances,output):
             # promote candidate packages to active visual dependencies.
             dep=dict(detail,role="visual",indexed_matches=[path])
             result=resolve(dict(schema="ai3d.unreal-assembly-inspection.v1",dependencies=[dep]),
-                           sr,ir,allow_static=True,allow_templates=True)
+                           sr,ir,allow_static=True,allow_templates=True,allow_mirrored=allow_mirrored)
             summary=result["summary"]
             name=f"local_{n:04}.json"
             with (output/name).open("x") as f:
@@ -77,6 +77,7 @@ def run(assemblies,sources,instances,output):
     result=dict(schema="ai3d.world-assembly-local-batch.v1",engine=a["engine"],summary=summary,
                 placement_resolved=False,runtime_activation_resolved=False,packages=rows,
                 links=a["links"],mesh_paths=sorted(paths))
+    if allow_mirrored:result["mirrored_scale_enabled"]=True
     with (output/"index.json").open("x") as f:json.dump(result,f,indent=2,allow_nan=False)
     print(json.dumps(summary,indent=2))
 
@@ -85,7 +86,8 @@ def main():
     for name in ("assemblies","sources","instances","output"):p.add_argument(name,type=Path)
     p.add_argument("--allow-parser-defaults",required=True,action="store_true")
     p.add_argument("--authorized",required=True,action="store_true")
+    p.add_argument("--allow-mirrored",action="store_true",help="Preserve signed nonzero scales in local reports; downstream consumers must support them")
     a=p.parse_args()
-    run(a.assemblies,a.sources,a.instances,a.output)
+    run(a.assemblies,a.sources,a.instances,a.output,allow_mirrored=a.allow_mirrored)
 
 if __name__=="__main__":main()

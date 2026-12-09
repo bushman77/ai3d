@@ -944,3 +944,7 @@ Supplemental pages explicitly named `BlockedEcolab` are excluded by default from
 ## EQ-019I: isolated facility probe
 
 The local probe includes the selected facility ID and reports all its pages, conservative region distances, column overlap and exact repeated mesh/transform groups (quaternion sign normalized). The browser annotates resident/planned/omitted page states. No duplicate geometry is automatically removed; near-coplanar overlaps and actual triangle gaps require further investigation. No rebuild required; restart viewer.
+
+## EQ-019J: opt-in mirrored local composition
+
+`assembly_local_batch ... --allow-parser-defaults --allow-mirrored --authorized` preserves nonzero signed component and instance scales, reports zero scales separately and retains the conservative nonuniform-parent rotation rejection. Existing default outputs remain unchanged. Signed local reports are provisional and must not be passed to legacy positive-scale-only page builders as if fully supported. Inspect actual instance-buffer status separately; missing or empty buffers must never be replaced with synthetic identity instances. Test: `python3 -m unittest discover -s tests -p test_assembly_local.py`.

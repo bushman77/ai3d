@@ -40,7 +40,15 @@ def compose(parent,child):
     v=rotate(q,[a*b for a,b in zip(s,t)])
     return ([a+b for a,b in zip(p,v)],unit(mul(q,r)),[a*b for a,b in zip(s,u)])
 
-def resolve(assembly,sources,instances,*,allow_static=False,allow_templates=False,diagnostics=False):
+def checked_scale(value,kind,allow_mirrored=False):
+    s=vec(value,3)
+    if any(v==0 for v in s):
+        raise ValueError(("zero_" if allow_mirrored else "nonpositive_")+kind+"_scale")
+    if not allow_mirrored and min(s)<0:
+        raise ValueError("nonpositive_"+kind+"_scale")
+    return s
+
+def resolve(assembly,sources,instances,*,allow_static=False,allow_templates=False,diagnostics=False,allow_mirrored=False):
     if assembly.get("schema")!="ai3d.unreal-assembly-inspection.v1" or sources.get("schema")!="ai3d.unreal-component-transform-sources.v1" or instances.get("schema")!="ai3d.unreal-assembly-instance-inspection.v1":
         raise ValueError("input_schema_mismatch")
     deps=[d for d in assembly["dependencies"] if d["role"]=="visual" and d["indexed_matches"]==[sources["package"]]]
@@ -76,8 +84,7 @@ def resolve(assembly,sources,instances,*,allow_static=False,allow_templates=Fals
             if parser.get(pk)!=v and not (allow_templates and inherited):raise ValueError("parser_value_mismatch_"+key)
             local.append(v)
         t,r,s=local
-        s=vec(s,3)
-        if min(s)<=0:raise ValueError("nonpositive_component_scale")
+        s=checked_scale(s,"component",allow_mirrored)
         x=(vec(t,3),rotator(r),s)
         if any(value(k,False) is not False for k in ("bAbsoluteLocation","bAbsoluteRotation","bAbsoluteScale")):
             raise ValueError("absolute_attachment_requires_review")
@@ -110,8 +117,7 @@ def resolve(assembly,sources,instances,*,allow_static=False,allow_templates=Fals
             else:raise ValueError("unsupported_mesh_component_kind")
             batch=[]
             for i,r in enumerate(items):
-                s=vec(r["scale"],3)
-                if min(s)<=0:raise ValueError("nonpositive_instance_scale")
+                s=checked_scale(r["scale"],"instance",allow_mirrored)
                 t,q,s=compose(x,(vec(r["translation_cm"],3),unit(r["rotation_xyzw"]),s))
                 batch.append(dict(mesh_path=audit["mesh_path"],component_path=path,instance_index=i,
                                   position_m=[v/100 for v in t],rotation_xyzw=q,scale=s))
@@ -124,6 +130,7 @@ def resolve(assembly,sources,instances,*,allow_static=False,allow_templates=Fals
                 placement_status="provisional_parser_defaults_assembly_local_not_world",
                 placement_resolved=False,summary=dict(components=len(dep["mesh_hierarchy_audit"]),
                 resolved_components=resolved,placements=len(placements),issues=dict(issues)),placements=placements)
+    if allow_mirrored:result["mirrored_scale_enabled"]=True
     if diagnostics:result["failures"]=failures
     return result
 
