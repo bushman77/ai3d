@@ -21,18 +21,18 @@ export async function saveInference(form:HTMLFormElement,repository:string,redra
   try{
     const saved=await invoke<Preference>("save_inference_preference",{preference});
     state={preference:saved,engines:state.engines};
-    notice="Default engine and ports saved.";
+    notice="Default inference provider and ports saved.";
   }catch(e){error=String(e);busy=false;redraw();return;}
   busy=false;await openInference(repository,redraw,true);
 }
 export function renderInference(){
   const p=state?.preference;
-  return '<div class="section-head"><h2>LLM / VLM inference engines</h2><button data-action="refresh-inference" '+(busy?"disabled":"")+'>'+(busy?"Detecting…":"Detect engines")+'</button></div>'+
+  return '<div class="section-head"><h2>LLM / VLM inference providers</h2><button data-action="refresh-inference" '+(busy?"disabled":"")+'>'+(busy?"Detecting…":"Detect providers")+'</button></div>'+
   '<p class="muted">Discover existing executables and local server APIs. Choose one preferred reasoning/vision provider. Image and 3D generation engines remain separate.</p>'+
   (error?'<p role="alert" class="notice error">'+esc(error)+'</p>':'')+(notice?'<p role="status" class="notice">'+esc(notice)+'</p>':'')+
-  (p?'<section class="panel"><h2>Default inference engine</h2><form id="inference-form" class="hub-form"><label>Preferred provider<select name="engine">'+[["none","Not configured"],["llama","llama.cpp"],["ollama","Ollama"],["lmstudio","LM Studio"],["compatible","Other OpenAI-compatible server"]].map(([v,n])=>'<option value="'+v+'"'+(v===p.engine?" selected":"")+'>'+n+'</option>').join("")+'</select></label>'+
+  (p?'<section class="panel"><h2>Default inference provider</h2><form id="inference-form" class="hub-form"><label>Preferred provider<select name="engine">'+[["none","Not configured"],["llama","llama.cpp"],["ollama","Ollama"],["lmstudio","LM Studio"],["compatible","Other OpenAI-compatible server"]].map(([v,n])=>'<option value="'+v+'"'+(v===p.engine?" selected":"")+'>'+n+'</option>').join("")+'</select></label>'+
   '<div class="dependency-toolbar">'+[["llama_port","llama.cpp"],["ollama_port","Ollama"],["lmstudio_port","LM Studio"],["compatible_port","Compatible server"]].map(([k,n])=>'<label>'+n+' port<input type="number" name="'+k+'" min="1" max="65535" required value="'+p[k as keyof Preference]+'"></label>').join("")+'</div>'+
   '<button class="primary" type="submit" '+(busy?"disabled":"")+'>Save default and detect</button></form><p class="muted">Only loopback HTTP endpoints are queried; no model loading or generation. The saved preference is for future Studio inference routing.</p></section>':'')+
   (state?.engines||[]).map(e=>'<section class="panel"><div class="hub-row"><div><strong>'+esc(e.name)+(p?.engine===e.id?' · Default':'')+'</strong><small>'+esc(e.endpoint)+'</small><small>'+esc(e.executable||"No executable detected (server may be installed elsewhere)")+'</small></div><span class="'+(e.status==="API responding"?"found":"muted")+'">'+esc(e.status)+'</span></div><p>'+esc(e.evidence)+'</p><details><summary>Models reported by server ('+e.models.length+')</summary>'+ (e.models.length?e.models.map(m=>'<p class="path">'+esc(m)+'</p>').join(""):'<p>No model IDs reported.</p>')+'</details></section>').join("")+
-  '<p class="muted">An API response does not prove engine identity, model capability, loaded state, or successful inference. No server is automatically started, and no engine is silently substituted.</p>';
+  '<p class="muted">An API response does not prove engine identity, model capability, loaded state, or successful inference. No server is automatically started, and no provider is silently substituted.</p>';
 }
