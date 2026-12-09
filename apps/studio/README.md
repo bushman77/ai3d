@@ -265,3 +265,60 @@ Run npm run build and cargo test --manifest-path src-tauri/Cargo.toml from
 apps/studio and the Python release classification tests from the repository
 root. Verify the workflow review filter, custom path persistence, and
 release discovery on Linux and Windows before enabling installation.
+
+## UI-005A — Installer build manager
+
+From the AI3D checkout, launch the menu:
+
+    python3 scripts/ai3d-build.py
+
+On Windows use `python scripts/ai3d-build.py`. Direct subcommands are
+`test`, `linux`, `windows`, `download`, `status`, and `native`.
+
+- Linux x64: build .deb and AppImage on a native Linux host.
+  Install the Tauri development prerequisites described above, and the
+  AppImage tools/FUSE support needed on the host.
+- Windows x64: request a native NSIS setup .exe from the Linux menu.
+  Requires authenticated GitHub CLI (`gh auth login`), Git push access,
+  enabled Actions, and a clean studio_integration synchronized with origin.
+  Confirm BUILD to push a unique studio-build/windows/... request branch.
+  This branch points at the exact source commit; main is untouched.
+  GitHub's workflow_dispatch requires the workflow on the default branch,
+  so the build-request branch uses a push trigger for this development phase.
+  Inspect the build with status, and download only a successful artifact
+  for the same local HEAD. The request branch remains on GitHub.
+- Native Windows builds also work through the native menu command with
+  Node.js, Rust MSVC, Python, Git and Tauri's Windows prerequisites.
+- Builds use an isolated git archive of committed apps/studio source;
+  local models, generated worlds, credentials and settings are excluded.
+  Local tracked changes must be committed/stashed. Untracked lockfiles
+  are excluded too. If package-lock.json or Cargo.lock are not committed,
+  builds are not fully reproducible.
+- Artifacts appear under dist/studio/<full commit SHA>/local-linux,
+  local-windows, or ci-windows, with stable installer names and manifest.json
+  recording size, SHA-256, version, and source commit. Downloads are
+  checked against this manifest. These are integrity checks, not publisher
+  signatures. Already completed output directories are reused only after
+  verification. CI retains artifacts for 14 days.
+
+These are unsigned development **Studio shell installers**, not standalone
+AI3D pipeline distributions. A checkout containing ai3d/cli.py and the
+corresponding runtime environments is still needed; choose the checkout in
+Settings on the destination machine. Model weights and licensed assets
+are not redistributed. Python and inference engines are not bundled.
+Windows SmartScreen warnings are possible for unsigned packages.
+No public release or deployment is performed by this menu.
+
+Verification from the checkout:
+
+    python3 -m unittest discover -s tests -p test_studio_installer_build.py -v
+    python3 scripts/ai3d-build.py test
+    python3 scripts/ai3d-build.py linux
+
+Then install the resulting Debian package using the full printed path
+(`sudo apt install ./path/to/ai3d-studio-linux-x64.deb`) or execute
+the AppImage. Verify Settings can register the existing checkout and
+hardware/dependency detection works. Request and download the Windows
+installer and smoke-test it on a native Windows machine. Signing,
+version bumping, reproducible locks, publishing and clean-machine
+bootstrap are subsequent milestones.
