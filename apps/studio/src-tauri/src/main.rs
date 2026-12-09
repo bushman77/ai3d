@@ -5,6 +5,7 @@ mod hardware;
 mod dependencies;
 mod workspace;
 mod inference;
+mod compute;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -72,6 +73,19 @@ fn default_settings() -> Settings {
         .map(Path::to_path_buf).unwrap_or_else(|| home.join("ai3d"));
     Settings { repository: root.to_string_lossy().into_owned(), last_project: None, performance: Performance::default() }
 }
+// Preserve canonical paths for filesystem operations, but render ordinary
+// drive/UNC paths for people and subprocess compatibility.
+fn display_path(path:&Path)->String{
+    let value=path.to_string_lossy();
+    #[cfg(windows)] {
+        if let Some(s)=value.strip_prefix(r"\\?\UNC\"){return format!(r"\\{}",s);}
+        if let Some(s)=value.strip_prefix(r"\\?\"){
+            let b=s.as_bytes();
+            if b.len()>=3&&b[0].is_ascii_alphabetic()&&b[1]==b':'&&b[2]==b'\\'{return s.to_owned();}
+        }
+    }
+    value.into_owned()
+}
 fn checked_root(value: &str) -> Result<PathBuf, String> {
     let root = Path::new(value).canonicalize().map_err(|e| format!("Repository: {e}"))?;
     if !root.join("ai3d/cli.py").is_file() {
@@ -85,7 +99,11 @@ fn settings_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 #[tauri::command]
 fn load_settings(app: tauri::AppHandle) -> Result<Settings, String> {
     match fs::read(settings_path(&app)?) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("Settings: {e}")),
+        Ok(bytes) => {
+            let mut settings:Settings=serde_json::from_slice(&bytes).map_err(|e|format!("Settings: {e}"))?;
+            settings.repository=display_path(Path::new(&settings.repository));
+            Ok(settings)
+        },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(default_settings()),
         Err(e) => Err(e.to_string()),
     }
@@ -93,7 +111,7 @@ fn load_settings(app: tauri::AppHandle) -> Result<Settings, String> {
 #[tauri::command]
 fn save_settings(app: tauri::AppHandle, mut settings: Settings) -> Result<Settings, String> {
     settings.performance.validate()?;
-    settings.repository = checked_root(&settings.repository)?.to_string_lossy().into_owned();
+    settings.repository = display_path(&checked_root(&settings.repository)?);
     let path = settings_path(&app)?;
     let parent = path.parent().ok_or("Missing settings directory")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -227,7 +245,7 @@ static MODEL_HUB_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[tauri::command]
 async fn model_hub(app: tauri::AppHandle, repository: String, mut request: serde_json::Value) -> Result<serde_json::Value, String> {
     if request.get("action").and_then(|v|v.as_str()) == Some("download") {
-        let settings=load_settings(app)?;
+        let settings=load_settings(app.clone())?;
         settings.performance.validate()?;
         request["minimum_free_gib"] = serde_json::json!(settings.performance.minimum_free_gib);
     }
@@ -235,14 +253,21 @@ async fn model_hub(app: tauri::AppHandle, repository: String, mut request: serde
         use std::{io::Write, process::{Command, Stdio}};
         let _guard = MODEL_HUB_LOCK.try_lock().map_err(|_| "Another Model Hub operation is running.")?;
         let root = checked_root(&repository)?;
-        let venv = root.join("apps/studio/.model-hub-venv");
-        let python = locate(&["python3", "python"], &[venv.join("bin/python"), venv.join("Scripts/python.exe")])
-            .ok_or("Python not detected")?;
+        let helper=root.join("ai3d/studio_model_hub.py");
+        if !helper.is_file(){return Err("Model Hub source is missing from this workspace. Install a current AI3D Studio package or select a complete development checkout.".into());}
+        let python=dependencies::model_hub_python(&app,&root)?;
+        let root_path=display_path(&root);
+        let helper_path=display_path(&helper);
         let input = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
         if input.len() > 65536 { return Err("Model Hub request too large".into()); }
-        let mut child = Command::new(python)
-            .args(["-m", "ai3d.studio_model_hub"]).current_dir(root)
-            .env_remove("PYTHONPATH").env("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+        let mut cmd=Command::new(python);
+        cmd.args(["-I",&helper_path]).current_dir(root_path)
+            .env("PYTHONUTF8","1").env("HF_HUB_DISABLE_PROGRESS_BARS","1");
+        #[cfg(windows)] {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let mut child=cmd
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
             .spawn().map_err(|e| format!("Model Hub: {e}"))?;
         let written = child.stdin.take().ok_or("Model Hub stdin unavailable")
@@ -258,9 +283,13 @@ async fn model_hub(app: tauri::AppHandle, repository: String, mut request: serde
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref()==Some("--compute-probe"){
+        compute::child_main();
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![load_settings, save_settings, scan_workspace, model_hub, hardware::hardware_snapshot, hardware::hardware_cached, dependencies::dependencies_cached, dependencies::dependencies_snapshot, dependencies::configure_dependency, dependencies::runtime_releases, workspace::initialize_workspace, dependencies::browse_dependency, dependencies::browse_install_location, dependencies::save_install_location, inference::inference_snapshot, inference::inference_preference, inference::save_inference_preference])
+        .invoke_handler(tauri::generate_handler![load_settings, save_settings, scan_workspace, model_hub, hardware::hardware_snapshot, hardware::hardware_cached, dependencies::dependencies_cached, dependencies::dependencies_snapshot, dependencies::configure_dependency, dependencies::runtime_releases, workspace::initialize_workspace, dependencies::browse_dependency, dependencies::browse_install_location, dependencies::save_install_location, inference::inference_snapshot, inference::inference_preference, inference::save_inference_preference, compute::compute_snapshot])
         .run(tauri::generate_context!())
         .expect("Unable to start AI3D Studio");
 }
@@ -268,6 +297,12 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn ordinary_windows_paths_for_display(){
+        assert_eq!(display_path(Path::new(r"\\?\H:\AISystem\Tools\Ai3D")),r"H:\AISystem\Tools\Ai3D");
+        assert_eq!(display_path(Path::new(r"\\?\UNC\host\share\ai3d")),r"\\host\share\ai3d");
+    }
     #[test]
     fn discovers_only_recognized_local_outputs() {
         let root = env::temp_dir().join(format!("ai3d-studio-test-{}-{}", std::process::id(),
