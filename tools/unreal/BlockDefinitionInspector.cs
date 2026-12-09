@@ -51,7 +51,7 @@ internal static class BlockDefinitionInspector
             return new {name=p.Name.Text,property_type=p.PropertyType.Text,
                 parser_type=TypeName(p.Tag),data=Walk(p.Tag?.GenericValue,field,depth)};
         }
-        private object? Walk(object? value,string field,int depth)
+        internal object? Walk(object? value,string field,int depth)
         {
             if(depth>MaxDepth||Nodes>=MaxNodes){Truncated++;return new{status="budget_limit"};}
             Nodes++;
@@ -92,6 +92,27 @@ internal static class BlockDefinitionInspector
                         return new{status="array",count=array.Properties.Count,
                             items=items.Select((p,i)=>Walk(p?.GenericValue,$"{field}[{i}]",depth+1)).ToArray()};
                     }
+                    case UScriptMap map when typedValues:
+                    {
+                        var items=map.Properties.Take(MaxItems).ToArray();
+                        if(map.Properties.Count>items.Length)Truncated++;
+                        return new{status="map",count=map.Properties.Count,
+                            entries=items.Select((p,i)=>new{
+                                key_parser_type=TypeName(p.Key),value_parser_type=TypeName(p.Value),
+                                key=Walk(p.Key.GenericValue,$"{field}.key[{i}]",depth+1),
+                                value=Walk(p.Value?.GenericValue,$"{field}.value[{i}]",depth+1)
+                            }).ToArray()};
+                    }
+                    case UScriptSet set when typedValues:
+                    {
+                        var items=set.Properties.Take(MaxItems).ToArray();
+                        if(set.Properties.Count>items.Length)Truncated++;
+                        return new{status="set",count=set.Properties.Count,
+                            items=items.Select((p,i)=>Walk(p?.GenericValue,$"{field}[{i}]",depth+1)).ToArray()};
+                    }
+                    case string s when typedValues:
+                        if(s.Length>1024){Truncated++;return new{status="string_preview",length=s.Length,value=s[..1024]};}
+                        return new{status="string",value=s};
                     case FVector v when typedValues:
                         return new{status="vector",value=new double[]{v.X,v.Y,v.Z}};
                     case FRotator r when typedValues:
@@ -106,7 +127,7 @@ internal static class BlockDefinitionInspector
                         return new{status="scalar",value=f};
                     case double d when typedValues && double.IsFinite(d):
                         return new{status="scalar",value=d};
-                    // Unknown native structs, maps and binary payloads are deliberately opaque.
+                    // Unknown native structs and binary payloads remain opaque.
                     default: Opaque++;return new{status="opaque",runtime_type=TypeName(value)};
                 }
             }

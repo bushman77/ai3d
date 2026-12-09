@@ -112,7 +112,18 @@ internal static class ResourceDataInspector
         """);
         var rows=Select(d.RootElement);
         if(rows.Count!=1||rows["Game/A.umap"]!=3)throw new Exception("Resource selection failed");
-        Console.WriteLine("Resource data inspector self-test: exact class and package count selection passed");
+        var walker=new BlockDefinitionInspector.Walker(typedValues:true);
+        var map=new CUE4Parse.UE4.Assets.Objects.UScriptMap();
+        using var result=JsonDocument.Parse(JsonSerializer.Serialize(walker.Walk(map,"fixture",0)));
+        if(result.RootElement.GetProperty("status").GetString()!="map"||
+           result.RootElement.GetProperty("count").GetInt32()!=0||
+           result.RootElement.GetProperty("entries").GetArrayLength()!=0)
+            throw new Exception("Typed map traversal failed");
+        var strict=new BlockDefinitionInspector.Walker();
+        using var opaque=JsonDocument.Parse(JsonSerializer.Serialize(strict.Walk(map,"fixture",0)));
+        if(opaque.RootElement.GetProperty("status").GetString()!="opaque")
+            throw new Exception("Strict metadata walker changed");
+        Console.WriteLine("Resource data inspector self-test: exact selection, count checks, typed map and strict-mode isolation passed");
         return 0;
     }
 }
