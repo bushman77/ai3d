@@ -19,7 +19,7 @@ const esc=(v:unknown)=>String(v??"Unknown").replace(/[&<>"']/g,c=>({"&":"&amp;",
 export function getDependencyProfile(){return profile?{snapshot:profile,freshness}:null;}
 export async function openDependencies(repository:string,redraw:()=>void,force=false){
   if(busy)return;
-  if(rootKey===repository&&profile&&!force){if(error){error="";redraw();}return;}
+  if(rootKey===repository&&profile&&!force)return;
   if(rootKey!==repository){rootKey=repository;profile=null;release=null;repairConfirm=null;repairNotice="";openEntries.clear();formIssues.clear();}
   busy=true;error="";freshness="saved";redraw();
   try{
