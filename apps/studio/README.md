@@ -538,3 +538,35 @@ Studio. Refresh inventory to discover other externally created previews.
 The first pass opens the existing browser viewer, not an embedded Tauri
 viewport. Automatically generating previews for all output types and
 launching architecture/character/EQG viewers are future milestones.
+
+## UI-008B — Automatic previews across workspace categories
+
+Home, Projects, Characters, Architecture, Worlds, Asset library and
+Export center share the same visible-card preview queue. Existing saved
+images always take precedence. When no valid PNG/JPEG exists, the
+embedded project_preview.py helper uses the detected Python interpreter
+and standard library to generate a 480x270 read-only preview:
+
+- Worlds: actual world overview placement coordinates in plan view.
+- Buildings, module kits and families: sampled vertices from an actual
+  local representative GLB, respecting glTF scene node transformations.
+- Settlement layouts and game packs: recorded building footprints.
+- Exports: sampled vertices of supported native single-material EQGT v2
+  terrain entries inside their PFS archives.
+- Characters without a saved image: sampled local character GLB geometry.
+
+These geometry/placement images are labeled Generated preview and are
+not full textured screenshots. Missing or unsupported data retains
+category art labeled Preview unavailable, with diagnostic details on
+hover. Use Choose screenshot or Change preview to override any preview.
+The generator does not follow arbitrary external asset references,
+run project scripts, alter geometry or save generated thumbnails to
+project folders. A scan refresh invalidates the in-memory preview cache.
+The UI limits concurrent requests to two; native generation is serialized.
+Large geometry and non-native EQG formats may exceed the supported budget.
+Python is required for generation but not for displaying existing images.
+
+Full textured automatic screenshot capture, full interactive viewers for
+non-world categories and arbitrary world viewer profile discovery remain
+separate milestones. Run Studio tests and install the rebuilt .deb or
+Windows installer to validate the real local project library.
