@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AI3D Studio installer build menu. Packages committed Studio source only."""
+"""AI3D Studio installer build menu. Packages committed Studio and first-party pipeline source."""
 from __future__ import annotations
 
 import hashlib
@@ -99,6 +99,61 @@ def one_file(directory, suffix):
         raise RuntimeError(f"Expected exactly one {suffix} installer in {directory}; found {len(files)}.")
     return files[0]
 
+# Only committed first-party text source and configuration are distributed.
+# No model weights, game files, third-party checkouts, personal configuration,
+# generated outputs, or even tracked binary fixtures enter the payload.
+PAYLOAD_ROOTS=("ai3d","pipelines","config","legacy","tools","scripts","gestures")
+SOURCE_EXT={".py",".json",".toml",".yaml",".yml",".md",".txt",".sh",".ps1",
+            ".cs",".csproj",".sln",".props",".targets",".js",".mjs",".cjs",
+            ".ts",".html",".css",".glsl",".vert",".frag",".cfg",".ini"}
+ROOT_FILES={"README.md","DEPENDENCIES.md","LICENSE","LICENSE.md","pyproject.toml",
+            "requirements.txt","setup.py","setup.cfg"}
+def payload_allowed(name):
+    from pathlib import PurePosixPath
+    p=PurePosixPath(name)
+    if p.is_absolute() or "\\" in name or any(x in (".","..") or x.startswith(".") for x in p.parts):
+        return False
+    if not p.parts:return False
+    if len(p.parts)==1:return name in ROOT_FILES
+    if p.parts[0] not in PAYLOAD_ROOTS:return False
+    if any(x.lower() in {"secrets","models","assets","outputs","bin","obj","node_modules","__pycache__","venv","cache","fixtures"} for x in p.parts[:-1]):
+        return False
+    if any(x in p.name.lower() for x in ("credential","private_key","private-key","secret","token")):
+        return False
+    return p.suffix.lower() in SOURCE_EXT
+
+def stage_pipeline(sha, work, cargo):
+    archive=work/"pipeline.zip"
+    # Determine roots from the actual commit; optional legacy directories
+    # need not exist on every branch.
+    roots=git("ls-tree","--name-only",sha).splitlines()
+    selected=[p for p in roots if p in PAYLOAD_ROOTS or p in ROOT_FILES]
+    run("git","archive","--format=zip",f"--output={archive}",sha,"--",*selected)
+    payload=cargo/"pipeline-payload"
+    payload.mkdir()
+    count=total=0
+    with zipfile.ZipFile(archive) as z:
+        for info in z.infolist():
+            if info.is_dir() or not payload_allowed(info.filename):continue
+            mode=(info.external_attr >> 16)&0o170000
+            if mode not in (0,0o100000):continue
+            if info.file_size>8*1024*1024:raise RuntimeError("Oversized pipeline source: "+info.filename)
+            count+=1;total+=info.file_size
+            if count>10000 or total>128*1024*1024:raise RuntimeError("Pipeline payload exceeds distribution limit")
+            dest=payload/info.filename
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            with z.open(info) as src,dest.open("xb") as out:shutil.copyfileobj(src,out)
+    for required in ("ai3d/cli.py","config/default.json","ai3d/studio_model_hub.py","ai3d/studio_runtime_releases.py"):
+        if not (payload/required).is_file():raise RuntimeError("Missing pipeline source: "+required)
+    # Model Hub's optional requirements file is distributed, not its environment.
+    requirements=cargo.parent/"model-hub-requirements.txt"
+    if requirements.is_file():
+        dest=payload/"apps/studio/model-hub-requirements.txt"
+        dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(requirements,dest)
+    (payload/".ai3d-payload.json").write_text(json.dumps({"schema":"ai3d.pipeline-payload.v1","commit":sha},indent=2),encoding="utf-8")
+    print(f"Prepared pipeline payload: {count} committed source/config files, {total} bytes.")
+    return payload
+
 def build_local(expected=None):
     target=native_target()
     if expected and target!=expected:
@@ -111,7 +166,7 @@ def build_local(expected=None):
         print(f"Verified existing installer output: {destination}")
         return destination
     OUT.mkdir(parents=True,exist_ok=True)
-    # Build only committed Studio sources, not models, caches, assets, or
+    # Build only committed Studio and allowlisted pipeline sources, not models, caches, assets, or
     # untracked configuration in the developer's working checkout.
     with tempfile.TemporaryDirectory(prefix="ai3d-studio-") as tmp:
         work=Path(tmp)
@@ -123,6 +178,10 @@ def build_local(expected=None):
         cargo=studio/"src-tauri"
         config=json.loads((cargo/"tauri.conf.json").read_text(encoding="utf-8"))
         version=config["version"]
+        stage_pipeline(sha,work,cargo)
+        # Resource config exists only in the isolated packaging checkout.
+        config["bundle"]["resources"]=["pipeline-payload/"]
+        (cargo/"tauri.conf.json").write_text(json.dumps(config,indent=2)+"\n",encoding="utf-8")
         locked={"npm":(studio/"package-lock.json").is_file(),"cargo":(cargo/"Cargo.lock").is_file()}
         if not all(locked.values()):
             print("WARNING: source lacks one or both tracked lockfiles. Build is not fully reproducible.")
