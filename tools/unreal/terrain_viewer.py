@@ -340,7 +340,7 @@ class Terrain:
                                            for dx,dy in offsets),default=0)}
 
 
-def serve(terrain,port,environment=None,world_pages=None,visibility=None,spatial_index=None,scene_index=None):
+def serve(terrain,port,environment=None,world_pages=None,visibility=None,spatial_index=None,scene_index=None,poi_index=None):
     masks=None
     if visibility is not None:
         if __package__:
@@ -365,6 +365,13 @@ def serve(terrain,port,environment=None,world_pages=None,visibility=None,spatial
             from local_world_probe import LocalProbe
         probe=LocalProbe(spatial_index,scene_index,pages,terrain,masks)
         terrain.info["local_probe"]=True
+    poi=None
+    if poi_index:
+        import hashlib
+        require(pages is not None,"POI index requires world pages")
+        poi=json.loads(Path(poi_index).read_text())
+        require(poi["schema"]=="ai3d.world-poi-candidates.v1" and poi["page_index_sha256"]==hashlib.sha256((pages.directory/"index.json").read_bytes()).hexdigest(),"POI index belongs to a different world library")
+        terrain.info["poi_index"]=True
     environment_data=None
     if environment is not None:
         path=Path(environment)
@@ -404,6 +411,8 @@ def serve(terrain,port,environment=None,world_pages=None,visibility=None,spatial
                     send_json(environment_data)
                 elif url.path=="/world-pages":
                     send_json(pages.info() if pages else None)
+                elif url.path=="/world-pois":
+                    send_json({"summary":poi["summary"],"entries":poi["entries"]} if poi else None)
                 elif url.path=="/page-spatial":
                     send_json(probe.spatial if probe else None)
                 elif url.path=="/local-probe":
@@ -459,11 +468,12 @@ def main():
     group.add_argument("--world-pages",help="Optional authorized world preview page directory")
     p.add_argument("--spatial-index",help="Optional local page spatial index JSON")
     p.add_argument("--scene-index",help="Optional source world scene candidate index JSON")
+    p.add_argument("--poi-index",help="Optional world facility/resource candidate catalog")
     p.add_argument("--port",type=int,default=8765)
     p.add_argument("--authorized",required=True,action="store_true",help="Assert permission to inspect input data")
     a=p.parse_args()
     require(1024<=a.port<=65535,"Invalid port")
-    serve(Terrain(a.manifest,a.audit,a.metadata),a.port,a.environment,a.world_pages,a.visibility,a.spatial_index,a.scene_index)
+    serve(Terrain(a.manifest,a.audit,a.metadata),a.port,a.environment,a.world_pages,a.visibility,a.spatial_index,a.scene_index,a.poi_index)
 
 
 if __name__=="__main__":

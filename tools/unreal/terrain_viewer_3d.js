@@ -1166,6 +1166,7 @@ class Terrain3D {
     };
     select.onchange=focus;this.el("facilityFocus").onclick=focus;
    }
+   if(this.info.poi_index){try{await this.initPoiLocator();}catch(e){this.el("poiControls").hidden=false;this.el("poiStatus").textContent=String(e);}}
    const controls=this.el("worldPageControls"),cell=this.el("worldCell");
    controls.hidden=false;cell.replaceChildren();
    const add=(value,label)=>{const o=document.createElement("option");o.value=value;o.textContent=label;cell.append(o);};
@@ -1185,6 +1186,31 @@ class Terrain3D {
    const overviewOption=document.createElement("option");overviewOption.value=index.overview||"";overviewOption.textContent="Overview (manual)";this.el("worldPage").replaceChildren(overviewOption);
    this.el("autoStream").checked=true;this.scheduleStream(true);
   }catch(e){this.el("environmentStatus").textContent=String(e);}
+ }
+ async initPoiLocator(){
+  const data=await this.json("/world-pois");this.el("poiControls").hidden=false;
+  const select=this.el("poiSelect"),filter=this.el("poiFilter"),kind=this.el("poiKind"),status=this.el("poiStatus");
+  const refresh=()=>{
+   const term=filter.value.trim().toLowerCase();
+   const rows=data.entries.filter(r=>r.position_m&&(!kind.value||r.category===kind.value)&&(!term||(r.label+" "+(r.package||"")+" "+(r.actor_class||"")+" "+(r.definition||"")).toLowerCase().includes(term)));
+   select.replaceChildren();
+   for(const r of rows.slice(0,250)){
+    const o=document.createElement("option");o.value=r.id;o.textContent=r.label+" · "+r.position_m.map(v=>v.toFixed(0)).join(", ");select.append(o);
+   }
+   this.el("poiGo").disabled=!rows.length;
+   status.textContent=rows.length+" located candidates"+(rows.length>250?" · filter to narrow":"")+" · activation unverified";
+  };
+  filter.oninput=refresh;kind.onchange=refresh;
+  this.el("poiGo").onclick=()=>{
+   const r=data.entries.find(p=>p.id===select.value);if(!r?.position_m)return;
+   this.exitWalk();this.el("facilitySelect").value="";
+   this.center=r.position_m.slice();this.pan=[0,0];this.zoom=Math.max(.02,Math.min(4096,this.extent/300));
+   this.el("freePivot").checked=true;this.el("environmentVisible").checked=true;this.el("autoStream").checked=true;
+   this.environmentGeneration++;this.clearEnvironment();
+   status.textContent=r.label+" · "+r.evidence+" · "+r.position_m.map(v=>v.toFixed(2)).join(", ");
+   this.scheduleStream(true);this.draw();
+  };
+  refresh();
  }
  chooseWorldCell(){
   this.exitWalk();this.stopStream();
