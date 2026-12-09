@@ -1,0 +1,158 @@
+import { invoke } from "@tauri-apps/api/core";
+import "./style.css";
+
+type Settings = { repository: string; last_project: string | null };
+type Project = { name: string; kind: string; detail: string; path: string; evidence: string; modified: number };
+type Runtime = { name: string; location: string | null; detail: string };
+type Inventory = { projects: Project[]; runtimes: Runtime[]; warnings: string[] };
+type Page = "Home" | "Projects" | "Characters" | "Architecture" | "Worlds" | "Asset library" | "Exports" | "Job manager" | "Runtime manager" | "Settings";
+const navigation: [Page,string][] = [
+  ["Home","⌂"],["Projects","▤"],["Characters","♙"],["Architecture","▥"],["Worlds","◎"],
+  ["Asset library","▦"],["Exports","⇧"],["Job manager","≡"],["Runtime manager","⚙"],["Settings","⚒"]
+];
+const descriptions: Record<string,string> = {
+  Characters:"Reference generation · multiview · shape · texture · rigging",
+  Architecture:"Modular kits · building families · settlements · game packs",
+  Worlds:"World libraries · terrain · facilities · spatial streaming",
+  Exports:"Existing EQG archives · other export adapters will be connected later",
+  "Asset library":"Discovered pipeline outputs. Files stay in their original locations."
+};
+const app = document.querySelector<HTMLDivElement>("#app")!;
+let page: Page = "Home";
+let settings: Settings = {repository:"",last_project:null};
+let inventory: Inventory | null = null;
+let selected: Project | null = null;
+let search = "";
+let busy = false;
+let message = "";
+let error = "";
+const escape = (value: unknown): string => String(value ?? "").replace(/[&<>"']/g, char =>
+  ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[char]);
+const symbol = (kind: string) => ({Characters:"♙",Architecture:"▥",Worlds:"◎",Exports:"⇧"} as Record<string,string>)[kind] || "▤";
+const label = (kind: string) => kind === "Exports" ? "Export center" : kind;
+const projects = () => inventory?.projects || [];
+const webgl = (() => {
+  try {
+    const gl = document.createElement("canvas").getContext("webgl2");
+    if (!gl) return "WebGL2 unavailable";
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return "WebGL2 context available";
+  } catch { return "WebGL2 unavailable"; }
+})();
+function navigate(next: Page) { page = next; search = ""; selected = null; render(); }
+function card(p: Project) {
+  const date = p.modified ? new Date(p.modified*1000).toLocaleDateString() : "Unknown";
+  return `<button class="project-card" data-project="${escape(p.path)}">
+    <span class="project-art ${escape(p.kind.toLowerCase())}"><span>${symbol(p.kind)}</span><small>${escape(p.kind)}</small></span>
+    <span class="project-info"><strong>${escape(p.name)}</strong><span>${escape(p.detail)}</span><small>${escape(date)}</small></span>
+  </button>`;
+}
+function cards(rows: Project[]) {
+  return rows.length ? `<div class="project-grid">${rows.map(card).join("")}</div>` :
+    '<div class="empty">No matching local projects. Check your repository path or generate an output with an existing pipeline.</div>';
+}
+function settingsForm() {
+  return `<section class="panel settings-panel"><h2>Repository location</h2>
+    <p>Point Studio at your existing AI3D checkout. Discovery is read-only; no files are imported, copied or regenerated.</p>
+    <form id="settings-form"><label for="repository">Absolute directory path</label>
+    <input id="repository" name="repository" value="${escape(settings.repository)}" placeholder="/home/your-user/ai3d" required>
+    <button type="submit" class="primary" ${busy?"disabled":""}>Save and scan</button></form></section>`;
+}
+function details(p: Project) {
+  return `<section class="panel"><div class="section-head"><h2>Selected project</h2><button data-action="clear">Close</button></div>
+    <h3>${escape(p.name)}</h3><p>${escape(p.detail)}</p><dl>
+    <dt>Directory</dt><dd class="path">${escape(p.path)}</dd>
+    <dt>Detected artifact</dt><dd>${escape(p.evidence)}</dd>
+    <dt>Availability</dt><dd>File detected; contents not fully validated</dd>
+    </dl><p class="muted">Pipeline execution and the embedded 3D viewer are subsequent integration milestones.</p>
+    <button data-action="copy">Copy project path</button></section>`;
+}
+function home() {
+  const last = projects().find(p => p.path===settings.last_project);
+  const recent = [...(last?[last]:[]),...projects().filter(p=>p.path!==last?.path)].slice(0,6);
+  return `<div class="eyebrow">YOUR DEVELOPMENT ENVIRONMENT</div>
+    <h1>Welcome to AI3D Studio.</h1><p class="lead">Create, reconstruct and export game worlds.</p>
+    <div class="actions"><button class="primary" data-page="Projects">Browse projects</button>
+    <button data-page="Settings">Register checkout</button><button data-action="scan" ${busy?"disabled":""}>Refresh inventory</button></div>
+    <div class="metrics">${(["Characters","Architecture","Worlds","Exports"] as const).map(k=>`<button class="metric" data-page="${k}"><span>${symbol(k)} ${label(k)}</span><strong>${projects().filter(p=>p.kind===k).length}</strong><small>Detected outputs</small></button>`).join("")}</div>
+    <div class="section-head"><h2>Recent projects</h2><button data-page="Projects">View all</button></div>
+    ${inventory?cards(recent):'<div class="empty">Discovering local project outputs…</div>'}
+    <h2>Quick access</h2><div class="quick-grid">${(["Characters","Architecture","Worlds","Exports"] as const).map(k=>`<button data-page="${k}"><span class="quick-icon">${symbol(k)}</span><span><strong>${label(k)}</strong><small>${escape(descriptions[k])}</small></span><span>›</span></button>`).join("")}</div>
+    <div class="section-head"><h2>Processing jobs</h2><button data-page="Job manager">Job manager</button></div>
+    <div class="empty">Job execution is not connected in UI-001.</div>`;
+}
+function content() {
+  if (page==="Home") return home();
+  if (page==="Settings") return `<h1>Settings</h1>${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">The existing terrain renderer will be integrated in a later milestone.</p></section>`;
+  if (page==="Runtime manager") return `<h1>Runtime manager</h1><p class="lead">Local tool discovery. Paths are detected, not executed or version-validated.</p>
+    <button data-action="scan" ${busy?"disabled":""}>Refresh detection</button>
+    <section class="panel runtime-table">${(inventory?.runtimes||[]).map(r=>`<div class="runtime"><div><strong>${escape(r.name)}</strong><small>${escape(r.detail)}</small><span class="path">${escape(r.location||"No matching path detected")}</span></div><span class="${r.location?"found":"muted"}">${r.location?"Path found":"Not detected"}</span></div>`).join("") || "<p>No runtime inventory yet.</p>"}</section>`;
+  if (page==="Job manager") return '<h1>Job manager</h1><section class="panel"><h2>Processing controller</h2><p>Not connected yet. Existing CLI pipelines continue to work independently. No jobs are simulated or started by Studio.</p></section>';
+  const rows = projects().filter(p=>(page==="Projects"||page==="Asset library"||p.kind===page)
+    && (!search||[p.name,p.detail,p.path].join(" ").toLowerCase().includes(search.toLowerCase())));
+  return `<h1>${escape(label(page))}</h1><p class="lead">${escape(descriptions[page]||"Browse all recognized local pipeline outputs.")}</p>
+    <div class="actions"><input id="search" aria-label="Filter projects" placeholder="Filter projects…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button></div>
+    <p class="muted">${rows.length} matching output${rows.length===1?"":"s"}</p>${cards(rows)}${selected?details(selected):""}`;
+}
+function render() {
+  app.innerHTML = `<div class="shell"><aside class="sidebar">
+    <div class="brand"><span class="brand-mark">◇</span><div><strong>AI3D Studio</strong><small>DEVELOPMENT BUILD · 0.1</small></div></div>
+    <div class="nav-label">WORKSPACES</div>
+    <nav>${navigation.map(([name,icon],i)=>`${i===7?'<div class="nav-label system">SYSTEM</div>':""}<button data-page="${name}" class="${page===name?"active":""}" ${page===name?'aria-current="page"':""}><span class="nav-icon">${icon}</span>${label(name)}</button>`).join("")}</nav>
+    <div class="sidebar-bottom"><small>Local workspace</small><span class="path">${escape(settings.repository||"No checkout selected")}</span></div>
+    </aside><div class="main"><header><span>Workspace <span class="muted">/</span> ${escape(label(page))}</span><span class="muted">${busy?"Scanning…":"Local mode"}</span></header>
+    <main>${error?`<div role="alert" class="notice error">${escape(error)} <button data-page="Settings">Settings</button></div>`:""}
+    ${message?`<div role="status" class="notice">${escape(message)}</div>`:""}
+    ${(inventory?.warnings||[]).map(w=>`<div class="notice">${escape(w)}</div>`).join("")}
+    ${content()}</main><footer><span>${escape(webgl)}</span><span>UI-001 · Project discovery · No pipeline execution</span></footer></div></div>`;
+  const input = document.querySelector<HTMLInputElement>("#search");
+  if (input) input.oninput = () => {
+    const pos = input.selectionStart; search = input.value; render();
+    const next=document.querySelector<HTMLInputElement>("#search");next?.focus();next?.setSelectionRange(pos,pos);
+  };
+}
+async function scan() {
+  if (busy) return;
+  busy=true;error="";message="";render();
+  try {
+    inventory=await invoke<Inventory>("scan_workspace",{repository:settings.repository});
+    selected=projects().find(p=>p.path===selected?.path)||null;
+  } catch(e) { inventory=null;selected=null;error=String(e); }
+  finally {busy=false;render();}
+}
+app.addEventListener("click",async event=>{
+  const target=(event.target as Element).closest<HTMLElement>("button");if(!target)return;
+  const destination=target.dataset.page as Page|undefined;
+  if(destination){navigate(destination);return;}
+  const id=target.dataset.project;
+  if(id){
+    const p=projects().find(item=>item.path===id);if(!p)return;
+    selected=p;page=p.kind as Page;search="";
+    try{settings=await invoke<Settings>("save_settings",{settings:{...settings,last_project:p.path}});}
+    catch(e){error=String(e);}
+    render();return;
+  }
+  switch(target.dataset.action){
+    case "scan":await scan();break;
+    case "clear":selected=null;render();break;
+    case "copy":if(selected){
+      try{await navigator.clipboard.writeText(selected.path);message="Project path copied.";}
+      catch{message="Clipboard unavailable. Select the displayed directory path manually.";}
+      render();
+    }break;
+  }
+});
+app.addEventListener("submit",async event=>{
+  if((event.target as HTMLFormElement).id!=="settings-form")return;
+  event.preventDefault();if(busy)return;
+  const repository=(document.querySelector<HTMLInputElement>("#repository")?.value||"").trim();
+  busy=true;error="";message="";render();
+  try{settings=await invoke<Settings>("save_settings",{settings:{repository,last_project:null}});}
+  catch(e){error=String(e);busy=false;render();return;}
+  busy=false;await scan();
+});
+render();
+(async()=>{
+  try {settings=await invoke<Settings>("load_settings");await scan();}
+  catch(e){error=String(e)+" — start this application with npm run tauri -- dev.";page="Settings";render();}
+})();
