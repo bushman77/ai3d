@@ -49,3 +49,14 @@ test("masked terrain permits nearby structural spawn without snapping to distant
  assert.equal(C.spawnSurface([base],[],[g(100)],[.2,.2,6],true),null);
  assert.equal(C.spawnSurface([base],[],[g(5)],[.2,.2,6],false).z,10);
 });
+
+test("isolated CPU baking preserves scaled rotated world coordinates",()=>{
+ const E=vm.runInNewContext(fs.readFileSync("tools/unreal/terrain_viewer_3d.js","utf8")+"\nTerrainEnvironment;");
+ const mesh={id:"m1",positions:[1,2,3,0,0,0,1,0,0],indices:[0,1,2],color:[1,1,1]};
+ const p={mesh:"m1",position_m:[10,20,30],scale:[2,3,4],rotation_xyzw:[0,0,Math.SQRT1_2,Math.SQRT1_2]};
+ const b=E.bakePlacement(mesh,p);
+ const expected=[4,22,42,10,20,30,10,22,30];
+ expected.forEach((v,i)=>assert.ok(Math.abs(b.mesh.positions[i]-v)<1e-10));
+ assert.equal(JSON.stringify(b.placement),JSON.stringify({mesh:"m1",position_m:[0,0,0],scale:[1,1,1],rotation_xyzw:[0,0,0,1]}));
+ assert.deepEqual(mesh.positions,[1,2,3,0,0,0,1,0,0]);
+});
