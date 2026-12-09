@@ -140,3 +140,15 @@ test("bare geological layer receives the same priority as numbered art",()=>{
  assert.equal(r.pages.find(p=>p.id==="base").priority_structure,true);
  assert.deepEqual(Array.from(r.pages.find(p=>p.id==="props").budget_reasons),["draw_triangles"]);
 });
+
+test("nested terrain has a bounded pool independent of architecture",()=>{
+ const meta={draw_triangles:1,placements:1,meshes:48,nested_interior:true,label:"Interior: SE_Ecolab_Geological_060_Art"};
+ const pages={...Object.fromEntries(Array.from({length:9},(_,i)=>["a"+i,{...meta}])),...Object.fromEntries(Array.from({length:5},(_,i)=>["t"+i,{...meta,nested_landscape:true,meshes:16}]))};
+ const box={lo:[0,0,0],hi:[1,1,1]};
+ const r=stream.facilityPlan({pages},{facility_pages:Object.fromEntries(Object.keys(pages).map(id=>[id,box]))},{page_ids:Object.keys(pages)},[0,0,0]);
+ assert.equal(r.terrain.selected.length,5);
+ assert.equal(r.selected.filter(id=>id.startsWith("a")).length,8);
+ assert.equal(r.selected.length,13);
+ assert.equal(r.used.meshes,464);
+ assert.ok(r.used.meshes<=r.limits.meshes);
+});
