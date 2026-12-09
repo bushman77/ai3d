@@ -186,3 +186,50 @@ and job scheduling are not connected to this profile yet.
 Refresh the hardware page and restart Studio to verify the timestamp,
 device list and cache persistence. The cache stays local; no telemetry upload
 is added. Windows native testing remains necessary.
+
+## UI-004 — Dependency Intelligence (initial inventory)
+
+Runtime Manager has moved to **Settings → Dependencies**. GPU-related
+software probes are under **Settings → Compute backends**. Opening either
+section loads the last matching repository inventory and refreshes it using
+read-only, bounded executable probes. Scan dependencies repeats the checks.
+The profile is saved as dependencies.json in the Tauri per-user configuration
+directory, alongside hardware.json and settings.json. This is an inventory,
+not a dependency lockfile or proof of runnable workflows.
+
+The scanner checks system/build tools, inference engines, separate Hunyuan,
+Paint3D and Model Hub Python environments, Blender, .NET and interchange
+source files. Python package checks use importlib.metadata without importing
+ML libraries. Distribution metadata is not proof that imports or compiled
+extensions work. GPU commands do not allocate inference tensors. Version
+commands that fail or print only to stderr may be marked unverified.
+Default profile paths, common locations and PATH are searched; custom CLI
+profiles, arbitrary installations and some Windows registry installations
+are not yet discovered. Windows support requires native testing.
+
+Official download sources appear in dependency details. Prefer prebuilt
+llama.cpp and stable-diffusion.cpp release artifacts, Blender LTS installers
+or portable packages, and the .NET 10 SDK for Unreal interchange. Choose
+OS, architecture and supported compute backend; verify driver compatibility
+and any companion DLLs. Python inference environments still need their own
+compatible packages and sometimes native extensions. Do not automatically
+install a CUDA toolkit merely because a prebuilt CUDA runtime is needed.
+
+Future installer: query upstream release manifests, select explicit pinned
+assets, show byte sizes and licensing, verify publisher checksums/signatures,
+extract safely into a managed versioned runtime directory, probe, then
+activate. Never silently elevate, run installers or replace a working runtime.
+The current implementation supplies official source guidance only; it does
+not automatically download binaries, install packages or modify PATH.
+
+Verification:
+
+    cd apps/studio
+    npm run build
+    cargo test --manifest-path src-tauri/Cargo.toml
+    npm run tauri -- dev
+
+Open Settings → Dependencies and Compute backends. Verify the timestamps,
+reported versions, package inventory and persistence after restart. Compare
+results against the existing working CLI environments before installing
+anything. Native Windows builds and functional runtime checks remain pending.
