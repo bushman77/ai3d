@@ -156,6 +156,34 @@ internal static class AssemblyInstanceInspector
                         if(obj.GetPathName()!=name) throw new InvalidDataException("Export identity mismatch");
                         result["runtime_type"]=obj.GetType().FullName;
                         result["template"]=obj.Template?.GetPathName();
+                        // Separate evidence of cooked HISM instances from the
+                        // editable local transform buffer. Counts and tree ranges
+                        // are diagnostic only; never synthesize transforms.
+                        var sorted=Member(obj,"SortedInstances") as Array;
+                        var cluster=Member(obj,"ClusterTree") as Array;
+                        var custom=Member(obj,"PerInstanceSMCustomData") as Array;
+                        int? first=null,last=null;
+                        int rangedNodes=0;
+                        if(cluster!=null)
+                        {
+                            foreach(var node in cluster)
+                            {
+                                if(node==null || Member(node,"FirstInstance") is not int lo ||
+                                    Member(node,"LastInstance") is not int hi || lo<0 || hi<lo)continue;
+                                first=first.HasValue?Math.Min(first.Value,lo):lo;
+                                last=last.HasValue?Math.Max(last.Value,hi):hi;
+                                rangedNodes++;
+                            }
+                        }
+                        result["instance_metadata"]=new {
+                            num_built_instances=Member(obj,"NumBuiltInstances") is int built?(int?)built:null,
+                            sorted_instances_count=sorted?.Length,
+                            cluster_node_count=cluster?.Length,
+                            cluster_ranged_nodes=rangedNodes,
+                            cluster_first_instance=first,
+                            cluster_last_instance=last,
+                            custom_data_count=custom?.Length
+                        };
                         if(Member(obj,"PerInstanceSMData") is not Array data)
                         {
                             result["status"]="local_instance_buffer_unavailable";
