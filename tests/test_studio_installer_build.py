@@ -9,6 +9,12 @@ build=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
 
 class InstallerManifestTests(unittest.TestCase):
+    def test_pipeline_payload_allowlist(self):
+        for name in ("ai3d/cli.py","config/default.json","tools/unreal/UnrealInterchange.csproj","pipelines/image_to_3d.py"):
+            self.assertTrue(build.payload_allowed(name),name)
+        for name in ("../secret.py","C:/foo.py","ai3d/../foo.py","models/model.gguf","outputs/world.json","AiGameKit/install.sh","tools/unreal/bin/output.json","config/.env","tools/secret.json","ai3d/image.png"):
+            self.assertFalse(build.payload_allowed(name),name)
+
     def test_exact_commit_and_integrity(self):
         with tempfile.TemporaryDirectory() as temp:
             folder=Path(temp)
