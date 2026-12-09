@@ -301,10 +301,8 @@ On Windows use `python scripts/ai3d-build.py`. Direct subcommands are
   signatures. Already completed output directories are reused only after
   verification. CI retains artifacts for 14 days.
 
-These are unsigned development **Studio shell installers**, not standalone
-AI3D pipeline distributions. A checkout containing ai3d/cli.py and the
-corresponding runtime environments is still needed; choose the checkout in
-Settings on the destination machine. Model weights and licensed assets
+UI-005A originally packaged only the Studio shell. UI-006A below supersedes
+that checkout requirement. Processing runtimes remain separate. Model weights and licensed assets
 are not redistributed. Python and inference engines are not bundled.
 Windows SmartScreen warnings are possible for unsigned packages.
 No public release or deployment is performed by this menu.
@@ -322,3 +320,29 @@ hardware/dependency detection works. Request and download the Windows
 installer and smoke-test it on a native Windows machine. Signing,
 version bumping, reproducible locks, publishing and clean-machine
 bootstrap are subsequent milestones.
+
+## UI-006A — Installer-owned workspace
+
+The installer manager includes allowlisted first-party pipeline source and
+configuration from the same Git commit as the application. Tauri packages
+it as pipeline-payload/ resources. First launch provisions a writable
+workspace under the platform's per-user local application data directory
+(info.ai3d.studio/workspace), registers it in settings, and creates
+outputs, models, runtimes, cache and logs. No Git, Node or Rust is required
+on the destination. Existing valid development checkouts and managed
+workspaces are preserved. Existing workspace source is not automatically
+upgraded by a later installer; safe migration is pending.
+
+Only text source/configuration from approved source directories is included.
+Third-party checkouts, binary assets, model weights and generated worlds
+are not redistributed. Python, Blender, inference engines, Python libraries
+and optional .NET tooling are still external dependencies; automatic
+runtime provisioning and functional validation are not implemented.
+The allowlist may need refinement for non-text pipeline resources.
+
+Use the build manager's test, linux, windows and download commands.
+Confirm the payload staging count during the build, and smoke-test on a
+machine without an AI3D checkout. The home screen should start with zero
+projects, not a missing repository error. Inspect Settings / General for
+the managed workspace path, and Settings / Dependencies for remaining
+runtime requirements. Keep existing user output and model directories.
