@@ -75,7 +75,7 @@ def file_status(path):
         return {"path": str(path), "present": False, "bytes": None}
 
 def catalogue(root):
-    cfg = json.loads((root / "config/default.json").read_text())
+    cfg = json.loads((root / "config/default.json").read_text(encoding="utf-8"))
     p, r, v = cfg["paths"], cfg["reference"], cfg["views"]
     q, e, h = (resolve(root, p[k]) for k in ("qwen_model_dir", "qwen_edit_model_dir", "hunyuan_models"))
     common = [q / r["llm"], q / r["vae"]]
@@ -239,7 +239,11 @@ def inventory(root):
     for model in data["models"]:
         if model.get("path"):
             model["file"] = file_status(Path(model["path"]))
-    return dict(catalogue=catalogue(root), models=data["models"], assignments=data["assignments"],
+    try:
+        recipes, warning = catalogue(root), None
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        recipes, warning = [], f"Pipeline catalogue unavailable: {exc}. Existing models and Hub browsing remain available."
+    return dict(catalogue=recipes, catalogue_warning=warning, models=data["models"], assignments=data["assignments"],
                 hub_available=importlib.util.find_spec("huggingface_hub") is not None)
 
 def dispatch(root, req):
