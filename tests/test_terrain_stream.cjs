@@ -82,7 +82,9 @@ test("interior region bounds break misleading page-wide overlap",()=>{
  const pages={a:meta,b:meta,c:meta,d:meta};
  const box=z=>({lo:[0,0,z],hi:[5,5,z+2]});
  const spatial={facility_pages:{a:{lo:[0,0,0],hi:[5,5,100],regions:[box(0),box(98)]},b:box(50),c:box(52),d:box(54)}};
- assert.deepEqual(Array.from(stream.facilityPlan({pages},spatial,{page_ids:["a","b","c","d"]},[2,2,52]).selected),["c","b","d"]);
+ // At Z=52 both b and c touch the focus and their centres are equidistant.
+ // Original page order breaks the tie; the broad but locally distant a is excluded.
+ assert.deepEqual(Array.from(stream.facilityPlan({pages},spatial,{page_ids:["a","b","c","d"]},[2,2,52]).selected),["b","c","d"]);
 });
 test("missing isolated bounds preserve existing budgeted order",()=>{
  const pages={b:{draw_triangles:1,placements:1,meshes:1},a:{draw_triangles:1,placements:1,meshes:1}};
