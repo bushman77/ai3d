@@ -134,3 +134,11 @@ dt{color:#9caec4}dd{margin:0;overflow-wrap:anywhere}
 .capacity-meter{height:7px;border-radius:5px;background:#374250;margin:12px 0;overflow:hidden}
 .capacity-meter>span{display:block;height:100%;background:#82a9df;border-radius:5px}
 .hub-form .setting-checkbox{display:flex;align-items:center;gap:8px}
+
+.graphics-panel .graphics-device{padding:8px 0 15px}
+.graphics-panel .graphics-device+.graphics-device{border-top:1px solid var(--line);padding-top:18px}
+.graphics-device .section-head{margin:0 0 10px}
+.graphics-device .section-head h3{margin:0}
+.hardware-details{margin:12px 0 4px;color:var(--muted);font-size:12px}
+.hardware-details>summary{cursor:pointer;padding:8px 0;color:var(--accent)}
+.graphics-panel>.hardware-details{border-top:1px solid var(--line);padding-top:10px}
