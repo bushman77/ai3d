@@ -61,11 +61,11 @@ fn provision(source:&Path,root:&Path)->Result<PathBuf,String>{
 }
 
 #[tauri::command]
-pub async fn initialize_workspace(app:tauri::AppHandle)->Result<Settings,String>{
+pub async fn initialize_workspace(app:tauri::AppHandle,managed:Option<bool>)->Result<Settings,String>{
     tauri::async_runtime::spawn_blocking(move||{
         let _guard=LOCK.lock().map_err(|_|"Workspace setup lock unavailable")?;
         let mut settings=load_settings(app.clone())?;
-        if checked_root(&settings.repository).is_ok(){return Ok(settings);}
+        if !managed.unwrap_or(false)&&checked_root(&settings.repository).is_ok(){return Ok(settings);}
         let source=app.path().resource_dir().map_err(|e|e.to_string())?.join("pipeline-payload");
         if !source.join(MARKER).is_file(){
             // Development mode keeps explicit checkout registration available.
