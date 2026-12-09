@@ -123,3 +123,14 @@ dt{color:#9caec4}dd{margin:0;overflow-wrap:anywhere}
 .hub-confirm label{display:flex;gap:8px;align-items:center;font-size:13px}
 .hub-confirm input[type=checkbox]{accent-color:#82b4f5}
 @media(max-width:900px){.hub-row{flex-wrap:wrap}.hub-catalogue{grid-template-columns:1fr}}
+
+/* Hardware/settings workspace */
+.hardware-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin-bottom:16px}
+.hardware-metric{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;min-width:0;display:grid;gap:7px}
+.hardware-metric strong{font-size:16px;overflow-wrap:anywhere}
+.setting-line{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:9px 0;border-bottom:1px solid var(--line);font-size:13px}
+.setting-line>span:first-child{color:var(--muted);flex:0 0 42%}
+.setting-line>span:last-child{text-align:right;min-width:0}
+.capacity-meter{height:7px;border-radius:5px;background:#374250;margin:12px 0;overflow:hidden}
+.capacity-meter>span{display:block;height:100%;background:#82a9df;border-radius:5px}
+.hub-form .setting-checkbox{display:flex;align-items:center;gap:8px}
