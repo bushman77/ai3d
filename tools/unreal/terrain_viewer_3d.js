@@ -442,6 +442,33 @@ const TerrainStream={
   }
   return {selected,nearby:within.length};
  },
+ facilityPlan(index,spatial,facility,focus){
+  const ids=facility.page_ids.filter(id=>index.pages[id]);
+  const boxes=spatial?.facility_pages||{};
+  // Use the actual eye/feet position, quantized to 2 m to reduce page churn.
+  const pos=focus.map(v=>Math.round(v/2)*2);
+  const distance=b=>Math.hypot(...pos.map((v,i)=>Math.max(b.lo[i]-v,0,v-b.hi[i])));
+  const centerDistance=b=>Math.hypot(...pos.map((v,i)=>v-(b.lo[i]+b.hi[i])/2));
+  const scores=new Map(ids.map((id,i)=>{
+   const b=boxes[id]||spatial?.pages?.[id];
+   if(!b)return [id,[Infinity,Infinity,i]];
+   const regions=b.regions?.length?b.regions:[b];
+   let near=Infinity,center=Infinity;
+   for(const r of regions){const a=distance(r),c=centerDistance(r);if(a<near||a===near&&c<center){near=a;center=c;}}
+   // Prefer nearby architecture over dressing within the same 8 m distance band.
+   const label=index.pages[id].label||"",dressing=/_Props|_Foliage/i.test(label)?1:0;
+   return [id,[Math.floor(near/8),dressing,near,center,i]];
+  }));
+  const ordered=ids.slice().sort((a,b)=>{
+   const x=scores.get(a),y=scores.get(b);
+   const ax=Number.isFinite(x[0]),by=Number.isFinite(y[0]);
+   if(ax!==by)return ax?-1:1;
+   if(!ax)return ids.indexOf(a)-ids.indexOf(b);
+   for(let i=0;i<x.length;i++)if(x[i]!==y[i])return x[i]-y[i];
+   return 0;
+  });
+  return {selected:this.budget(index,ordered),total:ids.length,indexed:ids.filter(id=>boxes[id]||spatial?.pages?.[id]).length};
+ },
  budget(index,ordered){
   let triangles=0,placements=0,meshes=0;const result=[];
   for(const id of ordered){
@@ -986,7 +1013,7 @@ class Terrain3D {
  }
  streamPlan(){
   const facility=this.worldPages.facilities?.find(g=>g.id===this.el("facilitySelect").value);
-  if(facility){this.landscapeSelection={selected:[],nearby:0};this.candidateSelection=null;this.supplementalSelections=[];return TerrainStream.budget(this.worldPages,facility.page_ids);}
+
   const camera=this.camera(),ray=TerrainCamera.ray([0,0],camera);
   // Center of view at pivot elevation, falling back to the view plane near horizon.
   let focus=ray.origin;
@@ -996,6 +1023,12 @@ class Terrain3D {
   }
   if(this.walk)focus=this.walk.feet;
   else if(this.freeLook)focus=this.center;
+  if(facility){
+   this.landscapeSelection={selected:[],nearby:0};this.candidateSelection=null;this.supplementalSelections=[];
+   this.facilitySelection=TerrainStream.facilityPlan(this.worldPages,this.spatial,facility,focus);
+   return this.facilitySelection.selected;
+  }
+  this.facilitySelection=null;
   const span=this.walk||this.freeLook?800:2*this.extent/this.zoom/Math.min(1,Math.max(.1,camera.aspect));
   const radius=Math.min(2000,Math.max(256,span*.65));
   const separateCandidates=!!this.spatial&&span<=this.tileSize*5&&this.el("streamCandidates").checked;
@@ -1039,10 +1072,15 @@ class Terrain3D {
   }
   if(gen!==this.streamEpoch)return;
   const total=[...this.streamGroups.values()].reduce((n,e)=>n+e.placements,0);
-  this.el("streamStatus").textContent=this.streamGroups.size+"/"+ids.length+" pages · "+total+" placements · "+failures+" failures · "+(ids[0]==="overview"?"world overview subset":"nearby root-cell detail (budgeted)");
+  this.el("streamStatus").textContent=this.streamGroups.size+"/"+ids.length+" pages · "+total+" placements · "+failures+" failures · "+(this.facilitySelection?"isolated facility detail (budgeted)":ids[0]==="overview"?"world overview subset":"nearby root-cell detail (budgeted)");
   this.el("environmentStatus").textContent="AUTOMATIC PREVIEW · registration and candidate activation unverified";
  }
  landscapeStatus(ids){
+  const f=this.facilitySelection;
+  if(f){
+   const resident=f.selected.filter(id=>this.streamGroups.has(id)).length;
+   this.el("facilityStatus").textContent="Isolated facility · "+resident+"/"+f.selected.length+" selected pages resident · "+(f.total-f.selected.length)+" of "+f.total+" omitted by budget · "+(f.indexed===f.total?"local XYZ streaming":f.indexed+" pages indexed; remaining order fixed")+" · activation unverified";
+  }
   const c=this.candidateSelection;
   const residentCandidates=c?c.selected.filter(id=>this.streamGroups.has(id)).length:0;
   this.el("candidateStatus").textContent=!this.el("streamCandidates").checked?"Facility/underground candidates off":c?
@@ -1361,8 +1399,7 @@ class Terrain3D {
      this.setFreeLook(false);this.center=g.root_position_m.slice();this.pan=[0,0];this.zoom=Math.max(.02,Math.min(4096,this.extent/600));
      this.el("freePivot").checked=true;this.el("autoStream").checked=true;this.el("environmentVisible").checked=true;
      this.environmentGeneration++;this.clearEnvironment();
-     const ids=TerrainStream.budget(index,g.page_ids);
-     this.el("facilityStatus").textContent="Isolated candidate facility · "+ids.length+"/"+g.page_ids.length+" pages within budget · activation unverified";
+     this.el("facilityStatus").textContent="Selecting nearby isolated facility pages…";
      this.scheduleStream(true);this.draw();
     };
     select.onchange=focus;this.el("facilityFocus").onclick=focus;

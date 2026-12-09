@@ -63,3 +63,29 @@ test("explicit blocked Ecolab pages are excluded from open-station preview unles
  assert.deepEqual(Array.from(stream.candidateSelection(index,spatial,[5,5,0],50,"assembly").selected),["open"]);
  assert.deepEqual(Array.from(stream.candidateSelection(index,spatial,[5,5,0],50,"assembly",true).selected),["closed","open"]);
 });
+
+test("isolated interior streams nearby floors without selecting other variants",()=>{
+ const meta={draw_triangles:8000000,placements:1,meshes:1};
+ const pages=Object.fromEntries(["a","b","c","d","e","other"].map(id=>[id,meta]));
+ const box=z=>({lo:[0,0,z],hi:[5,5,z+4]});
+ const spatial={facility_pages:{a:box(0),b:box(5),c:box(10),d:box(80),e:box(85),other:box(85)}};
+ const f={page_ids:["a","b","c","d","e"]};
+ const low=stream.facilityPlan({pages},spatial,f,[2,2,0]);
+ const high=stream.facilityPlan({pages},spatial,f,[2,2,86]);
+ assert.deepEqual(Array.from(low.selected),["a","b","c"]);
+ assert.deepEqual(Array.from(high.selected),["e","d","c"]);
+ assert.equal(high.indexed,5);assert.equal(high.total,5);
+ assert.ok(!high.selected.includes("other"));
+});
+test("interior region bounds break misleading page-wide overlap",()=>{
+ const meta={draw_triangles:8000000,placements:1,meshes:1};
+ const pages={a:meta,b:meta,c:meta,d:meta};
+ const box=z=>({lo:[0,0,z],hi:[5,5,z+2]});
+ const spatial={facility_pages:{a:{lo:[0,0,0],hi:[5,5,100],regions:[box(0),box(98)]},b:box(50),c:box(52),d:box(54)}};
+ assert.deepEqual(Array.from(stream.facilityPlan({pages},spatial,{page_ids:["a","b","c","d"]},[2,2,52]).selected),["c","b","d"]);
+});
+test("missing isolated bounds preserve existing budgeted order",()=>{
+ const pages={b:{draw_triangles:1,placements:1,meshes:1},a:{draw_triangles:1,placements:1,meshes:1}};
+ const r=stream.facilityPlan({pages},null,{page_ids:["b","a"]},[0,0,0]);
+ assert.deepEqual(Array.from(r.selected),["b","a"]);assert.equal(r.indexed,0);
+});

@@ -70,6 +70,54 @@ def build(directory):
                 pages=records,bins={f"{x},{y}":sorted(v) for (x,y),v in sorted(bins.items())},broad=broad,
                 placement_resolved=False,runtime_activation_resolved=False)
 
+def facility_bounds(directory,index):
+    """Separate isolated-page bounds, never inserted into normal world bins.
+
+    Group transformed instance AABBs by 8 m centre cells. This retains
+    vertical locality even for pages spanning several floors.
+    """
+    from .underground_audit import bounds,transform_bounds
+    from .world_scene_pages import filename
+    @lru_cache(maxsize=None)
+    def mesh_box(ident):
+        filename(ident,r"m\d{5}")
+        m=load(directory/"meshes"/(ident+".json"))
+        require(m["id"]==ident and len(m["positions"])==3*index["meshes"][ident]["vertices"],"Mesh identity mismatch")
+        return bounds(m["positions"])
+    out={}
+    for g in index.get("facilities",[]):
+        if not g.get("nested_interior"):continue
+        for ident in g["page_ids"]:
+            require(ident not in out,"duplicate isolated page")
+            filename(ident,r"c\d{4}p\d{4}")
+            meta=index["pages"][ident]
+            require(meta.get("nested_interior") and meta.get("facility_id")==g["id"],"facility page mismatch")
+            p=load(directory/"pages"/(ident+".json"))
+            require(len(p["placements"])==meta["placements"],"Page count mismatch")
+            regions={}
+            for row in p["placements"]:
+                lo,hi=transform_bounds(mesh_box(row["mesh"]),(row["position_m"],row["rotation_xyzw"],row["scale"]))
+                require(all(math.isfinite(v) for v in lo+hi),"Non-finite bounds")
+                key=tuple(math.floor((a+b)/16) for a,b in zip(lo,hi))
+                if key in regions:
+                    a,b=regions[key];lo=[min(x,y) for x,y in zip(a,lo)];hi=[max(x,y) for x,y in zip(b,hi)]
+                regions[key]=(lo,hi)
+            require(regions,"empty facility page")
+            lo=[min(a[i] for a,b in regions.values()) for i in range(3)]
+            hi=[max(b[i] for a,b in regions.values()) for i in range(3)]
+            out[ident]=dict(lo=lo,hi=hi,regions=[dict(lo=a,hi=b) for a,b in regions.values()])
+    return out
+
+def augment_facilities(directory,spatial):
+    index=load(directory/"index.json")
+    require(index["schema"]=="ai3d.world-preview-pages.v1","Invalid page library")
+    require(spatial["schema"]=="ai3d.local-page-spatial-index.v1" and
+            spatial["bin_m"]==BIN and spatial["page_index_sha256"]==digest(directory/"index.json"),"Spatial index mismatch")
+    require(set(spatial["pages"])<=set(index["pages"]),"Unknown spatial page")
+    result=dict(spatial,facility_pages=facility_bounds(directory,index))
+    require(not set(result["facility_pages"])&set(spatial["pages"]),"isolated pages must not be world detail")
+    return result
+
 def distance(box,pos):
     return math.sqrt(sum(max(box["lo"][i]-pos[i],0,pos[i]-box["hi"][i])**2 for i in range(3)))
 
@@ -152,8 +200,9 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("pages",type=Path);p.add_argument("output",type=Path)
     p.add_argument("--authorized",action="store_true",required=True)
+    p.add_argument("--base-spatial",type=Path,help="Reuse matching world index and compute isolated facility bounds only")
     a=p.parse_args();require(not a.output.exists(),"Output already exists")
-    d=build(a.pages)
+    d=augment_facilities(a.pages,load(a.base_spatial) if a.base_spatial else build(a.pages))
     with a.output.open("x") as f:json.dump(d,f,separators=(",",":"),allow_nan=False)
-    print(json.dumps(dict(pages=len(d["pages"]),bins=len(d["bins"]),broad_pages=len(d["broad"])),indent=2))
+    print(json.dumps(dict(pages=len(d["pages"]),bins=len(d["bins"]),broad_pages=len(d["broad"]),facility_pages=len(d["facility_pages"])),indent=2))
 if __name__=="__main__":main()
