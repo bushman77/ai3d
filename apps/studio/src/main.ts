@@ -62,7 +62,7 @@ function settingsForm() {
     <p>Installed Studio creates a local workspace automatically. Developers can optionally use an existing AI3D checkout.</p>
     <form id="settings-form"><label for="repository">Absolute directory path</label>
     <input id="repository" name="repository" value="${escape(settings.repository)}" placeholder="/home/your-user/ai3d" required>
-    <button type="submit" class="primary" ${busy?"disabled":""}>Save and scan</button></form><button data-action="initialize-workspace" ${busy?"disabled":""}>Retry automatic workspace setup</button></section>`;
+    <button type="submit" class="primary" ${busy?"disabled":""}>Save and scan</button></form><button data-action="initialize-workspace" ${busy?"disabled":""}>Retry automatic workspace setup</button><button data-action="use-managed-workspace" ${busy?"disabled":""}>Use bundled workspace</button></section>`;
 }
 function details(p: Project) {
   return `<section class="panel"><div class="section-head"><h2>Selected project</h2><button data-action="clear">Close</button></div>
@@ -127,6 +127,7 @@ async function scan() {
 app.addEventListener("click",async event=>{
   const target=(event.target as Element).closest<HTMLElement>("button");if(!target)return;
   if(starting)return;
+  if(target.dataset.action==="use-managed-workspace"){await initializeWorkspace(true);return;}
   if(target.dataset.action==="initialize-workspace"){await initializeWorkspace();return;}
   if(target.dataset.action==="test-compute"){await testCompute(()=>{if(page==="Settings")render();});return;}
   if(target.dataset.action==="refresh-inference"){await openInference(settings.repository,()=>{if(page==="Settings")render();},true);return;}
@@ -203,10 +204,10 @@ app.addEventListener("submit",async event=>{
   catch(e){error=String(e);busy=false;render();return;}
   busy=false;await scan();
 });
-async function initializeWorkspace(){
+async function initializeWorkspace(managed=false){
   starting=true;busy=true;error="";message="Preparing local AI3D workspace…";render();
   try {
-    settings=await invoke<Settings>("initialize_workspace");
+    settings=await invoke<Settings>("initialize_workspace",{managed});
     starting=false;busy=false;void initializeHardware(()=>{if(page==="Settings")render();});await scan();
   } catch(e){starting=false;busy=false;message="";error=String(e);page="Settings";render();}
 }
