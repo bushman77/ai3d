@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
-import { openDependencies } from "./dependencySettings";
+import { openDependencies, setDependencyFilter, setDependencyScope, recordDependencyToggle, configureDependency, findRuntimeRelease, closeRuntimeRelease } from "./dependencySettings";
 import { openModelHub, renderModelHub, handleHubClick, handleHubChange, handleHubForm } from "./modelHub";
 import { type Performance, defaultPerformance, initializeHardware, openSystemSettings, refreshHardware, selectSettingsSection, renderSystemSettings, parsePerformance } from "./systemSettings";
 
@@ -123,6 +123,8 @@ async function scan() {
 }
 app.addEventListener("click",async event=>{
   const target=(event.target as Element).closest<HTMLElement>("button");if(!target)return;
+  if(target.dataset.dependencyRelease){await findRuntimeRelease(target.dataset.dependencyRelease,()=>{if(page==="Settings")render();});return;}
+  if(target.dataset.dependencyClose){closeRuntimeRelease(render);return;}
   if(target.dataset.settingsSection){selectSettingsSection(target.dataset.settingsSection,()=>{if(page==="Settings")render();},settings.repository);return;}
   if(target.dataset.action==="refresh-dependencies"){await openDependencies(settings.repository,()=>{if(page==="Settings")render();},true);return;}
   if(target.dataset.action==="refresh-hardware"){await refreshHardware(()=>{if(page==="Settings")render();});return;}
@@ -147,9 +149,22 @@ app.addEventListener("click",async event=>{
     }break;
   }
 });
-app.addEventListener("change",event=>{const target=event.target;if(target instanceof HTMLInputElement||target instanceof HTMLSelectElement)handleHubChange(target,render);});
+app.addEventListener("change",event=>{
+  const target=event.target;
+  if(target instanceof HTMLSelectElement){
+    if(target.id==="dependency-filter"){setDependencyFilter(target.value,render);return;}
+    if(target.id==="dependency-scope"){setDependencyScope(target.value,render);return;}
+  }
+  if(target instanceof HTMLInputElement||target instanceof HTMLSelectElement)handleHubChange(target,render);
+});
+app.addEventListener("toggle",event=>{
+  const target=event.target;
+  if(target instanceof HTMLDetailsElement&&target.isConnected&&target.dataset.dependencyCategory)
+    recordDependencyToggle(target.dataset.dependencyCategory,target.open);
+},true);
 app.addEventListener("submit",async event=>{
   const form=event.target as HTMLFormElement;
+  if(form.dataset.dependencyForm){event.preventDefault();await configureDependency(form,settings.repository,()=>{if(page==="Settings")render();});return;}
   if(form.dataset.hubForm){event.preventDefault();await handleHubForm(form,render);return;}
   if(form.id==="performance-form"){
     event.preventDefault();if(busy)return;
