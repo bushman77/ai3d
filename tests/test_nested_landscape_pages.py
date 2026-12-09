@@ -1,4 +1,5 @@
 import base64
+import copy
 import json
 import struct
 import tempfile
@@ -43,3 +44,30 @@ class NestedLandscapeTests(unittest.TestCase):
             self.assertEqual(hit["floor_candidate_count"],1)
             self.assertAlmostEqual(hit["floor_candidates"][0]["z_m"],28)
             self.assertEqual(json.loads((world/"index.json").read_text()),index)
+
+            # A second placement of the same package must reuse mesh data,
+            # but own distinct pages; an unrelated facility is reported skipped.
+            multi=copy.deepcopy(index)
+            other=copy.deepcopy(facility)
+            other.update(id="nested_geo_0003",actor="actor2",root_position_m=[200,200,30])
+            missing=copy.deepcopy(facility)
+            missing.update(id="nested_geo_0004",actor="actor3",root_position_m=[300,200,30])
+            multi["facilities"]=[facility,other,missing]
+            (world/"index.json").write_text(json.dumps(multi))
+            row2=dict(row,actor="actor2",position_m=[200,200,30])
+            row3=dict(row,actor="actor3",position_m=[300,200,30],packages=[])
+            registration["records"].extend([row2,row3])
+            (root/"registration.json").write_text(json.dumps(registration))
+            out2=root/"multi"
+            result=build(root/"samples.json",root/"masks.json",root/"registration.json",world,out2,None)
+            self.assertEqual(result["facilities"],2)
+            self.assertEqual(result["components"],2)
+            self.assertEqual(result["unique_components"],1)
+            self.assertEqual(result["skipped"],[dict(facility_id="nested_geo_0004",reason="no_linked_landscape_report")])
+            result_index=json.loads((out2/"index.json").read_text())
+            a,b,c=result_index["facilities"]
+            self.assertFalse(set(a["page_ids"])&set(b["page_ids"]))
+            self.assertFalse(c["page_ids"])
+            self.assertEqual(len(result_index["meshes"]),2)
+            hit=audit(out2,result_index,b["id"],[201.25,202.25,30])
+            self.assertAlmostEqual(hit["floor_candidates"][0]["z_m"],28)
