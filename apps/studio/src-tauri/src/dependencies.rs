@@ -35,6 +35,8 @@ pub struct DependencyProfile {
     captured_at_unix_ms: u64,
     entries: Vec<Dependency>,
     warnings: Vec<String>,
+    #[serde(default)]
+    install_locations: InstallLocations,
 }
 fn item(id:&str,name:&str,category:&str,purpose:&str,source:Option<&str>)->Dependency{
     Dependency{id:id.into(),name:name.into(),category:category.into(),purpose:purpose.into(),
@@ -293,7 +295,7 @@ fn collect(root:&Path,overrides:&Overrides)->DependencyProfile{
     entries.push(probe(item("wine","Wine","Game interchange","Optional EQGZI compatibility",Some("https://www.winehq.org/")),&["wine"],&[],&["--version"],overrides));
     DependencyProfile{schema:"ai3d.dependencies.v1".into(),repository:root.to_string_lossy().into_owned(),
         captured_at_unix_ms:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
-        entries,warnings}
+        entries,warnings,install_locations:InstallLocations::default()}
 }
 static LOCK:std::sync::Mutex<()>=std::sync::Mutex::new(());
 #[derive(Default,Serialize,Deserialize)]
@@ -360,6 +362,65 @@ pub fn configure_dependency(app:tauri::AppHandle,id:String,path:String)->Result<
     fs::write(&tmp,serde_json::to_vec_pretty(&RuntimePaths{repository:root.to_string_lossy().into_owned(),paths}).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
     fs::rename(&tmp,dest).map_err(|e|e.to_string())
 }
+#[derive(Debug,Default,Serialize,Deserialize)]
+#[serde(default)]
+struct InstallLocations{
+    default_root:String,
+    component_dirs:BTreeMap<String,String>,
+}
+fn install_path(app:&tauri::AppHandle)->Result<PathBuf,String>{
+    Ok(app.path().app_config_dir().map_err(|e|e.to_string())?.join("install_locations.json"))
+}
+fn read_install_locations(app:&tauri::AppHandle)->Result<InstallLocations,String>{
+    let mut result=match fs::read(install_path(app)?){
+        Ok(b)=>{
+            if b.len()>65536{return Err("Installation preferences too large".into());}
+            serde_json::from_slice::<InstallLocations>(&b).map_err(|e|e.to_string())?
+        }
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>InstallLocations::default(),
+        Err(e)=>return Err(e.to_string()),
+    };
+    if result.default_root.is_empty(){
+        result.default_root=app.path().app_local_data_dir().map_err(|e|e.to_string())?
+            .join("runtimes").to_string_lossy().into_owned();
+    }
+    Ok(result)
+}
+fn valid_destination(value:&str)->bool{
+    let p=Path::new(value);
+    value.len()<=4096&&p.is_absolute()&&p.parent().is_some()
+        && !p.components().any(|c|matches!(c,std::path::Component::ParentDir))
+        && (!p.exists()||p.is_dir())
+}
+#[tauri::command]
+pub async fn browse_install_location(app:tauri::AppHandle)->Result<Option<String>,String>{
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move||{
+        match app.dialog().file().set_title("Choose runtime installation directory").blocking_pick_folder(){
+            Some(folder)=>{
+                let p=folder.into_path().map_err(|e|e.to_string())?;
+                Ok(Some(p.to_string_lossy().into_owned()))
+            }
+            None=>Ok(None)
+        }
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub fn save_install_location(app:tauri::AppHandle,id:String,path:String)->Result<(),String>{
+    let _guard=LOCK.try_lock().map_err(|_|"Wait for dependency scan to finish")?;
+    if id!="default"&&!CONFIGURABLE.contains(&id.as_str()){return Err("Unsupported runtime installation preference".into());}
+    let mut locations=read_install_locations(&app)?;
+    let value=path.trim();
+    if !value.is_empty()&&!valid_destination(value){return Err("Choose an absolute directory, not a file or drive root. A new subdirectory may be entered.".into());}
+    if id=="default"{locations.default_root=value.into();}
+    else if value.is_empty(){locations.component_dirs.remove(&id);}
+    else{locations.component_dirs.insert(id,value.into());}
+    let dest=install_path(&app)?;
+    fs::create_dir_all(dest.parent().ok_or("Missing config directory")?).map_err(|e|e.to_string())?;
+    let tmp=dest.with_extension("json.tmp");
+    fs::write(&tmp,serde_json::to_vec_pretty(&locations).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    fs::rename(tmp,dest).map_err(|e|e.to_string())
+}
 fn cache_path(app:&tauri::AppHandle)->Result<PathBuf,String>{
     Ok(app.path().app_config_dir().map_err(|e|e.to_string())?.join("dependencies.json"))
 }
@@ -380,7 +441,9 @@ fn read(path:&Path,root:&Path)->Result<Option<DependencyProfile>,String>{
 #[tauri::command]
 pub fn dependencies_cached(app:tauri::AppHandle)->Result<Option<DependencyProfile>,String>{
     let root=checked_root(&load_settings(app.clone())?.repository)?;
-    read(&cache_path(&app)?,&root)
+    let mut profile=read(&cache_path(&app)?,&root)?;
+    if let Some(p)=profile.as_mut(){p.install_locations=read_install_locations(&app)?;}
+    Ok(profile)
 }
 #[tauri::command]
 pub async fn dependencies_snapshot(app:tauri::AppHandle)->Result<DependencyProfile,String>{
@@ -389,6 +452,7 @@ pub async fn dependencies_snapshot(app:tauri::AppHandle)->Result<DependencyProfi
         let _guard=LOCK.try_lock().map_err(|_|"Dependency scan already running")?;
         let overrides=read_overrides(&app,&root)?;
         let mut profile=collect(&root,&overrides);
+        profile.install_locations=read_install_locations(&app)?;
         if let Err(e)=cache_path(&app).and_then(|p|save(&p,&profile)){profile.warnings.push(format!("Could not save dependency inventory: {e}"));}
         Ok(profile)
     }).await.map_err(|e|e.to_string())?
@@ -424,6 +488,12 @@ mod tests{
         assert_eq!(npm_node_cli(&cli),Some((base.join("node.exe"),cli)));
         assert!(!valid_executable("npm",&base.join("npm")));
         fs::remove_dir_all(base).unwrap();
+    }
+    #[test] fn rejects_relative_install_destination(){
+        assert!(!valid_destination("relative/path"));
+        let p=std::env::temp_dir().join("ai3d-runtime-destination");
+        assert!(valid_destination(&p.to_string_lossy()));
+        assert!(!valid_destination(&p.join("../other").to_string_lossy()));
     }
     #[test] fn versioned_blender_locations_are_discovered(){
         let base=std::env::temp_dir().join(format!("ai3d-blender-test-{}-{}",std::process::id(),
