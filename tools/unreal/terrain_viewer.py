@@ -340,7 +340,7 @@ class Terrain:
                                            for dx,dy in offsets),default=0)}
 
 
-def serve(terrain,port,environment=None,world_pages=None,visibility=None,spatial_index=None,scene_index=None,poi_index=None):
+def serve(terrain,port,environment=None,world_pages=None,visibility=None,spatial_index=None,scene_index=None,poi_index=None,studio_session=False):
     masks=None
     if visibility is not None:
         if __package__:
@@ -450,7 +450,18 @@ def serve(terrain,port,environment=None,world_pages=None,visibility=None,spatial
         def log_message(self,*args):
             pass
     with HTTPServer(("127.0.0.1",port),Handler) as server:
-        print(f"Terrain viewer: http://127.0.0.1:{port}/ (Ctrl-C to stop)",flush=True)
+        port=server.server_port
+        if studio_session:
+            # Studio owns the pipe. EOF ends this process even if Studio exits abruptly.
+            import os
+            import threading
+            def parent_watch():
+                sys.stdin.buffer.read()
+                os._exit(0)
+            threading.Thread(target=parent_watch,daemon=True).start()
+            print(f"AI3D_STUDIO_READY {port}",flush=True)
+        else:
+            print(f"Terrain viewer: http://127.0.0.1:{port}/ (Ctrl-C to stop)",flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
@@ -470,10 +481,11 @@ def main():
     p.add_argument("--scene-index",help="Optional source world scene candidate index JSON")
     p.add_argument("--poi-index",help="Optional world facility/resource candidate catalog")
     p.add_argument("--port",type=int,default=8765)
+    p.add_argument("--studio-session",action="store_true",help="Studio owns process lifetime through stdin")
     p.add_argument("--authorized",required=True,action="store_true",help="Assert permission to inspect input data")
     a=p.parse_args()
-    require(1024<=a.port<=65535,"Invalid port")
-    serve(Terrain(a.manifest,a.audit,a.metadata),a.port,a.environment,a.world_pages,a.visibility,a.spatial_index,a.scene_index,a.poi_index)
+    require(1024<=a.port<=65535 or (a.studio_session and a.port==0),"Invalid port")
+    serve(Terrain(a.manifest,a.audit,a.metadata),a.port,a.environment,a.world_pages,a.visibility,a.spatial_index,a.scene_index,a.poi_index,a.studio_session)
 
 
 if __name__=="__main__":
