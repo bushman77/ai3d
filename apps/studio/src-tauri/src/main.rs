@@ -6,6 +6,7 @@ mod dependencies;
 mod workspace;
 mod inference;
 mod compute;
+mod project_view;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -51,6 +52,8 @@ struct Project {
     path: String,
     evidence: String,
     modified: u64,
+    has_preview: bool,
+    viewer_available: bool,
 }
 #[derive(Serialize)]
 struct Runtime {
@@ -151,6 +154,7 @@ fn add_project(projects: &mut Vec<Project>, path: &Path, kind: &'static str, det
     projects.push(Project {
         name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
         kind, detail, path: path.to_string_lossy().into_owned(), evidence: evidence.into(), modified,
+        has_preview: project_view::preview_exists(path), viewer_available:false,
     });
 }
 fn world_index(path: &Path) -> bool {
@@ -193,6 +197,7 @@ fn discover(root: &Path) -> (Vec<Project>, Vec<String>) {
         let file = format!("{}.eqg", path.file_name().unwrap_or_default().to_string_lossy());
         add_project(&mut projects, &path, "Exports", "EQG archive", &file);
     }
+    for p in &mut projects{if p.kind=="Worlds"{p.viewer_available=project_view::viewer_available(root,Path::new(&p.path));}}
     projects.sort_by(|a,b| b.modified.cmp(&a.modified).then_with(|| a.path.cmp(&b.path)));
     (projects, warnings)
 }
@@ -287,9 +292,10 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![load_settings, save_settings, scan_workspace, model_hub, hardware::hardware_snapshot, hardware::hardware_cached, dependencies::dependencies_cached, dependencies::dependencies_snapshot, dependencies::configure_dependency, dependencies::install_python_package, dependencies::runtime_releases, workspace::initialize_workspace, dependencies::browse_dependency, dependencies::browse_install_location, dependencies::save_install_location, inference::inference_snapshot, inference::inference_preference, inference::save_inference_preference, compute::compute_snapshot])
-        .run(tauri::generate_context!())
-        .expect("Unable to start AI3D Studio");
+        .invoke_handler(tauri::generate_handler![load_settings, save_settings, scan_workspace, model_hub, hardware::hardware_snapshot, hardware::hardware_cached, dependencies::dependencies_cached, dependencies::dependencies_snapshot, dependencies::configure_dependency, dependencies::install_python_package, dependencies::runtime_releases, workspace::initialize_workspace, dependencies::browse_dependency, dependencies::browse_install_location, dependencies::save_install_location, inference::inference_snapshot, inference::inference_preference, inference::save_inference_preference, compute::compute_snapshot, project_view::project_thumbnail, project_view::choose_project_preview, project_view::open_world_viewer, project_view::stop_world_viewer])
+        .build(tauri::generate_context!())
+        .expect("Unable to start AI3D Studio")
+        .run(|_,event|{if matches!(event,tauri::RunEvent::Exit){project_view::stop();}});
 }
 
 #[cfg(test)]
