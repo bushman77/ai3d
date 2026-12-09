@@ -41,3 +41,11 @@ test("column diagnostics distinguish masked base from deep resident geometry",()
  assert.equal(r.hits[1].z,-180);assert.equal(r.hits[1].page_id,"c0001p0001");
  assert.equal(C.columnHits([base],[g],[4,4],true).hit_count,0);
 });
+
+test("masked terrain permits nearby structural spawn without snapping to distant roof",()=>{
+ const base={axis:[0,1],xyz:new Float32Array([0,0,10,1,0,10,0,1,10,1,1,10]),minZ:10,maxZ:10,hiddenQuads:[1]};
+ const g=z=>({collider:C.prepare({positions:[0,0,0,1,0,0,0,1,0],indices:[0,1,2]},[{position_m:[0,0,z],scale:[1,1,1],rotation_xyzw:[0,0,0,1]}])});
+ assert.equal(C.spawnSurface([base],[],[g(5),g(100)],[.2,.2,6],true).z,5);
+ assert.equal(C.spawnSurface([base],[],[g(100)],[.2,.2,6],true),null);
+ assert.equal(C.spawnSurface([base],[],[g(5)],[.2,.2,6],false).z,10);
+});

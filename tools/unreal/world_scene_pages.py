@@ -170,7 +170,9 @@ class ScenePages:
         self.index=load(self.directory/"index.json")
         require(self.index["schema"]=="ai3d.world-preview-pages.v1","Invalid world page index")
     def info(self):
-        return {k:self.index[k] for k in ("schema","summary","cells","pages","overview","facilities") if k in self.index}
+        result={k:self.index[k] for k in ("schema","summary","cells","pages","overview","facilities") if k in self.index}
+        result["mesh_references"]={k:v["mesh_path"] for k,v in self.index["meshes"].items()}
+        return result
     def page(self,ident):
         filename(ident,r"(?:overview|c\d{4}p\d{4})")
         require(ident in self.index["pages"],"Unknown world page")
