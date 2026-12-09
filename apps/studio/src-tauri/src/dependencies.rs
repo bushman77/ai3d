@@ -453,6 +453,7 @@ pub(crate) fn model_hub_python(app:&tauri::AppHandle,root:&Path)->Result<String,
         Ok(None)
     };
     if let Some(p)=explicit("hub")?{return Ok(p);}
+    #[allow(unused_mut)] // Extended with Windows Python locations below.
     let mut candidates=python_paths(&root.join("apps/studio/.model-hub-venv"));
     if let Some(p)=locate(&[],&candidates){return Ok(p);}
     if let Some(p)=explicit("python")?{return Ok(p);}
@@ -557,7 +558,7 @@ mod tests{
     #[test] fn repair_allowlist_excludes_gpu_frameworks_and_global_python(){
         assert!(repairable("paint","pymeshlab"));
         assert!(!repairable("paint","torch"));
-        assert!(!repairable("paint","nvdiffrrast"));
+        assert!(!repairable("paint","nvdiffrast"));
         assert!(!repairable("python","pip"));
         assert!(!repairable("paint","--upgrade"));
     }
