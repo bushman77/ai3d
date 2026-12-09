@@ -42,7 +42,7 @@ class ModelHubTests(unittest.TestCase):
             req=dict(repo="owner/model",filename="model.gguf",revision=rev,bytes=3,confirmed=True)
             from unittest.mock import Mock
             api=Mock();api.model_info.return_value=info;fetch=Mock(return_value=str(path))
-            with patch.object(hub,"hub",return_value=(api,fetch)):
+            with patch.object(hub,"hub",return_value=(api,fetch)), patch.object(hub,"check_download_space") as check:
                 with self.assertRaises(ValueError):
                     hub.download(root, dict(req,confirmed=False))
                 with self.assertRaises(ValueError):
@@ -52,9 +52,28 @@ class ModelHubTests(unittest.TestCase):
                 self.assertEqual(fetch.call_args.kwargs["revision"],rev)
                 self.assertEqual(hub.download(root,req)["id"],m["id"])
                 self.assertEqual(fetch.call_count,1)
+                check.assert_called_once_with("owner/model","model.gguf",rev,3,2.0)
                 hub.declare(root,dict(id=m["id"],role="reasoning"))
                 hub.assign(root,dict(role="reasoning",id=m["id"]))
                 self.assertEqual(hub.read_registry(root)["assignments"]["reasoning"],m["id"])
+
+    def test_cache_reserve_blocks_download_and_preserves_cached_files(self):
+        import sys
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            cached=root/"model.gguf"
+            cached.write_bytes(b"abc")
+            lookup=Mock(return_value=None)
+            fake=SimpleNamespace(constants=SimpleNamespace(HF_HUB_CACHE=str(root/"new-cache")),
+                                 try_to_load_from_cache=lookup)
+            with patch.dict(sys.modules, {"huggingface_hub":fake}), patch.object(
+                    hub.shutil,"disk_usage",return_value=SimpleNamespace(free=1024)):
+                with self.assertRaisesRegex(ValueError,"Insufficient free space"):
+                    hub.check_download_space("owner/model","model.gguf","a"*40,3,2)
+                hub.check_download_space("owner/model","model.gguf","a"*40,3,0)
+                lookup.return_value=str(cached)
+                hub.check_download_space("owner/model","model.gguf","a"*40,3,2)
 
     def test_invalid_repository_and_path(self):
         for repo in ("../model","https://huggingface.co/a/b","a/b/c"):
