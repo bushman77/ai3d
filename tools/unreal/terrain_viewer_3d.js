@@ -902,6 +902,22 @@ class Terrain3D {
   this.el("reset3d").onclick=()=>{this.exitWalk();this.reset();this.draw();};
   this.el("world3d").onclick=()=>{this.exitWalk();const scope=this.el("scope3d");if(scope.value!=="world"){scope.value="world";this.load();}else{this.reset();this.draw();}};
   this.el("viewOnly3d").onclick=()=>{const b=this.el("viewOnly3d"),active=this.el("scene3d").classList.toggle("view-only");b.setAttribute("aria-pressed",String(active));b.textContent=active?"Show diagnostics":"Hide diagnostics";};
+  const capture=this.el("savePreview3d");
+  if(capture)capture.onclick=()=>{
+   try{
+    this.draw();
+    const preview=document.createElement("canvas");
+    const scale=Math.min(1,1280/Math.max(1,this.cv.width),720/Math.max(1,this.cv.height));
+    preview.width=Math.max(1,Math.round(this.cv.width*scale));preview.height=Math.max(1,Math.round(this.cv.height*scale));
+    preview.getContext("2d").drawImage(this.cv,0,0,preview.width,preview.height);
+    preview.toBlob(blob=>{
+     if(!blob){this.status("Preview capture failed.");return;}
+     const url=URL.createObjectURL(blob),a=document.createElement("a");
+     a.href=url;a.download="ai3d-world-preview.png";a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
+     this.status("Preview captured. In Studio choose this image as the project preview.");
+    },"image/png");
+   }catch(e){this.status("Preview capture failed: "+e);}
+  };
   this.el("full3d").onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else this.el("scene3d").requestFullscreen().catch(e=>this.status(String(e)));};
   this.el("edge3d").onchange=()=>this.profile();
   this.el("offset3d").onchange=()=>this.setOffset(this.el("offset3d").valueAsNumber);
