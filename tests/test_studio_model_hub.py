@@ -16,6 +16,53 @@ class ModelHubTests(unittest.TestCase):
             self.assertEqual(len(data["catalogue"]), 5)
             self.assertFalse(hub.registry_path(root).exists())
 
+    def test_pipeline_location_override_shared_and_persistent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"config").mkdir()
+            config = root/"config/default.json"
+            original = Path("config/default.json").read_text(encoding="utf-8")
+            config.write_text(original, encoding="utf-8")
+            alternate = root/"different model directory"
+            alternate.mkdir()
+            model = alternate/"encoder.gguf"
+            model.write_bytes(b"test")
+            hub.dispatch(root, dict(action="set_component_location",
+                component="image-encoder", path=str(model)))
+            recipes = hub.inventory(root)["catalogue"]
+            shared = [f for r in recipes for f in r["files"] if f["component"]=="image-encoder"]
+            self.assertEqual(len(shared), 2)
+            for f in shared:
+                self.assertEqual(f["path"], str(model))
+                self.assertTrue(f["overridden"])
+                self.assertTrue(f["present"])
+            self.assertEqual(config.read_text(encoding="utf-8"), original)
+            model.unlink()
+            self.assertFalse(next(f for f in hub.catalogue(root)[0]["files"]
+                                  if f["component"]=="image-encoder")["present"])
+            hub.set_component_location(root, dict(component="image-encoder", path=""))
+            f = next(f for f in hub.catalogue(root)[0]["files"] if f["component"]=="image-encoder")
+            self.assertFalse(f["overridden"])
+            self.assertEqual(f["path"], f["default_path"])
+
+    def test_pipeline_location_rejects_invalid_or_empty_weights(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wrong = root/"model.gguf"
+            wrong.write_bytes(b"test")
+            empty = root/"empty.safetensors"
+            empty.touch()
+            for component, path in [
+                ("unknown", str(wrong)),
+                ("image-vae", str(wrong)),
+                ("image-vae", str(empty)),
+                ("image-diffusion", str(root/"missing.gguf")),
+                ("image-diffusion", "relative.gguf"),
+            ]:
+                with self.assertRaises(ValueError):
+                    hub.set_component_location(root, dict(component=component, path=path))
+            self.assertFalse(hub.registry_path(root).exists())
+
     def test_inventory_without_workspace_helper_or_catalogue(self):
         import subprocess
         import sys
