@@ -9,8 +9,8 @@ type Gpu={id:string;vendor:string;vendor_id:number;device_id:number;name:string;
 type Drive={id:string;manufacturer:string|null;model:string|null;transport:string|null;capacity_bytes:number|null;source:string};
 type Volume={name:string;mount:string;filesystem:string;total_bytes:number;available_bytes:number};
 export type Hardware={schema:string;captured_at_unix_ms:number;os:string;architecture:string;cpu:string|null;logical_cores:number;total_ram_bytes:number;available_ram_bytes:number;swap_bytes:number;free_swap_bytes:number;gpus:Gpu[];drives:Drive[];volumes:Volume[];probes:{name:string;status:string;evidence:string}[];warnings:string[]};
-type Section="General"|"Hardware"|"Performance"|"Storage"|"Dependencies"|"Compute backends"|"Inference engines";
-const sections:Section[]=["General","Hardware","Storage","Dependencies","Compute backends","Inference engines","Performance"];
+type Section="General"|"Hardware"|"Performance"|"Storage"|"Dependencies"|"Compute backends"|"Inference providers";
+const sections:Section[]=["General","Hardware","Storage","Dependencies","Compute backends","Inference providers","Performance"];
 let section:Section="General", hw:Hardware|null=null, pending=false, problem="", freshness:"saved"|"current"="saved";
 export function getHardwareProfile(){return hw?{snapshot:hw,freshness}:null;}
 const e=(v:unknown)=>String(v??"Unknown").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
@@ -29,7 +29,7 @@ export async function initializeHardware(redraw:()=>void){
   finally{pending=false;}
   await refreshHardware(redraw);
 }
-export function openSystemSettings(redraw:()=>void,repository:string){if(!hw&&!pending&&(section==="Hardware"||section==="Storage"))void refreshHardware(redraw);if(section==="Dependencies"||section==="Compute backends")void openDependencies(repository,redraw);if(section==="Inference engines")void openInference(repository,redraw,true); }
+export function openSystemSettings(redraw:()=>void,repository:string){if(!hw&&!pending&&(section==="Hardware"||section==="Storage"))void refreshHardware(redraw);if(section==="Dependencies"||section==="Compute backends")void openDependencies(repository,redraw);if(section==="Inference providers")void openInference(repository,redraw,true); }
 export function selectSettingsSection(next:string,redraw:()=>void,repository:string){if(sections.includes(next as Section)){section=next as Section;redraw();openSystemSettings(redraw,repository);}}
 function hardware(){
   if(!hw)return '<section class="panel"><p>Hardware inventory not loaded.</p></section>';
@@ -53,7 +53,7 @@ export function renderSystemSettings(general:string,p:Performance){
     (pending&&(section==="Hardware"||section==="Storage")?'<div role="status" class="notice">Detecting hardware…</div>':'')+
     (hw&&(section==="Hardware"||section==="Storage")?'<p class="muted">'+(freshness==="saved"?"Saved profile · not refreshed this session":"Last detected")+' · '+e(new Date(hw.captured_at_unix_ms).toLocaleString())+' · available memory and disk space are snapshots, not live values.</p>':'')+(problem?'<div role="alert" class="notice error">'+e(problem)+'</div>':'')+
     ((section==="Hardware"||section==="Storage")?(hw?.warnings||[]).map(w=>'<div class="notice">'+e(w)+'</div>').join(""):"")+
-    (section==="General"?general:section==="Hardware"?hardware():section==="Storage"?storage():section==="Dependencies"?renderDependencies(false,hw?.gpus||[],!!hw&&freshness==="current"&&hw.gpus.length>0):section==="Compute backends"?renderCompute()+renderDependencies(true,hw?.gpus||[],!!hw&&freshness==="current"&&hw.gpus.length>0):section==="Inference engines"?renderInference():performance(p));
+    (section==="General"?general:section==="Hardware"?hardware():section==="Storage"?storage():section==="Dependencies"?renderDependencies(false,hw?.gpus||[],!!hw&&freshness==="current"&&hw.gpus.length>0):section==="Compute backends"?renderCompute()+renderDependencies(true,hw?.gpus||[],!!hw&&freshness==="current"&&hw.gpus.length>0):section==="Inference providers"?renderInference():performance(p));
 }
 export function parsePerformance(form:HTMLFormElement):Performance{
   const d=new FormData(form);
