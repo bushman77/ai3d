@@ -457,7 +457,7 @@ const TerrainStream={
    for(const r of regions){const a=distance(r),c=centerDistance(r);if(a<near||a===near&&c<center){near=a;center=c;}}
    // Nearby nested architecture gets first claim on the existing hard budget.
    const label=index.pages[id].label||"",dressing=/_Props|_Foliage/i.test(label)?1:0;
-   const structural=!!index.pages[id].nested_interior&&/(?:_Art(?:_\d+)?|_Cave_\d+)$/i.test(label);
+   const structural=!!index.pages[id].nested_interior&&/^Interior: SE_Ecolab_Geological_\d+(?:_Art(?:_\d+)?|_Cave_\d+)?$/i.test(label);
    return [id,[Math.floor(near/8),dressing,near,center,i,structural&&near<=64?0:1]];
   }));
   const ordered=ids.slice().sort((a,b)=>{
@@ -976,6 +976,7 @@ class Terrain3D {
   const gen=(this.probeGeneration||0)+1;this.probeGeneration=gen;
   const resident=new Set(this.streamGroups.keys()),planned=new Set(this.worldPages&&this.el("autoStream").checked?this.streamPlan():[]);
   const candidateEnabled=this.el("streamCandidates").checked,auto=this.el("autoStream").checked,facility=this.el("facilitySelect").value;
+  const facilitySelection=auto&&facility?this.facilitySelection||null:null;
   this.el("probeStatus").textContent="Inspecting "+pos.map(v=>v.toFixed(1)).join(", ");
   const visibleGroups=this.el("environmentVisible").checked?(auto?[...this.streamGroups.values()].flatMap(e=>e.groups):this.environmentGroups):[];
   const column=WalkCollision.columnHits(this.el("terrainVisible").checked?[...this.meshes.values()]:[],visibleGroups.filter(g=>this.meshGroupVisible(g)),pos.slice(0,2),this.el("visibility3d").checked);
@@ -983,7 +984,7 @@ class Terrain3D {
    const d=await this.json("/local-probe?x="+pos[0]+"&y="+pos[1]+"&z="+pos[2]+"&radius="+radius+(facility?"&facility="+encodeURIComponent(facility):""));
    if(gen!==this.probeGeneration)return;
    d.viewer={auto_stream:auto,candidate_enabled:candidateEnabled,block_landscape_enabled:this.el("streamLandscapes").checked,block_landscape_nearby_pages:this.landscapeSelection?.nearby||0,environment_visible:this.el("environmentVisible").checked,facility,visibility_enabled:this.el("visibility3d").checked,
-     resident_page_ids:[...resident],planned_page_ids:[...planned],facility_selection:auto&&facility?this.facilitySelection||null:null,candidate_selection:this.candidateSelection||null,supplemental_selections:this.supplementalSelections||[],
+     resident_page_ids:[...resident],planned_page_ids:[...planned],facility_selection:facilitySelection,candidate_selection:this.candidateSelection||null,supplemental_selections:this.supplementalSelections||[],
      terrain_sample_axis:this.meshes.get(d.tile.join(","))?.axis||null,walking:!!this.walk};
    for(const p of d.page_candidates)p.viewer_status=!auto?"manual_mode_unknown":resident.has(p.id)?"resident":planned.has(p.id)?"planned_not_resident":(p.block_landscape?!this.el("streamLandscapes").checked:p.candidate&&!candidateEnabled)&&!facility?"candidate_disabled":"not_selected_by_stream_plan";
    d.viewer_column=column;
@@ -1120,7 +1121,8 @@ class Terrain3D {
   const f=this.facilitySelection;
   if(f){
    const resident=f.selected.filter(id=>this.streamGroups.has(id)).length;
-   this.el("facilityStatus").textContent="Isolated facility · "+resident+"/"+f.selected.length+" selected pages resident · "+(f.total-f.selected.length)+" of "+f.total+" omitted by budget · "+(f.indexed===f.total?"local XYZ streaming":f.indexed+" pages indexed; remaining order fixed")+" · nearby structure "+f.selected_structure_pages+"/"+f.nearby_structure_pages+" selected · activation unverified";
+   const residentStructure=f.pages.filter(p=>p.priority_structure&&this.streamGroups.has(p.id)).length;
+   this.el("facilityStatus").textContent="Isolated facility · "+resident+"/"+f.selected.length+" selected pages resident · "+(f.total-f.selected.length)+" of "+f.total+" omitted by budget · "+(f.indexed===f.total?"local XYZ streaming":f.indexed+" pages indexed; remaining order fixed")+" · nearby structure "+residentStructure+"/"+f.nearby_structure_pages+" resident; "+f.selected_structure_pages+" selected · activation unverified";
   }
   const c=this.candidateSelection;
   const residentCandidates=c?c.selected.filter(id=>this.streamGroups.has(id)).length:0;
