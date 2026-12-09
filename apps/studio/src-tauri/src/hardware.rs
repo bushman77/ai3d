@@ -1,0 +1,303 @@
+//! Cross-platform, read-only hardware inventory. No inference or GPU allocation.
+use serde::Serialize;
+use serde_json::Value;
+use std::{fs, io::Read, path::Path, process::{Command, Stdio}, thread, time::{Duration, Instant}};
+
+#[derive(Debug, Default, Serialize)]
+pub struct Gpu {
+    id: String,
+    vendor: String,
+    vendor_id: u32,
+    device_id: u32,
+    name: String,
+    driver: Option<String>,
+    dedicated_bytes: Option<u64>,
+    free_dedicated_bytes: Option<u64>,
+    shared_bytes: Option<u64>,
+    source: String,
+}
+#[derive(Debug, Serialize)]
+struct Drive {
+    id: String,
+    manufacturer: Option<String>,
+    model: Option<String>,
+    transport: Option<String>,
+    capacity_bytes: Option<u64>,
+    source: &'static str,
+}
+#[derive(Debug, Serialize)]
+struct Volume {
+    name: String,
+    mount: String,
+    filesystem: String,
+    total_bytes: u64,
+    available_bytes: u64,
+}
+#[derive(Debug, Serialize)]
+struct Probe {
+    name: &'static str,
+    status: &'static str,
+    evidence: String,
+}
+#[derive(Debug, Serialize)]
+pub struct Hardware {
+    schema: &'static str,
+    os: String,
+    architecture: &'static str,
+    cpu: Option<String>,
+    logical_cores: usize,
+    total_ram_bytes: u64,
+    available_ram_bytes: u64,
+    swap_bytes: u64,
+    free_swap_bytes: u64,
+    gpus: Vec<Gpu>,
+    drives: Vec<Drive>,
+    volumes: Vec<Volume>,
+    probes: Vec<Probe>,
+    warnings: Vec<String>,
+}
+
+fn vendor_name(id: u32) -> String {
+    match id {
+        0x10de => "NVIDIA", 0x1002 | 0x1022 => "AMD", 0x8086 => "Intel",
+        0x1414 => "Microsoft", 0x1af4 => "Virtio", 0x15ad => "VMware", _ => "Unknown",
+    }.into()
+}
+fn nonempty(s: &str) -> Option<String> {
+    let v = s.trim();
+    if v.is_empty() || v.eq_ignore_ascii_case("unknown") || v == "[N/A]" { None }
+    else { Some(v.to_string()) }
+}
+fn hex(s: &str) -> Option<u32> {
+    u32::from_str_radix(s.trim().trim_start_matches("0x").trim_start_matches("0X"),16).ok()
+}
+fn number(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| value.as_str()?.trim().parse().ok())
+}
+fn field(value: &Value, name: &str) -> Option<String> {
+    nonempty(value.get(name)?.as_str()?)
+}
+fn positive(n: u64) -> Option<u64> { (n > 0).then_some(n) }
+
+// Fixed program/arguments only. Bound duration and retained output; drain excess
+// output to avoid filling the child pipe. No shell interpolation of user input.
+fn run(program: &str, args: &[&str], seconds: u64) -> Result<String, String> {
+    let mut cmd = Command::new(program);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(windows)] {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("{program}: {e}"))?;
+    let mut stdout = child.stdout.take().ok_or("Missing probe stdout")?;
+    let reader = thread::spawn(move || {
+        let mut kept = Vec::new(); let mut buf = [0u8; 8192];
+        loop {
+            let n = stdout.read(&mut buf)?;
+            if n == 0 { break; }
+            if kept.len() + n <= 4 * 1024 * 1024 { kept.extend_from_slice(&buf[..n]); }
+            else { return Err(std::io::Error::other("Probe output exceeds 4 MiB")); }
+        }
+        Ok::<_,std::io::Error>(kept)
+    });
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() { return Err(format!("{program}: exit {status}")); }
+                // Standard inventory utilities do not spawn persistent stdout owners.
+                let output = reader.join().map_err(|_| "Probe reader failed")?.map_err(|e| e.to_string())?;
+                return Ok(String::from_utf8_lossy(&output).into_owned());
+            }
+            Ok(None) if start.elapsed() < Duration::from_secs(seconds) => thread::sleep(Duration::from_millis(40)),
+            _ => { let _ = child.kill(); let _ = child.wait(); return Err(format!("{program}: timed out or wait failed")); }
+        }
+    }
+}
+fn mib(s: &str) -> Option<u64> { s.trim().parse::<u64>().ok()?.checked_mul(1024*1024) }
+fn pci(s: &str) -> Option<String> {
+    let mut parts=s.trim().split(':');
+    let domain=hex(parts.next()?)?; let bus=hex(parts.next()?)?;
+    let (slot,function)=parts.next()?.split_once('.')?;
+    if parts.next().is_some() { return None; }
+    Some(format!("{domain:04x}:{bus:02x}:{:02x}.{:x}",hex(slot)?,hex(function)?))
+}
+fn nvidia(gpus: &mut [Gpu], probes: &mut Vec<Probe>) {
+    let query = "--query-gpu=pci.bus_id,pci.device_id,name,driver_version,memory.total,memory.free";
+    match run("nvidia-smi", &[query, "--format=csv,noheader,nounits"], 8) {
+        Ok(output) => {
+            let mut matched=0;
+            for line in output.lines() {
+                let c:Vec<_>=line.split(',').map(str::trim).collect();
+                if c.len()!=6 { continue; }
+                let dev=hex(c[1]).map(|v| v>>16);
+                let indices:Vec<_>=gpus.iter().enumerate().filter(|(_,g)| {
+                    if g.vendor_id!=0x10de { return false; }
+                    #[cfg(target_os="linux")] { pci(c[0]).as_deref()==Some(g.id.as_str()) }
+                    #[cfg(not(target_os="linux"))] { dev==Some(g.device_id) }
+                }).map(|(i,_)|i).collect();
+                // On Windows a device-ID match alone is ambiguous for identical cards.
+                // Do not attach one card's live memory to another.
+                if indices.len()!=1 { continue; }
+                let g=&mut gpus[indices[0]];
+                g.name=c[2].into(); g.driver=nonempty(c[3]);
+                g.dedicated_bytes=mib(c[4]).filter(|v|*v>0).or(g.dedicated_bytes);
+                g.free_dedicated_bytes=mib(c[5]); g.source.push_str(" + nvidia-smi");
+                matched+=1;
+                let _=dev;
+            }
+            probes.push(Probe{name:"NVIDIA driver / NVML",status:"Responded",
+                evidence:format!("{matched} matched adapter(s); CUDA inference is not tested")});
+        }
+        Err(e)=>probes.push(Probe{name:"NVIDIA driver / NVML",status:"Not verified",evidence:e}),
+    }
+}
+
+#[cfg(target_os="linux")]
+fn linux_gpus(warnings:&mut Vec<String>)->Vec<Gpu>{
+    let path=Path::new("/sys/bus/pci/devices");
+    let names=run("lspci",&["-Dnn"],5).unwrap_or_default();
+    let mut out=Vec::new();
+    let entries=match fs::read_dir(path) { Ok(v)=>v,Err(e)=>{warnings.push(format!("PCI inventory: {e}"));return out;} };
+    for entry in entries.flatten(){
+        let p=entry.path();
+        let read=|key:&str| fs::read_to_string(p.join(key)).ok().map(|s|s.trim().to_string());
+        let class=read("class").and_then(|s|hex(&s)).unwrap_or(0);
+        if class>>16!=0x03 {continue;}
+        let id=entry.file_name().to_string_lossy().into_owned();
+        let ven=read("vendor").and_then(|s|hex(&s)).unwrap_or(0);
+        let dev=read("device").and_then(|s|hex(&s)).unwrap_or(0);
+        let name=names.lines().find_map(|l| {
+            let (addr,rest)=l.split_once(' ')?;
+            if addr!=id{return None;}
+            let (_,description)=rest.split_once(": ")?;
+            nonempty(description)
+        }).unwrap_or_else(||format!("{} PCI device {:04x}",vendor_name(ven),dev));
+        let driver=fs::read_link(p.join("driver")).ok()
+            .and_then(|p|p.file_name().map(|s|s.to_string_lossy().into_owned()))
+            .map(|module|{
+                let version=fs::read_to_string(format!("/sys/module/{module}/version")).ok()
+                    .and_then(|s|nonempty(&s));
+                version.map(|v|format!("{module} {v}")).unwrap_or(module)
+            });
+        let total=read("mem_info_vram_total").and_then(|s|s.parse::<u64>().ok()).and_then(positive);
+        let used=read("mem_info_vram_used").and_then(|s|s.parse::<u64>().ok());
+        // On AMD APUs sysfs may describe a reserved VRAM region, not a discrete card.
+        out.push(Gpu{id,vendor:vendor_name(ven),vendor_id:ven,device_id:dev,name,driver,
+            dedicated_bytes:total,free_dedicated_bytes:total.zip(used).map(|(t,u)|t.saturating_sub(u)),
+            shared_bytes:None,source:"Linux PCI sysfs (VRAM region if reported)".into()});
+    }
+    out.sort_by(|a,b|a.id.cmp(&b.id));out
+}
+#[cfg(target_os="linux")]
+fn linux_drives(warnings:&mut Vec<String>)->Vec<Drive>{
+    let result=run("lsblk",&["--json","--bytes","--nodeps","--output","NAME,PATH,TYPE,VENDOR,MODEL,SIZE,TRAN"],5)
+        .and_then(|s|serde_json::from_str::<Value>(&s).map_err(|e|e.to_string()));
+    let value=match result{Ok(v)=>v,Err(e)=>{warnings.push(format!("Block-device inventory: {e}"));return vec![];}};
+    value["blockdevices"].as_array().into_iter().flatten()
+        .filter(|d|d["type"].as_str()==Some("disk"))
+        .map(|d|Drive{id:field(d,"path").or_else(||field(d,"name")).unwrap_or_default(),
+            manufacturer:field(d,"vendor"),model:field(d,"model"),transport:field(d,"tran"),
+            capacity_bytes:number(&d["size"]),source:"lsblk block device"}).collect()
+}
+#[cfg(windows)]
+fn powershell(script:&str)->Result<Value,String>{
+    let root=std::env::var_os("SystemRoot").ok_or("SystemRoot unavailable")?;
+    let exe=Path::new(&root).join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let text=run(&exe.to_string_lossy(),&["-NoLogo","-NoProfile","-NonInteractive","-Command",script],20)?;
+    serde_json::from_str(text.trim_start_matches('\u{feff}').trim()).map_err(|e|e.to_string())
+}
+#[cfg(windows)]
+fn windows_gpus(warnings:&mut Vec<String>)->Vec<Gpu>{
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ERROR_NOT_FOUND};
+    let mut out=Vec::new();
+    let factory:IDXGIFactory1=match unsafe{CreateDXGIFactory1()} {
+        Ok(f)=>f,Err(e)=>{warnings.push(format!("DXGI factory: {e}"));return out;}
+    };
+    for i in 0..64 {
+        let adapter=match unsafe{factory.EnumAdapters1(i)} {
+            Ok(a)=>a,Err(e) if e.code()==DXGI_ERROR_NOT_FOUND=>break,
+            Err(e)=>{warnings.push(format!("DXGI adapter {i}: {e}"));break;}
+        };
+        let d=match unsafe{adapter.GetDesc1()} {Ok(d)=>d,Err(e)=>{warnings.push(format!("DXGI description: {e}"));continue;}};
+        if d.Flags & 2 != 0 {continue;} // DXGI_ADAPTER_FLAG_SOFTWARE
+        let end=d.Description.iter().position(|&c|c==0).unwrap_or(d.Description.len());
+        out.push(Gpu{id:format!("dxgi:{:08x}:{:08x}",d.AdapterLuid.HighPart as u32,d.AdapterLuid.LowPart),
+            vendor:vendor_name(d.VendorId),vendor_id:d.VendorId,device_id:d.DeviceId,
+            name:String::from_utf16_lossy(&d.Description[..end]),driver:None,
+            dedicated_bytes:positive(d.DedicatedVideoMemory as u64),
+            shared_bytes:positive(d.SharedSystemMemory as u64),
+            free_dedicated_bytes:None,source:"Windows DXGI adapter description".into()});
+    }
+    // Driver evidence only: Win32_VideoController.AdapterRAM is 32-bit, so never use it.
+    let script=r#"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json -InputObject @(Get-CimInstance Win32_VideoController | Select-Object PNPDeviceID,DriverVersion) -Compress"#;
+    match powershell(script){
+        Ok(v)=>for g in &mut out{
+            let key=format!("VEN_{:04X}&DEV_{:04X}",g.vendor_id,g.device_id);
+            let matches:Vec<_>=v.as_array().into_iter().flatten().filter(|x|
+                field(x,"PNPDeviceID").is_some_and(|s|s.to_ascii_uppercase().contains(&key))).collect();
+            if matches.len()==1 {g.driver=field(matches[0],"DriverVersion");}
+        },
+        Err(e)=>warnings.push(format!("Windows driver inventory: {e}")),
+    }
+    out
+}
+#[cfg(windows)]
+fn windows_drives(warnings:&mut Vec<String>)->Vec<Drive>{
+    let script=r#"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json -InputObject @(Get-CimInstance Win32_DiskDrive | Select-Object DeviceID,Manufacturer,Model,InterfaceType,Size) -Compress"#;
+    match powershell(script){
+        Ok(v)=>v.as_array().into_iter().flatten().map(|d|Drive{
+            id:field(d,"DeviceID").unwrap_or_default(),manufacturer:field(d,"Manufacturer"),
+            model:field(d,"Model"),transport:field(d,"InterfaceType"),capacity_bytes:number(&d["Size"]),
+            source:"Windows CIM disk device (interface type may be generic)"}).collect(),
+        Err(e)=>{warnings.push(format!("Windows disk inventory: {e}"));vec![]}
+    }
+}
+pub fn snapshot()->Hardware{
+    let mut system=sysinfo::System::new();
+    system.refresh_memory();system.refresh_cpu_all();
+    let mut warnings=Vec::new();
+    #[cfg(target_os="linux")] let (mut gpus,drives)=(linux_gpus(&mut warnings),linux_drives(&mut warnings));
+    #[cfg(windows)] let (mut gpus,drives)=(windows_gpus(&mut warnings),windows_drives(&mut warnings));
+    #[cfg(not(any(target_os="linux",windows)))] let (mut gpus,drives)=(Vec::<Gpu>::new(),Vec::<Drive>::new());
+    let mut probes=Vec::new();
+    if gpus.iter().any(|g|g.vendor_id==0x10de){nvidia(&mut gpus,&mut probes);}
+    for (name,evidence) in [
+        ("CUDA","Requires a compatible CUDA runtime and an actual device allocation test"),
+        ("ROCm / HIP","Requires supported device, runtime and an actual allocation test"),
+        ("Vulkan","Requires a compute device enumeration and execution test"),
+        ("SYCL","Requires a compatible runtime and device test"),
+        ("CPU inference","Requires a compatible inference executable"),
+    ] {probes.push(Probe{name,status:"Not tested",evidence:evidence.into()});}
+    let disks=sysinfo::Disks::new_with_refreshed_list();
+    let volumes=disks.list().iter().map(|d|Volume{name:d.name().to_string_lossy().into_owned(),
+        mount:d.mount_point().to_string_lossy().into_owned(),filesystem:d.file_system().to_string_lossy().into_owned(),
+        total_bytes:d.total_space(),available_bytes:d.available_space()}).collect();
+    if gpus.is_empty(){warnings.push("No hardware graphics adapter was identified. This does not prove that the system has no GPU.".into());}
+    Hardware{schema:"ai3d.hardware.v1",os:sysinfo::System::long_os_version().unwrap_or_else(||std::env::consts::OS.into()),
+        architecture:std::env::consts::ARCH,cpu:system.cpus().first().and_then(|c|nonempty(c.brand())),
+        logical_cores:system.cpus().len(),total_ram_bytes:system.total_memory(),available_ram_bytes:system.available_memory(),
+        swap_bytes:system.total_swap(),free_swap_bytes:system.free_swap(),gpus,drives,volumes,probes,warnings}
+}
+#[tauri::command]
+pub async fn hardware_snapshot()->Result<Hardware,String>{
+    tauri::async_runtime::spawn_blocking(snapshot).await.map_err(|e|e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn vendor_and_pci_identity(){
+        assert_eq!(vendor_name(0x10de),"NVIDIA");
+        assert_eq!(vendor_name(0x1002),"AMD");
+        assert_eq!(vendor_name(0x8086),"Intel");
+        assert_eq!(pci("00000000:01:00.0"),Some("0000:01:00.0".into()));
+        assert_eq!(pci("invalid"),None);
+    }
+    #[test] fn memory_units_and_unknown(){
+        assert_eq!(mib("6144"),Some(6*1024*1024*1024));
+        assert_eq!(mib("[N/A]"),None);
+        assert_eq!(number(&serde_json::json!("1099511627776")),Some(1099511627776));
+        assert_eq!(positive(0),None);
+    }
+}
