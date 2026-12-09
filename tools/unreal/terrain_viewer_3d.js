@@ -1193,6 +1193,9 @@ class Terrain3D {
   const refresh=()=>{
    const term=filter.value.trim().toLowerCase();
    const rows=data.entries.filter(r=>r.position_m&&(!kind.value||r.category===kind.value)&&(!term||(r.label+" "+(r.package||"")+" "+(r.actor_class||"")+" "+(r.definition||"")).toLowerCase().includes(term)));
+   // Nearest candidates first, including when a resource filter matches thousands.
+   const center=this.walk?.feet||this.center;
+   if(center)rows.sort((a,b)=>Math.hypot(a.position_m[0]-center[0],a.position_m[1]-center[1])-Math.hypot(b.position_m[0]-center[0],b.position_m[1]-center[1]));
    select.replaceChildren();
    for(const r of rows.slice(0,250)){
     const o=document.createElement("option");o.value=r.id;o.textContent=r.label+" · "+r.position_m.map(v=>v.toFixed(0)).join(", ");select.append(o);
