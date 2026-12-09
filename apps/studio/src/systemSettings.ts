@@ -15,10 +15,10 @@ const line=(name:string,value:unknown)=>'<div class="setting-line"><span>'+e(nam
 const meter=(total:number,available:number)=>'<div class="capacity-meter" role="img" aria-label="'+e(gib(available)+" available of "+gib(total))+'"><span style="width:'+Math.max(0,Math.min(100,total?(total-available)/total*100:0))+'%"></span></div>';
 export async function refreshHardware(redraw:()=>void){
   if(pending)return;pending=true;problem="";redraw();
-  try{hw=await invoke<Hardware>("hardware_snapshot");}catch(err){problem=String(err);}finally{pending=false;redraw();}
+  try{hw=await invoke<Hardware>("hardware_snapshot");}catch(err){problem=String(err);}finally{pending=false;if(section==="Hardware"||section==="Storage")redraw();else if(!document.querySelector("#settings-form :focus, #performance-form :focus"))redraw();}
 }
-export function openSystemSettings(redraw:()=>void){if(!hw&&!pending)void refreshHardware(redraw);}
-export function selectSettingsSection(next:string,redraw:()=>void){if(["General","Hardware","Performance","Storage"].includes(next)){section=next as Section;redraw();}}
+export function openSystemSettings(redraw:()=>void){if(!hw&&!pending&&(section==="Hardware"||section==="Storage"))void refreshHardware(redraw);}
+export function selectSettingsSection(next:string,redraw:()=>void){if(["General","Hardware","Performance","Storage"].includes(next)){section=next as Section;redraw();openSystemSettings(redraw);}}
 function hardware(){
   if(!hw)return '<section class="panel"><p>Hardware inventory not loaded.</p></section>';
   return '<div class="hardware-metrics">'+metric("Operating system",hw.os)+metric("Architecture",hw.architecture)+metric("Logical CPU cores",String(hw.logical_cores))+metric("System RAM",gib(hw.total_ram_bytes))+'</div>'+
