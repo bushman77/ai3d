@@ -763,6 +763,18 @@ class Terrain3D {
    this.draw();this.probeLocal();
   };
   this.el("cameraLook").onclick=()=>{if(!this.walk){this.setFreeLook(!this.freeLook);this.draw();}};
+  this.el("copyCameraXYZ").onclick=()=>{
+   const p=this.walk||this.freeLook?this.center:TerrainCamera.lookOrigin(this.camera());
+   ["jumpX","jumpY","jumpZ"].forEach((id,i)=>{this.el(id).value=p[i].toFixed(3);});
+   this.el("jumpStatus").textContent="Current camera coordinates copied into fields";
+  };
+  this.el("jumpCamera").onclick=()=>{
+   const p=["jumpX","jumpY","jumpZ"].map(id=>this.el(id).valueAsNumber);
+   if(!p.every(v=>Number.isFinite(v)&&Math.abs(v)<=1e6)){this.el("jumpStatus").textContent="Enter finite XYZ coordinates in metres";return;}
+   this.exitWalk();this.setFreeLook(true);this.center=p;this.pan=[0,0];this.pitch=0;
+   this.scheduleStream(true);this.draw();
+   this.el("jumpStatus").textContent="Viewing "+p.map(v=>v.toFixed(3)).join(", ")+" m (clearance not verified)";
+  };
   this.el("walkStart").onclick=()=>this.startWalk(false);
   this.el("walkSurface").onclick=()=>this.startWalk(true);
   this.el("walkStop").onclick=()=>this.exitWalk();
