@@ -5,6 +5,7 @@ using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Assets.Objects;
 using CUE4Parse.UE4.Assets.Objects.Properties;
 using CUE4Parse.UE4.Objects.UObject;
+using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Versions;
 
 // Bounded metadata walk. Never follow referenced assets or emit raw buffers.
@@ -38,7 +39,7 @@ internal static class BlockDefinitionInspector
         var r=refs.Single();return(r.Key,r.Value);
     }
 
-    private sealed class Walker
+    internal sealed class Walker(bool typedValues=false)
     {
         private const int MaxDepth=12,MaxNodes=20000,MaxItems=512;
         public int Nodes, Opaque, Truncated;
@@ -91,6 +92,20 @@ internal static class BlockDefinitionInspector
                         return new{status="array",count=array.Properties.Count,
                             items=items.Select((p,i)=>Walk(p?.GenericValue,$"{field}[{i}]",depth+1)).ToArray()};
                     }
+                    case FVector v when typedValues:
+                        return new{status="vector",value=new double[]{v.X,v.Y,v.Z}};
+                    case FRotator r when typedValues:
+                        return new{status="rotator",value=new{pitch=r.Pitch,yaw=r.Yaw,roll=r.Roll}};
+                    case FTransform t when typedValues:
+                        return new{status="transform",translation_cm=new double[]{t.Translation.X,t.Translation.Y,t.Translation.Z},
+                            rotation_xyzw=new double[]{t.Rotation.X,t.Rotation.Y,t.Rotation.Z,t.Rotation.W},
+                            scale=new double[]{t.Scale3D.X,t.Scale3D.Y,t.Scale3D.Z}};
+                    case bool or byte or sbyte or short or ushort or int or uint or long or ulong when typedValues:
+                        return new{status="scalar",value};
+                    case float f when typedValues && float.IsFinite(f):
+                        return new{status="scalar",value=f};
+                    case double d when typedValues && double.IsFinite(d):
+                        return new{status="scalar",value=d};
                     // Unknown native structs, maps and binary payloads are deliberately opaque.
                     default: Opaque++;return new{status="opaque",runtime_type=TypeName(value)};
                 }
