@@ -74,25 +74,68 @@ def file_status(path):
     except OSError:
         return {"path": str(path), "present": False, "bytes": None}
 
+# Stable component IDs, independent of recipe order and filenames.
+# The encoder and VAE are shared by image generation and image editing.
+COMPONENTS = {
+    "image-diffusion": ("Image diffusion weights", ".gguf"),
+    "image-encoder": ("Shared language encoder", ".gguf"),
+    "image-vae": ("Shared VAE", ".safetensors"),
+    "edit-diffusion": ("Image editing diffusion weights", ".gguf"),
+    "edit-projector": ("Vision projector (mmproj)", ".gguf"),
+    "hunyuan-mini-checkpoint": ("Hunyuan3D-2mini checkpoint", ".safetensors"),
+    "hunyuan-mv-checkpoint": ("Hunyuan3D-2mv checkpoint", ".safetensors"),
+}
+
+def component_status(component, default, overrides):
+    label, suffix = COMPONENTS[component]
+    override = overrides.get(component)
+    require(override is None or isinstance(override, str), "Invalid saved model location")
+    status = file_status(Path(override) if override else default)
+    return dict(status, component=component, label=label, suffix=suffix,
+                default_path=str(default), overridden=bool(override))
+
+def set_component_location(root, req):
+    component = req.get("component")
+    require(isinstance(component, str) and component in COMPONENTS, "Unknown pipeline model component")
+    value = req.get("path")
+    require(isinstance(value, str) and len(value) <= 4096, "Invalid model path")
+    value = value.strip()
+    data = read_registry(root)
+    overrides = data.setdefault("pipeline_locations", {})
+    require(isinstance(overrides, dict), "Invalid saved pipeline locations")
+    if not value:
+        overrides.pop(component, None)
+    else:
+        path = Path(value).expanduser()
+        require(path.is_absolute(), "Choose an absolute model file path")
+        require(path.suffix.lower() == COMPONENTS[component][1],
+                f"Choose a {COMPONENTS[component][1]} file for this component")
+        require(file_status(path)["present"], "Choose an existing, nonempty model file")
+        overrides[component] = str(path)
+    save_registry(root, data)
+    return {"component": component, "path": overrides.get(component)}
+
 def catalogue(root):
     cfg = json.loads((root / "config/default.json").read_text(encoding="utf-8"))
     p, r, v = cfg["paths"], cfg["reference"], cfg["views"]
     q, e, h = (resolve(root, p[k]) for k in ("qwen_model_dir", "qwen_edit_model_dir", "hunyuan_models"))
-    common = [q / r["llm"], q / r["vae"]]
+    common = [("image-encoder", q / r["llm"]), ("image-vae", q / r["vae"])]
+    overrides = read_registry(root).get("pipeline_locations", {})
+    require(isinstance(overrides, dict), "Invalid saved pipeline locations")
     recipes = [
         ("qwen-image", "Qwen Image 2512", "image", "stable-diffusion.cpp", "unsloth/Qwen-Image-2512-GGUF",
-         [q / r["diffusion_model"], *common], "Reference model, language encoder and VAE must match the pipeline."),
+         [("image-diffusion", q / r["diffusion_model"]), *common], "Reference model, language encoder and VAE must match the pipeline."),
         ("qwen-edit", "Qwen Image Edit 2509", "image_edit", "stable-diffusion.cpp", "QuantStack/Qwen-Image-Edit-2509-GGUF",
-         [e / v["diffusion_model"], e / v["llm_vision"], *common], "Requires compatible vision projector, encoder and VAE."),
+         [("edit-diffusion", e / v["diffusion_model"]), ("edit-projector", e / v["llm_vision"]), *common], "Requires compatible vision projector, encoder and VAE."),
         ("hunyuan-mini", "Hunyuan3D-2mini", "geometry", "Hunyuan3D", "tencent/Hunyuan3D-2mini",
-         [h / "Hunyuan3D-2mini/hunyuan3d-dit-v2-mini/model.fp16.safetensors"], "Checkpoint probe only; additional configuration required."),
+         [("hunyuan-mini-checkpoint", h / "Hunyuan3D-2mini/hunyuan3d-dit-v2-mini/model.fp16.safetensors")], "Checkpoint probe only; additional configuration required."),
         ("hunyuan-mv", "Hunyuan3D-2mv", "geometry", "Hunyuan3D", "tencent/Hunyuan3D-2mv",
-         [h / "Hunyuan3D-2mv/hunyuan3d-dit-v2-mv/model.fp16.safetensors"], "Checkpoint probe only; multi-view configuration required."),
+         [("hunyuan-mv-checkpoint", h / "Hunyuan3D-2mv/hunyuan3d-dit-v2-mv/model.fp16.safetensors")], "Checkpoint probe only; multi-view configuration required."),
         ("paint3d", "Hunyuan3D-Paint 2.1", "texture", "AiGameKit / Paint3D", "tencent/Hunyuan3D-2.1",
          [], "Weights managed by the existing Paint3D runtime; cache completeness not checked."),
     ]
     return [dict(id=i, name=n, role=role, backend=b, repo=repo,
-                 files=[file_status(f) for f in files], note=note)
+                 files=[component_status(component, f, overrides) for component,f in files], note=note)
             for i,n,role,b,repo,files,note in recipes]
 
 def hub():
@@ -255,6 +298,7 @@ def dispatch(root, req):
     if action=="register": return register(root, req)
     if action=="assign": return assign(root, req)
     if action=="declare": return declare(root, req)
+    if action=="set_component_location": return set_component_location(root, req)
     raise ValueError("Unknown Model Hub action")
 
 if __name__=="__main__":
