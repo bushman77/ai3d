@@ -152,3 +152,30 @@ test("nested terrain has a bounded pool independent of architecture",()=>{
  assert.equal(r.used.meshes,464);
  assert.ok(r.used.meshes<=r.limits.meshes);
 });
+
+test("whole nested facility stays resident across camera moves when within cap",()=>{
+ const ids=Array.from({length:30},(_,i)=>"p"+i);
+ const pages=Object.fromEntries([...ids,"other"].map(id=>[id,{draw_triangles:100,placements:10,meshes:10,nested_interior:true}]));
+ const spatial={facility_pages:Object.fromEntries(ids.map((id,i)=>[id,{lo:[i*10,0,0],hi:[i*10+1,1,1]}]))};
+ const facility={nested_interior:true,page_ids:ids};
+ for(const pos of [[0,0,0],[290,0,0]]){
+  const r=stream.facilityPlan({pages},spatial,facility,pos,{whole:true});
+  assert.equal(r.whole_facility.active,true);assert.deepEqual(Array.from(r.selected),ids);
+ }
+});
+test("oversized whole facility falls back to local budget",()=>{
+ const ids=Array.from({length:49},(_,i)=>"p"+i);
+ const pages=Object.fromEntries(ids.map(id=>[id,{draw_triangles:1,placements:1,meshes:1}]));
+ const r=stream.facilityPlan({pages},null,{nested_interior:true,page_ids:ids},[0,0,0],{whole:true});
+ assert.equal(r.whole_facility.active,false);assert.equal(r.selected.length,8);
+ assert.deepEqual(Array.from(r.whole_facility.budget_reasons),["pages"]);
+});
+test("clipping sliders preserve a valid perspective interval",()=>{
+ const camera=vm.runInNewContext(fs.readFileSync("tools/unreal/terrain_viewer_3d.js","utf8")+"\nTerrainCamera;");
+ assert.deepEqual(Array.from(camera.clipSlider([.05,5000],1,2)),[.05,100]);
+ assert.deepEqual(Array.from(camera.clipSlider([.05,5000],0,-1)),[.1,5000]);
+ assert.ok(camera.clipSlider([.5,1],0,2)[0]<1);
+ assert.ok(camera.clipSlider([10,100],1,-1)[1]>10);
+ assert.equal(camera.clipRange(1,1),null);
+ assert.equal(camera.clipRange(0,500),null);
+});
