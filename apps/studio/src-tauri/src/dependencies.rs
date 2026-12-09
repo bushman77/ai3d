@@ -57,9 +57,87 @@ fn valid_executable(id:&str,path:&Path)->bool{
     }
     #[cfg(not(windows))] {let _=id;true}
 }
+#[cfg(windows)]
+fn registry_environment()->BTreeMap<String,String>{
+    let mut values=BTreeMap::new();
+    let Some(system)=env::var_os("SystemRoot") else{return values;};
+    let reg=PathBuf::from(system).join("System32/reg.exe");
+    let Some(reg)=reg.to_str() else{return values;};
+    for (key,scope) in [(r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment","machine"),(r"HKCU\Environment","user")]{
+        if let Ok(output)=run(reg,&["query",key],4){
+            for line in output.lines(){
+                let line=line.trim();
+                let marker=line.find("    REG_EXPAND_SZ    ").map(|i|(i,"    REG_EXPAND_SZ    ".len()))
+                    .or_else(||line.find("    REG_SZ    ").map(|i|(i,"    REG_SZ    ".len())));
+                if let Some((i,n))=marker{
+                    let name=line[..i].trim().to_ascii_uppercase();
+                    let value=line[i+n..].trim().to_owned();
+                    if name=="PATH"{values.insert(format!("{scope}_PATH"),value);}
+                    else{values.insert(name,value);}
+                }
+            }
+        }
+    }
+    values
+}
+#[cfg(windows)]
+fn expand_env(value:&str,values:&BTreeMap<String,String>)->String{
+    let mut output=value.to_owned();
+    for _ in 0..4{
+        let mut next=String::new();
+        let mut rest=output.as_str();
+        while let Some(start)=rest.find('%'){
+            next.push_str(&rest[..start]);
+            let tail=&rest[start+1..];
+            let Some(end)=tail.find('%')else{next.push_str(&rest[start..]);rest="";break;};
+            let key=&tail[..end];
+            if let Some(value)=values.get(&key.to_ascii_uppercase()).cloned().or_else(||env::var(key).ok()){
+                next.push_str(&value);
+            }else{next.push('%');next.push_str(key);next.push('%');}
+            rest=&tail[end+1..];
+        }
+        next.push_str(rest);
+        if next==output{break;}
+        output=next;
+    }
+    output
+}
 fn rust_candidates(name:&str)->Vec<PathBuf>{
     let base=env::var_os("CARGO_HOME").map(PathBuf::from).unwrap_or_else(||home().join(".cargo")).join("bin");
-    local_exe(&base,name)
+    let mut paths=local_exe(&base,name);
+    #[cfg(windows)]{
+        // A GUI launched before a PATH edit inherits stale environment variables.
+        // Consult the saved Windows environment on each Rust/Cargo scan.
+        let values=registry_environment();
+        if let Some(base)=values.get("CARGO_HOME"){
+            let base=PathBuf::from(expand_env(base,&values));
+            if base.is_absolute(){paths.extend(local_exe(&base.join("bin"),name));}
+        }
+        for key in ["user_PATH","machine_PATH"]{
+            if let Some(value)=values.get(key){
+                let expanded=expand_env(value,&values);
+                for dir in env::split_paths(&expanded).take(512){
+                    if dir.is_absolute(){paths.push(dir.join(format!("{name}.exe")));}
+                }
+            }
+        }
+    }
+    paths.retain(|p|p.is_absolute());
+    paths
+}
+fn override_target(id:&str,value:&str)->Option<String>{
+    let value=value.trim().trim_matches('"');
+    if value.len()>4096{return None;}
+    let path=PathBuf::from(value);
+    if valid_executable(id,&path){return Some(value.to_owned());}
+    if ["rustc","cargo"].contains(&id)&&path.is_absolute()&&path.is_dir(){
+        for base in [&path,path.join("bin").as_path()]{
+            for candidate in local_exe(base,id){
+                if valid_executable(id,&candidate){return Some(candidate.to_string_lossy().into_owned());}
+            }
+        }
+    }
+    None
 }
 #[cfg(windows)]
 fn npm_node_cli(path:&Path)->Option<(PathBuf,PathBuf)>{
@@ -371,12 +449,10 @@ pub fn configure_dependency(app:tauri::AppHandle,id:String,path:String)->Result<
     let path=path.trim();
     if path.is_empty(){paths.remove(&id);}
     else{
-        if path.len()>4096||!valid_executable(&id,Path::new(path)){
-            return Err("Choose an existing absolute executable path, or leave blank to reset. On Windows npm accepts npm.cmd or npm-cli.js.".into());
-        }
+        let selected=override_target(&id,path).ok_or_else(||format!("{}: choose an existing absolute executable path{} or leave blank to reset.",id,if ["rustc","cargo"].contains(&id.as_str()){", or its installation/bin directory,"}else if id=="npm"{" (npm.cmd or npm-cli.js on Windows),"}else{","}))?;
         // Retain the original venv interpreter path; canonicalizing its symlink
         // could resolve to the system interpreter and lose virtualenv semantics.
-        paths.insert(id,path.into());
+        paths.insert(id,selected);
     }
     let dest=override_path(&app)?;
     fs::create_dir_all(dest.parent().ok_or("No config directory")?).map_err(|e|e.to_string())?;
@@ -552,6 +628,15 @@ mod tests{
         assert_eq!(npm_node_cli(&base.join("npm.cmd")),Some((base.join("node.exe"),cli.clone())));
         assert_eq!(npm_node_cli(&cli),Some((base.join("node.exe"),cli)));
         assert!(!valid_executable("npm",&base.join("npm")));
+        fs::remove_dir_all(base).unwrap();
+    }
+    #[test] fn rust_override_accepts_installation_directory(){
+        let base=std::env::temp_dir().join(format!("ai3d-rust-path-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir_all(base.join("bin")).unwrap();
+        let file=base.join("bin").join(if cfg!(windows){"rustc.exe"}else{"rustc"});
+        fs::write(&file,b"test").unwrap();
+        assert_eq!(override_target("rustc",&base.to_string_lossy()),Some(file.to_string_lossy().into_owned()));
+        assert!(override_target("cargo",&base.to_string_lossy()).is_none());
         fs::remove_dir_all(base).unwrap();
     }
     #[test] fn repair_allowlist_excludes_gpu_frameworks_and_global_python(){
