@@ -434,13 +434,17 @@ pub fn save_install_location(app:tauri::AppHandle,id:String,path:String)->Result
 }
 pub(crate) fn model_hub_python(app:&tauri::AppHandle,root:&Path)->Result<String,String>{
     let overrides=read_overrides(app,root)?;
-    for id in ["hub","python"]{
+    let explicit=|id:&str|->Result<Option<String>,String>{
         if let Some(p)=overrides.get(id){
-            if valid_executable(id,Path::new(p)){return Ok(p.clone());}
+            if valid_executable(id,Path::new(p)){return Ok(Some(p.clone()));}
             return Err(format!("Configured {id} interpreter is missing. Correct its path in Dependencies."));
         }
-    }
+        Ok(None)
+    };
+    if let Some(p)=explicit("hub")?{return Ok(p);}
     let mut candidates=python_paths(&root.join("apps/studio/.model-hub-venv"));
+    if let Some(p)=locate(&[],&candidates){return Ok(p);}
+    if let Some(p)=explicit("python")?{return Ok(p);}
     #[cfg(windows)] {
         if let Some(base)=env::var_os("LOCALAPPDATA"){
             candidates.extend(version_dirs(&PathBuf::from(base).join("Programs/Python"),"python","python.exe"));
