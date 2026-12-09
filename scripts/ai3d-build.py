@@ -150,7 +150,7 @@ def stage_pipeline(sha, work, cargo):
     if requirements.is_file():
         dest=payload/"apps/studio/model-hub-requirements.txt"
         dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(requirements,dest)
-    (payload/".ai3d-payload.json").write_text(json.dumps({"schema":"ai3d.pipeline-payload.v1","commit":sha},indent=2),encoding="utf-8")
+    (payload/"ai3d-payload.json").write_text(json.dumps({"schema":"ai3d.pipeline-payload.v1","commit":sha},indent=2),encoding="utf-8")
     print(f"Prepared pipeline payload: {count} committed source/config files, {total} bytes.")
     return payload
 
@@ -180,7 +180,7 @@ def build_local(expected=None):
         version=config["version"]
         stage_pipeline(sha,work,cargo)
         # Resource config exists only in the isolated packaging checkout.
-        config["bundle"]["resources"]=["pipeline-payload/"]
+        config["bundle"]["resources"]={"pipeline-payload/":"pipeline-payload/"}
         (cargo/"tauri.conf.json").write_text(json.dumps(config,indent=2)+"\n",encoding="utf-8")
         locked={"npm":(studio/"package-lock.json").is_file(),"cargo":(cargo/"Cargo.lock").is_file()}
         if not all(locked.values()):
