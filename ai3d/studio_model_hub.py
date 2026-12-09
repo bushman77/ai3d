@@ -1,0 +1,239 @@
+"""Read-only discovery and explicit Hugging Face downloads for AI3D Studio.
+
+No model code is imported or executed. The registry is local to the checkout,
+and assignments are preferences, not a change to the existing CLI pipeline.
+"""
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import sys
+import tempfile
+from urllib.parse import urlsplit
+import uuid
+
+ROLES = ("reasoning", "vision", "image", "image_edit", "geometry", "texture", "embedding")
+ALLOWED_SUFFIXES = {".gguf", ".safetensors", ".json", ".txt", ".model", ".bin", ".ckpt"}
+REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
+REVISION = re.compile(r"[a-f0-9]{40}\Z")
+ENDPOINT = "https://huggingface.co"
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+def repository(value):
+    require(isinstance(value, str) and len(value) <= 200 and REPO.fullmatch(value)
+            and ".." not in value and "--" not in value, "Invalid Hugging Face model repository")
+    return value
+
+def filename(value):
+    require(isinstance(value, str) and 0 < len(value) <= 512 and "\\" not in value
+            and not any(ord(c) < 32 for c in value), "Invalid model filename")
+    p = PurePosixPath(value)
+    require(not p.is_absolute() and all(x not in ("", ".", "..") for x in value.split("/"))
+            and p.suffix.lower() in ALLOWED_SUFFIXES, "Choose a supported weights/config file")
+    return value
+
+def registry_path(root):
+    return root / "outputs" / ".studio" / "model_hub.json"
+
+def read_registry(root):
+    path = registry_path(root)
+    if not path.exists():
+        return {"schema": "ai3d.model-hub.v1", "models": [], "assignments": {}}
+    data = json.loads(path.read_text())
+    require(data.get("schema") == "ai3d.model-hub.v1"
+            and isinstance(data.get("models"), list)
+            and isinstance(data.get("assignments"), dict), "Invalid local model registry")
+    return data
+
+def save_registry(root, data):
+    path = registry_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="model_hub.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as out:
+            json.dump(data, out, indent=2)
+            out.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+def resolve(root, value):
+    p = Path(value).expanduser()
+    return p if p.is_absolute() else root / p
+
+def file_status(path):
+    try:
+        return {"path": str(path), "present": path.is_file() and path.stat().st_size > 0,
+                "bytes": path.stat().st_size if path.is_file() else None}
+    except OSError:
+        return {"path": str(path), "present": False, "bytes": None}
+
+def catalogue(root):
+    cfg = json.loads((root / "config/default.json").read_text())
+    p, r, v = cfg["paths"], cfg["reference"], cfg["views"]
+    q, e, h = (resolve(root, p[k]) for k in ("qwen_model_dir", "qwen_edit_model_dir", "hunyuan_models"))
+    common = [q / r["llm"], q / r["vae"]]
+    recipes = [
+        ("qwen-image", "Qwen Image 2512", "image", "stable-diffusion.cpp", "unsloth/Qwen-Image-2512-GGUF",
+         [q / r["diffusion_model"], *common], "Reference model, language encoder and VAE must match the pipeline."),
+        ("qwen-edit", "Qwen Image Edit 2509", "image_edit", "stable-diffusion.cpp", "QuantStack/Qwen-Image-Edit-2509-GGUF",
+         [e / v["diffusion_model"], e / v["llm_vision"], *common], "Requires compatible vision projector, encoder and VAE."),
+        ("hunyuan-mini", "Hunyuan3D-2mini", "geometry", "Hunyuan3D", "tencent/Hunyuan3D-2mini",
+         [h / "Hunyuan3D-2mini/hunyuan3d-dit-v2-mini/model.fp16.safetensors"], "Checkpoint probe only; additional configuration required."),
+        ("hunyuan-mv", "Hunyuan3D-2mv", "geometry", "Hunyuan3D", "tencent/Hunyuan3D-2mv",
+         [h / "Hunyuan3D-2mv/hunyuan3d-dit-v2-mv/model.fp16.safetensors"], "Checkpoint probe only; multi-view configuration required."),
+        ("paint3d", "Hunyuan3D-Paint 2.1", "texture", "AiGameKit / Paint3D", "tencent/Hunyuan3D-2.1",
+         [], "Weights managed by the existing Paint3D runtime; cache completeness not checked."),
+    ]
+    return [dict(id=i, name=n, role=role, backend=b, repo=repo,
+                 files=[file_status(f) for f in files], note=note)
+            for i,n,role,b,repo,files,note in recipes]
+
+def hub():
+    try:
+        from huggingface_hub import HfApi, hf_hub_download
+    except ImportError as exc:
+        raise RuntimeError("Install the Studio Model Hub environment using apps/studio/README.md.") from exc
+    return HfApi(endpoint=ENDPOINT), hf_hub_download
+
+def search(query):
+    require(isinstance(query, str) and 0 < len(query.strip()) <= 200, "Enter a model search term")
+    api, _ = hub()
+    return [dict(repo=m.id, task=m.pipeline_tag or "", downloads=m.downloads or 0)
+            for m in api.list_models(search=query.strip(), limit=30, sort="downloads",
+                                     direction=-1, token=False)]
+
+def inspect(repo):
+    repo = repository(repo)
+    api, _ = hub()
+    info = api.model_info(repo, files_metadata=True, timeout=20)
+    require(info.sha and REVISION.fullmatch(info.sha), "Hub did not return a pinned commit")
+    files = []
+    for f in info.siblings or []:
+        try:
+            name = filename(f.rfilename)
+        except ValueError:
+            continue
+        if f.size is not None and f.size > 0:
+            files.append(dict(name=name, bytes=f.size))
+    card = info.card_data
+    license_id = getattr(card, "license", None) if card else None
+    return dict(repo=repo, revision=info.sha, license=str(license_id or "Not declared"),
+                gated=bool(info.gated), files=files[:2000], truncated=len(files)>2000)
+
+def download(root, request):
+    repo = repository(request["repo"])
+    name = filename(request["filename"])
+    rev = request["revision"]
+    require(isinstance(rev, str) and REVISION.fullmatch(rev), "Inspect the repository first")
+    require(request.get("confirmed") is True, "Explicit download confirmation required")
+    api, fetch = hub()
+    info = api.model_info(repo, revision=rev, files_metadata=True, timeout=20)
+    require(info.sha == rev, "Repository revision mismatch")
+    match = next((f for f in info.siblings or [] if f.rfilename == name), None)
+    require(match is not None and match.size is not None and match.size > 0, "File not found or size unavailable")
+    require(request.get("bytes") == match.size, "File size changed; inspect again")
+    data = read_registry(root)
+    existing = next((m for m in data["models"] if m.get("repo")==repo and m.get("revision")==rev
+                     and m.get("filename")==name), None)
+    if existing and file_status(Path(existing["path"]))["present"]:
+        return existing
+    path = Path(fetch(repo_id=repo, filename=name, revision=rev, endpoint=ENDPOINT))
+    require(path.is_file() and path.stat().st_size == match.size, "Downloaded file size mismatch")
+    record = dict(id=existing["id"] if existing else uuid.uuid4().hex,
+                  name=name, repo=repo, revision=rev, filename=name, path=str(path),
+                  source="huggingface", role=None, backend=None)
+    data = read_registry(root)
+    data["models"] = [m for m in data["models"] if m["id"] != record["id"]] + [record]
+    save_registry(root, data)
+    return record
+
+def register(root, req):
+    name = str(req.get("name", "")).strip()
+    role = req.get("role")
+    require(0 < len(name) <= 160 and role in ROLES, "Enter a name and model capability")
+    source = req.get("source")
+    record = dict(id=uuid.uuid4().hex, name=name, role=role, source=source)
+    if source == "local":
+        path = resolve(root, req.get("path", "")).resolve()
+        require(path.suffix.lower() in (".gguf", ".safetensors") and file_status(path)["present"],
+                "Choose an existing, nonempty GGUF or safetensors weight file")
+        record.update(path=str(path), backend=req.get("backend") or "Unspecified")
+        if req.get("projector"):
+            projector = resolve(root, req["projector"]).resolve()
+            require(projector.suffix.lower()==".gguf" and file_status(projector)["present"], "Invalid vision projector")
+            record["projector"] = str(projector)
+    elif source == "server":
+        require(role in ("reasoning", "vision", "embedding"), "Server profiles support language, vision and embedding roles")
+        endpoint = str(req.get("endpoint", "")).strip()
+        url = urlsplit(endpoint)
+        require(url.scheme in ("http","https") and url.hostname and not url.username and not url.password
+                and not url.query and not url.fragment and len(endpoint)<=500, "Enter an HTTP(S) base URL without credentials")
+        model = str(req.get("model", "")).strip()
+        require(0 < len(model)<=200, "Enter the server model identifier")
+        record.update(endpoint=endpoint, model=model, backend="OpenAI-compatible API")
+    else:
+        raise ValueError("Unknown registration source")
+    data = read_registry(root)
+    data["models"].append(record)
+    save_registry(root, data)
+    return record
+
+def assign(root, req):
+    role, ident = req.get("role"), req.get("id")
+    require(role in ROLES, "Unknown model capability")
+    data = read_registry(root)
+    if not ident:
+        data["assignments"].pop(role, None)
+    else:
+        item = next((m for m in data["models"] if m["id"] == ident), None)
+        require(item is not None and item.get("role")==role, "Register a matching capability first")
+        data["assignments"][role] = ident
+    save_registry(root, data)
+    return data["assignments"]
+
+def declare(root, req):
+    role = req.get("role")
+    require(role in ROLES, "Unknown model capability")
+    data = read_registry(root)
+    item = next((m for m in data["models"] if m["id"]==req.get("id")), None)
+    require(item is not None and item["source"]=="huggingface", "Choose a downloaded model")
+    require(Path(item["path"]).suffix.lower() in (".gguf", ".safetensors"), "A configuration file is not a model")
+    item["role"] = role
+    for key in list(data["assignments"]):
+        if data["assignments"][key] == item["id"] and key != role:
+            del data["assignments"][key]
+    save_registry(root, data)
+    return item
+
+def inventory(root):
+    import importlib.util
+    data = read_registry(root)
+    for model in data["models"]:
+        if model.get("path"):
+            model["file"] = file_status(Path(model["path"]))
+    return dict(catalogue=catalogue(root), models=data["models"], assignments=data["assignments"],
+                hub_available=importlib.util.find_spec("huggingface_hub") is not None)
+
+def dispatch(root, req):
+    action = req["action"]
+    if action=="inventory": return inventory(root)
+    if action=="search": return search(req["query"])
+    if action=="inspect": return inspect(req["repo"])
+    if action=="download": return download(root, req)
+    if action=="register": return register(root, req)
+    if action=="assign": return assign(root, req)
+    if action=="declare": return declare(root, req)
+    raise ValueError("Unknown Model Hub action")
+
+if __name__=="__main__":
+    try:
+        request = json.load(sys.stdin)
+        print(json.dumps(dispatch(Path.cwd(), request)))
+    except Exception as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
