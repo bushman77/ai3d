@@ -467,7 +467,7 @@ const TerrainStream={
    // Nearby nested architecture gets first claim on the existing hard budget.
    const label=index.pages[id].label||"",dressing=/_Props|_Foliage/i.test(label)?1:0;
    const structural=!!index.pages[id].nested_interior&&/^Interior: SE_Ecolab_Geological_\d+(?:_Art(?:_\d+)?|_Cave_\d+)?$/i.test(label);
-   return [id,[Math.floor(near/8),dressing,near,center,i,structural&&near<=64?0:1]];
+   return [id,[Math.floor(near/8),dressing,near,center,i,index.pages[id].nested_landscape&&near<=8?-1:structural&&near<=64?0:1]];
   }));
   const ordered=ids.slice().sort((a,b)=>{
    const x=scores.get(a),y=scores.get(b);
@@ -483,7 +483,7 @@ const TerrainStream={
   const selected=this.budget(index,ordered,details,limits);
   const pages=ordered.map(id=>{
    const p=index.pages[id],score=scores.get(id),indexed=Number.isFinite(score[0]);
-   return {id,label:p.label||"",priority_structure:indexed&&score[5]===0,
+   return {id,label:p.label||"",priority_structure:indexed&&score[5]<=0,
     distance_m:indexed?score[2]:null,draw_triangles:p.draw_triangles,placements:p.placements,meshes:p.meshes,
     selected:details[id].selected,budget_reasons:details[id].budget_reasons};
   });
