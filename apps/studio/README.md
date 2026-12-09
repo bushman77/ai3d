@@ -72,3 +72,42 @@ Installer packaging is disabled until runtime compatibility is established.
 Next: connect the existing WebGL terrain viewer and world manifests through
 a constrained project adapter, then add the runtime configuration and job
 controller before enabling processing buttons.
+
+## UI-002 — Model Hub
+
+From the repository root, create an independent SDK environment (do not
+install into Hunyuan or Paint3D):
+
+    python3 -m venv apps/studio/.model-hub-venv
+    apps/studio/.model-hub-venv/bin/python -m pip install -r apps/studio/model-hub-requirements.txt
+    python3 -m unittest discover -s tests -p test_studio_model_hub.py -v
+    cd apps/studio
+    npm run build
+    cargo check --manifest-path src-tauri/Cargo.toml
+    npm run tauri -- dev
+
+Select **Model Hub** from the sidebar. Pipeline models probes the existing
+default configuration and local files without loading models. Discover searches
+Hugging Face public metadata or accepts an exact owner/model repository ID.
+Inspect shows declared license, gated status, commit revision and supported
+file sizes. Select one file and explicitly confirm before downloading.
+Downloads use the normal Hugging Face cache, reuse cached files and pin the
+inspected commit. Gated access requires the user to accept terms on Hugging
+Face and authenticate via the SDK's normal local login/token mechanism.
+Do not enter API secrets in Studio. No third-party model code is executed.
+
+My models registers existing nonempty GGUF/safetensors files or an
+OpenAI-compatible server URL and model identifier. Assignments stores
+role-specific preferences in outputs/.studio/model_hub.json (ignored by Git).
+Downloaded files need an explicit declared capability before assignment.
+Server profiles are saved only; endpoints are not contacted. File existence,
+declared role and a Hub license tag are not proof of compatibility or licensing
+for a particular use. No pipeline config is overwritten. Installed weights,
+projector, model config and compatible runtime must be evaluated together.
+
+For this milestone downloads are serialized and display a running state,
+not byte progress or cancellation. Downloading one file does not install a
+complete inference backend. Multi-file recipe installation, user-defined cache
+location, complete model validation, live inference, credential storage,
+runtime scheduling and execution bindings for assignments are later milestones.
+The SDK and Rust/TypeScript builds require local verification.
