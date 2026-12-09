@@ -170,3 +170,10 @@ dt{color:#9caec4}dd{margin:0;overflow-wrap:anywhere}
 
 /* UI-008B: distinguish real saved screenshots from sampled previews. */
 .project-art .preview-state{position:absolute;right:6px;top:6px;font-size:10px;color:#dce6ef;background:#101820d9;padding:3px 5px;border-radius:4px;z-index:2;letter-spacing:0;line-height:1.2}
+
+/* UI-009A: model location controls fit within narrow recipe cards. */
+.hub-file .hub-form{gap:7px;margin:6px 0 8px;min-width:0}
+.hub-file .hub-form input[name="path"]{width:100%;min-width:0}
+.hub-file .hub-form .actions{gap:6px;margin:0}
+.hub-file .hub-form .actions button{font-size:12px;padding:7px 9px}
+.hub-file>strong{font-size:13px;overflow-wrap:anywhere}
