@@ -948,3 +948,7 @@ The local probe includes the selected facility ID and reports all its pages, con
 ## EQ-019J: opt-in mirrored local composition
 
 `assembly_local_batch ... --allow-parser-defaults --allow-mirrored --authorized` preserves nonzero signed component and instance scales, reports zero scales separately and retains the conservative nonuniform-parent rotation rejection. Existing default outputs remain unchanged. Signed local reports are provisional and must not be passed to legacy positive-scale-only page builders as if fully supported. Inspect actual instance-buffer status separately; missing or empty buffers must never be replaced with synthetic identity instances. Test: `python3 -m unittest discover -s tests -p test_assembly_local.py`.
+
+## EQ-019K: mirrored interior pages
+
+Re-register signed local composition with `nested_registration` before building pages so package counts match. `nested_interior_pages` now preserves nonzero signed scales in the geometry by reusing reflected local mesh variants and positive instance scales. Odd reflections reverse triangle winding. Metadata records the original mesh ID and reflection axes. The original library is immutable; existing renderer, collision and spatial index use the same positive-scale format. Optional repeatable `--extra-mesh-library` supplies newly required exports. Rebuild against the pre-interior base world and regenerate spatial/POI indexes. Empty instance buffers remain unresolved; activation remains provisional.
