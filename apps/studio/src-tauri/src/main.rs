@@ -261,7 +261,7 @@ async fn model_hub(app: tauri::AppHandle, repository: String, mut request: serde
         let input = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
         if input.len() > 65536 { return Err("Model Hub request too large".into()); }
         let mut cmd=Command::new(python);
-        cmd.args(["-I",&helper_path]).current_dir(root_path)
+        cmd.args(["-I","-X","utf8",&helper_path]).current_dir(root_path)
             .env("PYTHONUTF8","1").env("HF_HUB_DISABLE_PROGRESS_BARS","1");
         #[cfg(windows)] {
             use std::os::windows::process::CommandExt;
