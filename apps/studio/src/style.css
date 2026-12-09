@@ -147,3 +147,16 @@ dt{color:#9caec4}dd{margin:0;overflow-wrap:anywhere}
 .dependency-entry .hub-row{border-bottom:0;padding-bottom:4px}
 .dependency-entry .hardware-details{margin:0 0 12px}
 .dependency-url{user-select:text;overflow-wrap:anywhere;color:var(--accent)}
+
+.dependency-toolbar{display:flex;flex-wrap:wrap;gap:14px;margin:16px 0}
+.dependency-toolbar label{display:grid;gap:6px;min-width:220px;color:var(--muted);font-size:12px}
+.dependency-toolbar select{background:#151b24;color:#e5eaf2;border:1px solid #475469;border-radius:6px;padding:9px;font:inherit}
+.dependency-category>summary{display:flex;gap:12px;align-items:center;cursor:pointer;list-style:none;padding:4px 0}
+.dependency-category>summary::-webkit-details-marker{display:none}
+.dependency-category>summary::before{content:"›";color:var(--accent);font-size:20px}
+.dependency-category[open]>summary::before{transform:rotate(90deg)}
+.dependency-category>summary small{margin-left:auto}
+.dependency-category .dependency-entry{padding-top:8px}
+.dependency-warning{color:#e5b77c}
+.dependency-config{margin:10px 0 16px;max-width:680px}
+.settings-refresh{margin-left:auto}
