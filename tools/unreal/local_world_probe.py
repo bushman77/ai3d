@@ -137,7 +137,10 @@ def column_pages(index,xy):
 
 def isolated_diagnostics(directory,index,spatial,facility,pos):
     """Read only the selected facility; never alter its pages or activation."""
-    from .world_scene_pages import filename
+    if __package__:
+        from .world_scene_pages import filename
+    else:
+        from world_scene_pages import filename
     g=next((g for g in index.get("facilities",[]) if g["id"]==facility),None)
     require(g is not None,"Unknown facility")
     boxes=spatial.get("facility_pages",{})
