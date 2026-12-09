@@ -417,7 +417,7 @@ def serve(terrain,port,environment=None,world_pages=None,visibility=None,spatial
                     send_json(probe.spatial if probe else None)
                 elif url.path=="/local-probe":
                     require(probe is not None,"No local probe index supplied")
-                    send_json(probe.probe([float(one(k)) for k in ("x","y","z")],float(one("radius")),query.get("facility",[None])[0]))
+                    send_json(probe.probe([float(one(k)) for k in ("x","y","z")],float(one("radius")),query.get("facility",[None])[0],floor_audit=query.get("floor",["0"])[0]=="1"))
                 elif url.path=="/world-page":
                     require(pages is not None,"No world pages supplied")
                     send(pages.page(one("id")),"application/json")
