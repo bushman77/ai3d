@@ -16,8 +16,10 @@ from .underground_audit import bounds,transform_bounds
 from .world_scene_pages import load,write,filename,require
 from .local_world_probe import digest
 
-RESOURCE=re.compile(r"resource(?:node|field|spawn|deposit|point|volume|source|actor)|harvest(?:able|node|spawn|point)|ore(?:node|deposit|spawn)|spice(?:field|node|spawn|deposit)|flour(?:sand|field)|mining(?:node|deposit)|(?:resource|harvest)[_ ]",re.I)
+RESOURCE=re.compile(r"resource(?:node|field|spawn|deposit|point|volume|source|actor|marker)|harvest(?:able|node|spawn|point)|ore(?:node|deposit|spawn)|spice(?:field|node|spawn|deposit)|flour(?:sand|field)|mining(?:node|deposit)|(?:resource|harvest)[_ ]",re.I)
 RESOURCE_PACKAGE=re.compile(r"(?:^|_)(?:resources?|resourcenodes?|resourcefields?|resourcespawns?|harvestables?)(?:_|$)",re.I)
+SEED_PACKAGE=re.compile(r"(?:^|_)Resources_SaguaroSeeds(?:_|$)",re.I)
+SYSTEM_CLASS=re.compile(r"resource|harvest|spawn|foliage|procedural|(?:^|_)pcg|spice|floursand",re.I)
 EXCLUDE=re.compile(r"(?:^|_)(?:lod\d*|audio|lighting|vfx|fog|collision)(?:_|$)",re.I)
 
 def prop(row,key,default=None):
@@ -35,13 +37,27 @@ def resource_actors(detail):
         if "root_component" not in a:continue
         kind=a["class"];name=str(a.get("name",""))
         if named_package:classes[kind]+=1
-        if not RESOURCE.search(kind+" "+name):continue
-        row=dict(actor_path=a["path"],actor_class=kind,label=name or kind,package=detail["package"])
+        marker=bool(RESOURCE.search(kind+" "+name))
+        seed=kind=="StaticMeshActor" and bool(SEED_PACKAGE.search(Path(detail["package"]).stem))
+        if not (marker or seed):continue
+        row=dict(actor_path=a["path"],actor_class=kind,label=("Saguaro seed candidate: "+(name or kind) if seed else name or kind),package=detail["package"],
+            resource_evidence="seed_named_package_static_mesh" if seed else "resource_actor_name",
+            actor_property_names=a.get("property_names",[]))
         try:
             root=prop(a,"root_component")
             require(root and root.get("path"),"root_reference_missing")
             c=by[root["path"]]
+            row["root_component_path"]=c["path"]
+            row["root_property_names"]=c.get("property_names",[])
+            # Keep the exact serialized asset identity rather than treating
+            # every StaticMeshActor in a seed package as a verified seed.
+            mesh=c.get("static_mesh")
+            row["static_mesh_reference"]=mesh
             require(c.get("outer")==a["path"],"root_owner_mismatch")
+            if seed:
+                m=prop(c,"static_mesh")
+                require(m and m.get("path"),"seed_mesh_reference_unresolved")
+                row["mesh_path"]=m["path"]
             require(not a.get("template") and not c.get("template"),"template_inheritance_review")
             require(prop(c,"attach_parent") is None,"attached_actor_review")
             require(not any(prop(c,k,False) for k in ("absolute_location","absolute_rotation","absolute_scale")),"absolute_transform_review")
@@ -54,7 +70,7 @@ def resource_actors(detail):
 def build(scene_path,assemblies,world_dir):
     scene=load(scene_path);a=load(assemblies/"index.json");w=load(world_dir/"index.json")
     require(scene["schema"]=="ai3d.world-scene-candidate-index.v1" and a["schema"]=="ai3d.unreal-assembly-batch.v1" and w["schema"]=="ai3d.world-preview-pages.v1","invalid source indexes")
-    counts=Counter();entries=[];unresolved=[];resource_packages=[]
+    counts=Counter();entries=[];unresolved=[];resource_packages=[];system_packages=[];system_classes=Counter()
     def add(row):
         entries.append(dict(id=f"poi{len(entries)+1:06}",**row))
     @lru_cache(maxsize=512)
@@ -91,8 +107,16 @@ def build(scene_path,assemblies,world_dir):
             detail=load(assemblies/filename(entry["file"],r"level_\d+\.json"))
             require(detail["schema"]=="ai3d.unreal-assembly-package.v1" and detail["package"]==package,"package identity mismatch")
             found,bad,classes=resource_actors(detail)
+            level=detail["level_report"]
+            exports=level.get("export_types",{})
+            matches={k:v for k,v in exports.items() if SYSTEM_CLASS.search(k)}
+            if matches:
+                system_classes.update(matches)
+                system_packages.append(dict(package=package,export_classes=matches,linked_instances=len(refs),status=detail["status"]))
             if classes or RESOURCE_PACKAGE.search(Path(package).stem):
-                resource_packages.append(dict(package=package,actor_classes=classes,linked_instances=len(refs),status=detail["status"],located_templates=len(found),unresolved_templates=len(bad)))
+                resource_packages.append(dict(package=package,actor_classes=classes,export_classes=exports,linked_instances=len(refs),status=detail["status"],located_templates=len(found),unresolved_templates=len(bad),
+                    export_count=level.get("summary",{}).get("exports"),exports_loaded=level.get("summary",{}).get("exports_loaded")))
+            for f in found+bad:counts["candidate_"+f["resource_evidence"]]+=1
             if bad:unresolved.extend(bad)
             counts["resource_actor_templates"]+=len(found);counts["unresolved_resource_actor_templates"]+=len(bad)
             for root,dep in refs:
@@ -108,10 +132,14 @@ def build(scene_path,assemblies,world_dir):
             unresolved.append(dict(package=package,issue=str(e)));counts["package_scan_errors"]+=1
         if i%250==0 or i==len(uses):print(f"[{i}/{len(uses)}] resource metadata packages",flush=True)
     counts["resource_named_packages"]=len(resource_packages)
+    counts["resource_system_export_packages"]=len(system_packages)
+    counts["resource_system_export_classes"]=len(system_classes)
     return dict(schema="ai3d.world-poi-candidates.v1",page_index_sha256=digest(world_dir/"index.json"),summary=dict(counts),
         entries=entries,resource_packages=resource_packages,unresolved=unresolved,activation_resolved=False,
+        resource_system_export_classes=dict(system_classes),resource_system_packages=system_packages,
         caveats=["Facility bounds centers are camera targets, not verified entrances.",
-                 "Resource candidates are name-matched serialized actor roots, not live spawns or verified resource types.",
+                 "Resource candidates are name-matched actor roots or static mesh actors in explicitly seed-named packages, not live spawns or verified resource types.",
+                 "System export-class matches are broad discovery leads; foliage and generic spawners may be unrelated to harvestable resources.",
                  "No inference for absent location, attached actors, template inheritance or runtime procedural generation."])
 
 def union(boxes):

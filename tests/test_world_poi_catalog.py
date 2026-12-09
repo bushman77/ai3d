@@ -16,3 +16,25 @@ class PoiTests(unittest.TestCase):
         self.assertEqual(bad[0]["issue"],"omitted_location_review")
     def test_union(self):
         self.assertEqual(union([([1,2,3],[4,5,6]),([-1,3,1],[2,7,4])]),[[-1,2,1],[4,7,6]])
+
+    def test_marker_and_seed_package_evidence(self):
+        marker=dict(path="a",name="BP_ResourceMarker_C_1",**{"class":"BP_ResourceMarker_C"},root_component=prop(dict(path="r")))
+        root=dict(path="r",outer="a",relative_location_cm=prop([100,200,300]))
+        d=dict(package="Ship_Resources.umap",level_report=dict(records=[marker,root]))
+        found,bad,_=resource_actors(d)
+        self.assertEqual(found[0]["resource_evidence"],"resource_actor_name")
+        self.assertFalse(bad)
+        marker.update(name="StaticMeshActor_1",**{"class":"StaticMeshActor"})
+        d["package"]="CB_Oodham_Generic_S_00_Resources_SaguaroSeeds.umap"
+        root["static_mesh"]=prop(dict(path="/Game/Test/SM_Seed.SM_Seed"))
+        found,bad,_=resource_actors(d)
+        self.assertEqual(found[0]["mesh_path"],"/Game/Test/SM_Seed.SM_Seed")
+        self.assertEqual(found[0]["resource_evidence"],"seed_named_package_static_mesh")
+        self.assertFalse(bad)
+        d["package"]="Ordinary_Resources.umap"
+        self.assertFalse(resource_actors(d)[0])
+        d["package"]="Resources_SaguaroSeeds.umap"
+        del root["static_mesh"]
+        found,bad,_=resource_actors(d)
+        self.assertFalse(found)
+        self.assertEqual(bad[0]["issue"],"seed_mesh_reference_unresolved")
