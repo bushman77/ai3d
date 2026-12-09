@@ -1003,7 +1003,8 @@ class Terrain3D {
   const active=this.el("autoStream").checked?ids.flatMap(id=>this.streamGroups.get(id)?.groups||[]):this.environmentGroups;
   const structural=this.el("environmentVisible").checked&&this.el("walkMeshes").checked?active.filter(g=>this.meshGroupVisible(g)&&g.collider?.source!=="block landscape"&&this.worldPages?.pages[g.pageId]?.supplemental_kind!=="vegetation"):[];
   const facility=this.el("facilitySelect").value;
-  const nested=active.filter(g=>this.el("environmentVisible").checked&&this.meshGroupVisible(g)&&(g.collider?.source==="nested landscape"||this.el("walkMeshes").checked&&this.worldPages?.pages[g.pageId]?.nested_interior&&!/_Props|_Foliage/i.test(this.worldPages.pages[g.pageId].label||"")));
+  const facilityPages=new Set(this.worldPages?.facilities?.find(g=>g.id===facility)?.page_ids||[]);
+  const nested=active.filter(g=>this.el("environmentVisible").checked&&this.meshGroupVisible(g)&&facilityPages.has(g.pageId)&&(g.collider?.source==="nested landscape"||this.el("walkMeshes").checked&&!/_(?:Props|Foliage)(?:_|\b)/i.test(this.worldPages.pages[g.pageId].label||"")));
   const hit=facility?WalkCollision.facilitySurface(nested,w.feet):WalkCollision.spawnSurface(meshes,groups.filter(g=>this.meshGroupVisible(g)),structural,w.feet,this.el("visibility3d").checked);
   w.surfacePending=false;
   if(!hit||Math.abs(hit.n[2])<.55){
