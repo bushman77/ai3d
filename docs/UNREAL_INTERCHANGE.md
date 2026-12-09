@@ -928,3 +928,7 @@ Supplemental pages explicitly named `BlockedEcolab` are excluded by default from
 ## EQ-019C: mounted map inventory
 
 `index-mounted-maps <authorized-paks> <EGame> <new-index.txt> --authorized` writes only actual mounted `.umap` paths, without loading map exports or extracting geometry. Use this index with `inspect-assemblies` for nested definitions rather than a biome-only list. Counts reflect mounted entries only, not inaccessible containers or runtime activation. Keep the generated inventory local. `test-mounted-map-index` verifies filtering and path normalization.
+
+## EQ-019F: nested registration audit
+
+`python3 -m tools.unreal.nested_registration --scene SCENE.json --blocks NESTED_BLOCKS.json --root-sources NESTED_ROOTS.json --local NESTED_LOCAL --output NEW.json --provisional --authorized` registers candidate child roots through exact parent package links, using zero origin for local nested roots and existing world-space top roots. It excludes explicit LOD/collision roles, reports cycles, rejected transforms, missing definition links and unreached actors. Variants and identity level-streaming transforms are unverified. Traversal is limited to supplied nested inspection; inspect further packages before claiming closure. No new pages or geometry are generated. Test: `python3 -m unittest discover -s tests -p test_nested_registration.py`.
