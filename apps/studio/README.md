@@ -474,3 +474,30 @@ workspace source revision. Existing environments with incompatible
 Python or pip lacking report support need dedicated setup instead.
 Regression tests exercise plan validation without network or mutation;
 actual compatible wheel installation needs validation on each native OS.
+
+## UI-007B — Windows discovery and workspace-independent Model Hub
+
+Model Hub and runtime release metadata helpers are embedded at build time
+from the committed checkout or installer pipeline-payload. They execute
+with the chosen Python interpreter and the selected workspace, not an
+import from workspace source. An older workspace missing the helper is
+no longer a blocker. Missing or outdated pipeline catalogue configuration
+produces a separate warning; model registry and Hub browsing remain
+available (online Hub operations still require huggingface_hub).
+No user files are replaced or migrated. This is not a full workspace
+pipeline upgrade.
+
+Rust and Cargo detection on Windows also queries the saved machine/user
+environment through reg.exe, expands environment references, and checks
+CARGO_HOME/bin and saved PATH directories on each explicit dependency
+scan. Existing executable overrides take precedence. Rust and Cargo
+override forms accept the executable itself, its containing directory,
+or the installation directory containing bin. A process with a stale
+RUSTUP_HOME or PATH may still need to be restarted for rustup execution.
+Invalid path submissions preserve the input and show the error in the
+corresponding form instead of the global dependency scan banner.
+The saved environment query and native Windows build require verification.
+
+Run the test menu and rebuild the installers. Verify the Model Hub on
+the existing workspace without a clone, fresh PATH discovery on Windows,
+and correction of an invalid executable override.
