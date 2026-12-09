@@ -140,7 +140,7 @@ def download(root, request):
     data = read_registry(root)
     existing = next((m for m in data["models"] if m.get("repo")==repo and m.get("revision")==rev
                      and m.get("filename")==name), None)
-    if existing and file_status(Path(existing["path"]))["present"]:
+    if existing and file_status(Path(existing["path"]))["bytes"] == match.size:
         return existing
     path = Path(fetch(repo_id=repo, filename=name, revision=rev, endpoint=ENDPOINT))
     require(path.is_file() and path.stat().st_size == match.size, "Downloaded file size mismatch")
