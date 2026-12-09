@@ -129,3 +129,14 @@ test("non-nested art retains distance ordering",()=>{
  const r=stream.facilityPlan({pages},{facility_pages:{props:{lo:[0,0,0],hi:[1,1,1]},art:{lo:[20,0,0],hi:[21,1,1]}}},{page_ids:["props","art"]},[0,0,0]);
  assert.deepEqual(Array.from(r.selected),["props"]);assert.equal(r.nearby_structure_pages,0);
 });
+
+test("bare geological layer receives the same priority as numbered art",()=>{
+ const meta={nested_interior:true,draw_triangles:12000000,placements:100,meshes:100};
+ const pages={props:{...meta,label:"Interior: SE_Ecolab_Geological_060_Props"},base:{...meta,label:"Interior: SE_Ecolab_Geological_060"},art:{...meta,label:"Interior: SE_Ecolab_Geological_060_Art_02"}};
+ const box=x=>({lo:[x,0,0],hi:[x+1,1,1]});
+ const r=stream.facilityPlan({pages},{facility_pages:{props:box(0),base:box(24),art:box(32)}},{page_ids:Object.keys(pages)},[0,0,0]);
+ assert.deepEqual(Array.from(r.selected),["base","art"]);
+ assert.equal(r.selected_structure_pages,2);
+ assert.equal(r.pages.find(p=>p.id==="base").priority_structure,true);
+ assert.deepEqual(Array.from(r.pages.find(p=>p.id==="props").budget_reasons),["draw_triangles"]);
+});
