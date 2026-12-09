@@ -1,0 +1,231 @@
+//! Read-only dependency inventory. No installers, model loads or package upgrades.
+use super::{checked_root, load_settings, locate};
+use crate::hardware::run;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{env, fs, io::Read, path::{Path, PathBuf}};
+use tauri::Manager;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Package {
+    name: String,
+    version: Option<String>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+struct Dependency {
+    id: String,
+    name: String,
+    category: String,
+    purpose: String,
+    path: Option<String>,
+    version: Option<String>,
+    status: String,
+    evidence: String,
+    packages: Vec<Package>,
+    official_source: Option<String>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DependencyProfile {
+    schema: String,
+    repository: String,
+    captured_at_unix_ms: u64,
+    entries: Vec<Dependency>,
+    warnings: Vec<String>,
+}
+fn item(id:&str,name:&str,category:&str,purpose:&str,source:Option<&str>)->Dependency{
+    Dependency{id:id.into(),name:name.into(),category:category.into(),purpose:purpose.into(),
+        path:None,version:None,status:"Not detected".into(),evidence:"No matching installation found in known locations or PATH.".into(),
+        packages:vec![],official_source:source.map(str::to_owned)}
+}
+fn probe(mut d:Dependency,names:&[&str],paths:&[PathBuf],args:&[&str])->Dependency{
+    d.path=locate(names,paths);
+    if let Some(path)=&d.path {
+        match run(path,args,6){
+            Ok(v)=>{
+                d.version=v.lines().map(str::trim).find(|l|!l.is_empty()).map(|s|s.chars().take(250).collect());
+                d.status=if d.version.is_some(){"Version detected"}else{"Present"}.into();
+                d.evidence="Command responded; functional and backend compatibility not tested.".into();
+            }
+            Err(e)=>{d.status="Present, unverified".into();d.evidence=e;}
+        }
+    }
+    d
+}
+fn local_exe(base:&Path,name:&str)->Vec<PathBuf>{
+    let mut paths=vec![base.join(name),base.join(format!("{name}.exe"))];
+    paths.extend([base.join("Release").join(format!("{name}.exe")),base.join("Release").join(name)]);
+    paths
+}
+fn python_paths(env:&Path)->Vec<PathBuf>{vec![env.join("bin/python"),env.join("Scripts/python.exe")]}
+fn home()->PathBuf{env::var_os("HOME").or_else(||env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default()}
+fn configured(root:&Path,config:&Value,key:&str,fallback:&str)->PathBuf{
+    let value=config["paths"][key].as_str().unwrap_or(fallback);
+    if let Some(s)=value.strip_prefix("~/").or_else(||value.strip_prefix("~\\")){return home().join(s);}
+    let p=PathBuf::from(value);
+    if p.is_absolute(){p}else{root.join(p)}
+}
+const PACKAGE_SCRIPT:&str=r#"
+import sys, json, importlib.metadata as m
+out = []
+for name in sys.argv[1:]:
+    try:
+        version = m.version(name)
+    except m.PackageNotFoundError:
+        version = None
+    out.append({"name": name, "version": version})
+print(json.dumps({"python": sys.version.split()[0], "packages": out}))
+"#;
+fn inspect_python(mut d:Dependency,paths:&[PathBuf],names:&[&str],packages:&[&str])->Dependency{
+    d.path=locate(names,paths);
+    if let Some(path)=&d.path{
+        let mut args=vec!["-I","-c",PACKAGE_SCRIPT];
+        args.extend_from_slice(packages);
+        match run(path,&args,12).and_then(|s|serde_json::from_str::<Value>(&s).map_err(|e|e.to_string())){
+            Ok(v)=>{
+                d.version=v["python"].as_str().map(str::to_owned);
+                match serde_json::from_value::<Vec<Package>>(v["packages"].clone()){
+                    Ok(p)=>{
+                        d.packages=p;
+                        let missing=d.packages.iter().filter(|p|p.version.is_none()).count();
+                        d.status=if missing==0{"Packages detected"}else{"Incomplete inventory"}.into();
+                        d.evidence=format!("{missing} of {} listed distribution(s) not found. Metadata only; imports and GPU execution not tested.",packages.len());
+                    }
+                    Err(e)=>{d.status="Present, unverified".into();d.evidence=e.to_string();}
+                }
+            }
+            Err(e)=>{d.status="Present, unverified".into();d.evidence=e;}
+        }
+    }
+    d
+}
+fn source_file(mut d:Dependency,path:PathBuf)->Dependency{
+    if path.is_file(){
+        d.path=Some(path.to_string_lossy().into_owned());
+        d.status="Source present".into();
+        d.evidence="Source file found; not compiled or executed.".into();
+    }
+    d
+}
+fn collect(root:&Path)->DependencyProfile{
+    let mut warnings=vec![];
+    let config=match fs::read(root.join("config/default.json")).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok()){
+        Some(v)=>v,None=>{warnings.push("Default pipeline config unavailable; using conventional paths.".into());Value::Null}
+    };
+    let mut entries=vec![];
+    let systems=[
+        ("git","Git","Source management",vec!["git"],vec!["--version"],"https://git-scm.com/downloads"),
+        ("git-lfs","Git LFS","Large-file source management (optional)",vec!["git-lfs"],vec!["version"],"https://git-lfs.com/"),
+        ("node","Node.js","Studio development only",vec!["node"],vec!["--version"],"https://nodejs.org/en/download"),
+        ("npm","npm","Studio development only",vec!["npm","npm.cmd"],vec!["--version"],"https://nodejs.org/en/download"),
+        ("rustc","Rust","Studio source builds only",vec!["rustc"],vec!["--version"],"https://rustup.rs/"),
+        ("cargo","Cargo","Studio source builds only",vec!["cargo"],vec!["--version"],"https://rustup.rs/"),
+        ("cmake","CMake","Native source builds",vec!["cmake"],vec!["--version"],"https://cmake.org/download/"),
+        ("ninja","Ninja","Native source builds",vec!["ninja"],vec!["--version"],"https://ninja-build.org/"),
+    ];
+    for (id,name,purpose,names,args,url) in systems {
+        entries.push(probe(item(id,name,"System tools",purpose,Some(url)),&names,&[],&args));
+    }
+    entries.push(inspect_python(item("python","System Python","System tools","Python orchestration; pip metadata is checked",Some("https://www.python.org/downloads/")),&[],&["python3","python"],&["pip"]));
+    #[cfg(target_os="linux")]
+    {
+        for (id,name,args) in [("gcc","GCC",vec!["--version"]),("g++","G++",vec!["--version"]),
+            ("make","Make",vec!["--version"]),("systemd-run","systemd-run",vec!["--version"])] {
+            entries.push(probe(item(id,name,"System tools","Linux build tools or existing launcher",None),&[id],&[],&args));
+        }
+        let mut d=probe(item("webkit","WebKitGTK 4.1","System tools","Tauri Linux development headers",None),&["pkg-config"],&[],&["--modversion","webkit2gtk-4.1"]);
+        if d.status!="Version detected"{d.status="Not verified".into();}
+        entries.push(d);
+    }
+    #[cfg(windows)]
+    {
+        entries.push(probe(item("msvc","MSVC compiler","System tools","Source builds; may require a Developer Command Prompt",Some("https://visualstudio.microsoft.com/visual-cpp-build-tools/")),&["cl"],&[],&["/Bv"]));
+        let mut d=item("webview2","WebView2","System tools","Tauri Windows runtime",Some("https://developer.microsoft.com/microsoft-edge/webview2/"));
+        d.status="Not tested".into();d.evidence="Running the Studio window provides indirect evidence; installed runtime version not queried.".into();entries.push(d);
+    }
+    for (id,name,purpose,names,args,url) in [
+        ("nvml","NVIDIA driver utility","NVIDIA telemetry, not a CUDA execution test",vec!["nvidia-smi"],vec!["--query-gpu=driver_version","--format=csv,noheader"],None),
+        ("cuda","CUDA toolkit","Compiler only; not required for every prebuilt runtime",vec!["nvcc"],vec!["--version"],Some("https://developer.nvidia.com/cuda-downloads")),
+        ("vulkan","Vulkan tools","Optional diagnostic utility",vec!["vulkaninfo"],vec!["--summary"],Some("https://vulkan.lunarg.com/")),
+        ("hip","HIP compiler","AMD source builds where supported",vec!["hipcc"],vec!["--version"],Some("https://rocm.docs.amd.com/")),
+        ("sycl","Intel oneAPI compiler","Optional Intel source builds",vec!["icpx"],vec!["--version"],Some("https://www.intel.com/content/www/us/en/developer/tools/oneapi/toolkits.html")),
+    ]{entries.push(probe(item(id,name,"Compute backends",purpose,url),&names,&[],&args));}
+
+    let mut llama=local_exe(&root.join("llama.cpp/build/bin"),"llama-server");
+    llama.extend(local_exe(&root.join("runtimes/llama.cpp"),"llama-server"));
+    llama.extend(local_exe(&home().join("llama.cpp/build/bin"),"llama-server"));
+    entries.push(probe(item("llama","llama.cpp","AI engines","Local LLM/VLM server (planned inference integration)",Some("https://github.com/ggml-org/llama.cpp/releases")),&["llama-server"],&llama,&["--version"]));
+    let mut sd=vec![configured(root,&config,"sd_cli","stable-diffusion.cpp/build/bin/sd-cli")];
+    sd.extend(local_exe(&root.join("stable-diffusion.cpp/build/bin"),"sd-cli"));
+    sd.extend(local_exe(&root.join("runtimes/stable-diffusion.cpp"),"sd-cli"));
+    entries.push(probe(item("sd","stable-diffusion.cpp","AI engines","Image generation and editing",Some("https://github.com/leejet/stable-diffusion.cpp/releases")),&["sd-cli"],&sd,&["--version"]));
+    let h=configured(root,&config,"hunyuan","Hunyuan3D-2");
+    let p=configured(root,&config,"aigamekit","AiGameKit").join("Paint3D");
+    entries.push(inspect_python(item("hunyuan","Hunyuan3D environment","Python environments","Shape generation and background removal",Some("https://github.com/Tencent-Hunyuan/Hunyuan3D-2")),&python_paths(&h.join(".venv")),&[],
+        &["torch","torchvision","diffusers","transformers","accelerate","safetensors","einops","omegaconf","Pillow","rembg","onnxruntime","numpy","trimesh"]));
+    entries.push(inspect_python(item("paint","Paint3D environment","Python environments","Texture generation",Some("https://github.com/maikramer/AiGameKit")),&python_paths(&p.join(".venv")),&[],
+        &["torch","torchvision","nvdiffrast","xatlas","pymeshlab","omegaconf","paint3d","aigamekit-shared"]));
+    entries.push(inspect_python(item("hub","Model Hub environment","Python environments","Hugging Face discovery and downloads",Some("https://huggingface.co/docs/huggingface_hub/installation")),&python_paths(&root.join("apps/studio/.model-hub-venv")),&["python3","python"],&["huggingface_hub"]));
+    let mut blender=vec![home().join("opt/blender-4.5.17-linux-x64/blender")];
+    let configured_blender=config["paths"]["blender"].as_str().unwrap_or("blender");
+    if configured_blender!="blender"{blender.insert(0,configured(root,&config,"blender","blender"));}
+    if let Some(p)=env::var_os("ProgramFiles"){
+        blender.push(PathBuf::from(p).join("Blender Foundation/Blender 4.5/blender.exe"));
+    }
+    entries.push(probe(item("blender","Blender","Asset processing","Mesh operations, glTF, rigging and baking",Some("https://www.blender.org/releases/4-5/")),&["blender"],&blender,&["--version"]));
+    entries.push(probe(item("dotnet",".NET SDK","Game interchange","Unreal interchange targets net10.0",Some("https://dotnet.microsoft.com/en-us/download/dotnet/10.0")),&["dotnet"],&[],&["--list-sdks"]));
+    entries.push(source_file(item("cue4parse","CUE4Parse project","Game interchange","Unreal interchange package reference; restore/build not checked",None),root.join("tools/unreal/UnrealInterchange.csproj")));
+    entries.push(source_file(item("eqg","Native EQG writer","Game interchange","EQG export compiler source",None),root.join("ai3d/export/eqemu/native.py")));
+    #[cfg(target_os="linux")]
+    entries.push(probe(item("wine","Wine","Game interchange","Optional EQGZI compatibility",Some("https://www.winehq.org/")),&["wine"],&[],&["--version"]));
+    DependencyProfile{schema:"ai3d.dependencies.v1".into(),repository:root.to_string_lossy().into_owned(),
+        captured_at_unix_ms:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
+        entries,warnings}
+}
+static LOCK:std::sync::Mutex<()>=std::sync::Mutex::new(());
+fn cache_path(app:&tauri::AppHandle)->Result<PathBuf,String>{
+    Ok(app.path().app_config_dir().map_err(|e|e.to_string())?.join("dependencies.json"))
+}
+fn save(path:&Path,p:&DependencyProfile)->Result<(),String>{
+    fs::create_dir_all(path.parent().ok_or("No config directory")?).map_err(|e|e.to_string())?;
+    let tmp=path.with_extension("json.tmp");
+    fs::write(&tmp,serde_json::to_vec_pretty(p).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    fs::rename(&tmp,path).map_err(|e|e.to_string())
+}
+fn read(path:&Path,root:&Path)->Result<Option<DependencyProfile>,String>{
+    let f=match fs::File::open(path){Ok(f)=>f,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),Err(e)=>return Err(e.to_string())};
+    let mut b=vec![];f.take(4*1024*1024+1).read_to_end(&mut b).map_err(|e|e.to_string())?;
+    if b.len()>4*1024*1024{return Err("Dependency cache too large".into());}
+    let p:DependencyProfile=serde_json::from_slice(&b).map_err(|e|e.to_string())?;
+    if p.schema!="ai3d.dependencies.v1" || Path::new(&p.repository)!=root{return Ok(None);}
+    Ok(Some(p))
+}
+#[tauri::command]
+pub fn dependencies_cached(app:tauri::AppHandle)->Result<Option<DependencyProfile>,String>{
+    let root=checked_root(&load_settings(app.clone())?.repository)?;
+    read(&cache_path(&app)?,&root)
+}
+#[tauri::command]
+pub async fn dependencies_snapshot(app:tauri::AppHandle)->Result<DependencyProfile,String>{
+    let root=checked_root(&load_settings(app.clone())?.repository)?;
+    tauri::async_runtime::spawn_blocking(move||{
+        let _guard=LOCK.try_lock().map_err(|_|"Dependency scan already running")?;
+        let mut profile=collect(&root);
+        if let Err(e)=cache_path(&app).and_then(|p|save(&p,&profile)){profile.warnings.push(format!("Could not save dependency inventory: {e}"));}
+        Ok(profile)
+    }).await.map_err(|e|e.to_string())?
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test] fn missing_path_is_not_verified(){
+        let d=probe(item("test","Test","System tools","test",None),&[],&[],&["--version"]);
+        assert_eq!(d.status,"Not detected");assert!(d.version.is_none());
+    }
+    #[test] fn config_resolves_relative_paths(){
+        assert_eq!(configured(Path::new("root"),&serde_json::json!({"paths":{"hunyuan":"custom"}}),"hunyuan","default"),Path::new("root/custom"));
+    }
+    #[test] fn package_metadata_preserves_missing(){
+        let p:Vec<Package>=serde_json::from_value(serde_json::json!([{"name":"torch","version":null},{"name":"pip","version":"1.0"}])).unwrap();
+        assert!(p[0].version.is_none());assert_eq!(p[1].version.as_deref(),Some("1.0"));
+    }
+}
