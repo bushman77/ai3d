@@ -3,7 +3,7 @@ use super::{checked_root, load_settings, save_settings, Settings};
 use std::{fs, path::{Path,PathBuf}};
 use tauri::Manager;
 
-const MARKER:&str=".ai3d-payload.json";
+const MARKER:&str="ai3d-payload.json";
 static LOCK:std::sync::Mutex<()>=std::sync::Mutex::new(());
 
 fn payload_commit(root:&Path)->Result<String,String>{
@@ -46,7 +46,9 @@ fn provision(source:&Path,root:&Path)->Result<PathBuf,String>{
     let stage=root.join(format!(".workspace-{}-{}",std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
     let result=(||{
-        copy_tree(source,&stage,&mut 0,&mut 0)?;
+        let mut count=0;
+        let mut bytes=0;
+        copy_tree(source,&stage,&mut count,&mut bytes)?;
         if payload_commit(&stage)?!=sha{return Err("Pipeline copy manifest mismatch".into());}
         for name in ["outputs","models","runtimes","cache","logs"]{
             fs::create_dir_all(stage.join(name)).map_err(|e|e.to_string())?;
