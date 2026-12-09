@@ -589,3 +589,32 @@ values are retained when no valid persisted override exists.
 If a Rustup proxy still fails, inspect its actual diagnostic, or compare
 rustup show, rustc --version and cargo --version in a new PowerShell.
 This does not assert that a discovered compiler can build Studio.
+
+## UI-009A — Pipeline model location overrides
+
+Model Hub / Pipeline models displays each expected component, default
+location, effective location and actual file-presence evidence. Locate
+file opens the native Windows/Linux picker for missing weights; Change
+file replaces an existing selection. Users can also type an absolute
+path and Save path. Use default clears a saved override. Selections may
+be on another drive, and no files are copied or downloaded. The helper
+checks the expected suffix and nonempty file existence, not model
+identity, architecture, quantization, or inference compatibility.
+
+Seven stable component IDs store overrides in pipeline_locations within
+the workspace's existing outputs/.studio/model_hub.json registry.
+Qwen generation and editing share the encoder and VAE IDs. A missing
+overridden file is reported as missing without silently reverting to the
+default. Existing registry files remain compatible. Runtime-managed
+Paint3D weights do not have individual component overrides in this view.
+
+This milestone changes Studio's inventory and persistent location
+preferences. It does not modify config/default.json or wire those
+preferences into the existing CLI pipeline; actual execution routing
+and complete multi-file Hunyuan checkpoint validation remain pending.
+Provider-managed Ollama models remain separate.
+
+Run the Studio test menu and rebuild installers. On each OS, locate a
+real existing compatible weight outside the default model directory,
+refresh the inventory, restart Studio and verify persistence. Reset the
+override and verify the original default path is displayed.
