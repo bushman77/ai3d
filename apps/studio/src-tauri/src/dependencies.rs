@@ -39,8 +39,8 @@ fn item(id:&str,name:&str,category:&str,purpose:&str,source:Option<&str>)->Depen
         path:None,version:None,status:"Not detected".into(),evidence:"No matching installation found in known locations or PATH.".into(),
         packages:vec![],official_source:source.map(str::to_owned),configured_path:None}
 }
-type Overrides=BTreeMap<String,String>;
-const CONFIGURABLE:&[&str]=&["python","blender","llama","sd","hunyuan","paint","hub","dotnet"];
+pub(crate) type Overrides=BTreeMap<String,String>;
+const CONFIGURABLE:&[&str]=&["python","blender","llama","ollama","sd","hunyuan","paint","hub","dotnet"];
 fn resolve_executable(d:&mut Dependency,names:&[&str],paths:&[PathBuf],overrides:&Overrides){
     if let Some(p)=overrides.get(&d.id){
         d.configured_path=Some(p.clone());
@@ -65,6 +65,51 @@ fn probe(mut d:Dependency,names:&[&str],paths:&[PathBuf],args:&[&str],overrides:
 fn local_exe(base:&Path,name:&str)->Vec<PathBuf>{
     let mut paths=vec![base.join(name),base.join(format!("{name}.exe"))];
     paths.extend([base.join("Release").join(format!("{name}.exe")),base.join("Release").join(name)]);
+    paths
+}
+pub(crate) fn llama_candidates(root:&Path)->Vec<PathBuf>{
+    let mut paths=local_exe(&root.join("llama.cpp/build/bin"),"llama-server");
+    for base in [root.join("runtimes/llama.cpp"),home().join("llama.cpp/build/bin")]{paths.extend(local_exe(&base,"llama-server"));}
+    paths
+}
+pub(crate) fn ollama_candidates()->Vec<PathBuf>{
+    let mut paths=vec![];
+    if let Some(p)=env::var_os("LOCALAPPDATA"){paths.push(PathBuf::from(p).join("Programs/Ollama/ollama.exe"));}
+    if let Some(p)=env::var_os("ProgramFiles"){paths.push(PathBuf::from(p).join("Ollama/ollama.exe"));}
+    paths
+}
+fn version_dirs(base:&Path, prefix:&str, binary:&str)->Vec<PathBuf>{
+    let mut rows=vec![];
+    if let Ok(entries)=fs::read_dir(base){
+        for entry in entries.take(256).flatten(){
+            let name=entry.file_name().to_string_lossy().into_owned();
+            if !name.to_ascii_lowercase().starts_with(prefix){continue;}
+            let parts:Vec<u32>=name.split(|c:char|!c.is_ascii_digit()).filter_map(|p|p.parse().ok()).collect();
+            let path=entry.path().join(binary);
+            if path.is_file(){rows.push((parts,path));}
+        }
+    }
+    rows.sort_by(|a,b|b.0.cmp(&a.0).then_with(||a.1.cmp(&b.1)));
+    rows.into_iter().map(|(_,p)|p).collect()
+}
+fn blender_candidates(root:&Path)->Vec<PathBuf>{
+    let mut paths=vec![];
+    #[cfg(windows)] {
+        for var in ["ProgramW6432","ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA"]{
+            if let Some(p)=env::var_os(var){
+                let p=PathBuf::from(p);
+                paths.extend(version_dirs(&p.join("Blender Foundation"),"blender","blender.exe"));
+                paths.extend(version_dirs(&p.join("Programs/Blender Foundation"),"blender","blender.exe"));
+                paths.extend([p.join("Blender Foundation/Blender/blender.exe"),p.join("Programs/Blender/blender.exe"),p.join("Steam/steamapps/common/Blender/blender.exe")]);
+            }
+        }
+        paths.push(root.join("runtimes/blender/blender.exe"));
+    }
+    #[cfg(not(windows))] {
+        paths.extend(version_dirs(&home().join("opt"),"blender","blender"));
+        paths.extend(version_dirs(Path::new("/opt"),"blender","blender"));
+        paths.extend([root.join("runtimes/blender/blender"),PathBuf::from("/snap/bin/blender")]);
+    }
     paths
 }
 fn python_paths(env:&Path)->Vec<PathBuf>{vec![env.join("bin/python"),env.join("Scripts/python.exe")]}
@@ -161,10 +206,8 @@ fn collect(root:&Path,overrides:&Overrides)->DependencyProfile{
         ("sycl","Intel oneAPI compiler","Optional Intel source builds",vec!["icpx"],vec!["--version"],Some("https://www.intel.com/content/www/us/en/developer/tools/oneapi/toolkits.html")),
     ]{entries.push(probe(item(id,name,"Compute backends",purpose,url),&names,&[],&args,overrides));}
 
-    let mut llama=local_exe(&root.join("llama.cpp/build/bin"),"llama-server");
-    llama.extend(local_exe(&root.join("runtimes/llama.cpp"),"llama-server"));
-    llama.extend(local_exe(&home().join("llama.cpp/build/bin"),"llama-server"));
-    entries.push(probe(item("llama","llama.cpp","AI engines","Local LLM/VLM server (planned inference integration)",Some("https://github.com/ggml-org/llama.cpp/releases")),&["llama-server"],&llama,&["--version"],overrides));
+    entries.push(probe(item("llama","llama.cpp","AI engines","Optional local LLM/VLM server",Some("https://github.com/ggml-org/llama.cpp/releases")),&["llama-server"],&llama_candidates(root),&["--version"],overrides));
+    entries.push(probe(item("ollama","Ollama","AI engines","Optional local LLM/VLM server",Some("https://ollama.com/download")),&["ollama"],&ollama_candidates(),&["--version"],overrides));
     let mut sd=vec![configured(root,&config,"sd_cli","stable-diffusion.cpp/build/bin/sd-cli")];
     sd.extend(local_exe(&root.join("stable-diffusion.cpp/build/bin"),"sd-cli"));
     sd.extend(local_exe(&root.join("runtimes/stable-diffusion.cpp"),"sd-cli"));
@@ -176,12 +219,9 @@ fn collect(root:&Path,overrides:&Overrides)->DependencyProfile{
     entries.push(inspect_python(item("paint","Paint3D environment","Python environments","Texture generation",Some("https://github.com/maikramer/AiGameKit")),&python_paths(&p.join(".venv")),&[],
         &["torch","torchvision","nvdiffrast","xatlas","pymeshlab","omegaconf","paint3d","aigamekit-shared"],overrides));
     entries.push(inspect_python(item("hub","Model Hub environment","Python environments","Hugging Face discovery and downloads",Some("https://huggingface.co/docs/huggingface_hub/installation")),&python_paths(&root.join("apps/studio/.model-hub-venv")),&["python3","python"],&["huggingface_hub"],overrides));
-    let mut blender=vec![home().join("opt/blender-4.5.17-linux-x64/blender")];
+    let mut blender=blender_candidates(root);
     let configured_blender=config["paths"]["blender"].as_str().unwrap_or("blender");
     if configured_blender!="blender"{blender.insert(0,configured(root,&config,"blender","blender"));}
-    if let Some(p)=env::var_os("ProgramFiles"){
-        blender.push(PathBuf::from(p).join("Blender Foundation/Blender 4.5/blender.exe"));
-    }
     entries.push(probe(item("blender","Blender","Asset processing","Mesh operations, glTF, rigging and baking",Some("https://www.blender.org/releases/4-5/")),&["blender"],&blender,&["--version"],overrides));
     entries.push(probe(item("dotnet",".NET SDK","Game interchange","Unreal interchange targets net10.0",Some("https://dotnet.microsoft.com/en-us/download/dotnet/10.0")),&["dotnet"],&[],&["--list-sdks"],overrides));
     entries.push(source_file(item("cue4parse","CUE4Parse project","Game interchange","Unreal interchange package reference; restore/build not checked",None),root.join("tools/unreal/UnrealInterchange.csproj")));
@@ -198,7 +238,7 @@ struct RuntimePaths { repository:String, paths:Overrides }
 fn override_path(app:&tauri::AppHandle)->Result<PathBuf,String>{
     Ok(app.path().app_config_dir().map_err(|e|e.to_string())?.join("runtime_paths.json"))
 }
-fn read_overrides(app:&tauri::AppHandle,root:&Path)->Result<Overrides,String>{
+pub(crate) fn read_overrides(app:&tauri::AppHandle,root:&Path)->Result<Overrides,String>{
     let path=override_path(app)?;
     match fs::read(path){
         Ok(b)=>{
@@ -210,6 +250,30 @@ fn read_overrides(app:&tauri::AppHandle,root:&Path)->Result<Overrides,String>{
         Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(Overrides::new()),
         Err(e)=>Err(e.to_string()),
     }
+}
+#[tauri::command]
+pub async fn browse_dependency(app:tauri::AppHandle,id:String)->Result<Option<String>,String>{
+    use tauri_plugin_dialog::DialogExt;
+    if !CONFIGURABLE.contains(&id.as_str()){return Err("Unsupported executable".into());}
+    tauri::async_runtime::spawn_blocking(move||{
+        let picker=app.dialog().file().set_title("Choose trusted installed executable");
+        #[cfg(windows)]
+        let picker=picker.add_filter("Executable",&["exe"]);
+        match picker.blocking_pick_file(){
+            Some(file)=>{
+                let path=file.into_path().map_err(|e|e.to_string())?;
+                if !path.is_absolute()||!path.is_file(){return Err("Choose an existing executable".into());}
+                if id=="blender" {
+                    let name=path.file_name().and_then(|p|p.to_str()).unwrap_or("");
+                    if !name.eq_ignore_ascii_case("blender")&&!name.eq_ignore_ascii_case("blender.exe"){
+                        return Err("Select the Blender executable (blender.exe on Windows), not a shortcut or folder.".into());
+                    }
+                }
+                Ok(Some(path.to_string_lossy().into_owned()))
+            }
+            None=>Ok(None)
+        }
+    }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
 pub fn configure_dependency(app:tauri::AppHandle,id:String,path:String)->Result<(),String>{
