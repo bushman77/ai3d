@@ -81,6 +81,12 @@ def nearby(index,pos,radius):
     return sorted((i for i in ids if distance(index["pages"][i],pos)<=radius),
                   key=lambda i:(distance(index["pages"][i],pos),i))
 
+def column_pages(index,xy):
+    """Conservative XY column query, independent of camera altitude."""
+    ids=set(index["broad"])
+    ids.update(index["bins"].get(f"{math.floor(xy[0]/BIN)},{math.floor(xy[1]/BIN)}",[]))
+    return sorted(i for i in ids if all(index["pages"][i]["lo"][k]<=xy[k]<=index["pages"][i]["hi"][k] for k in (0,1)))
+
 class LocalProbe:
     def __init__(self,spatial,scene,pages,terrain,masks):
         self.spatial=load(Path(spatial));self.scene=load(Path(scene));self.pages=pages;self.terrain=terrain;self.masks=masks
@@ -116,6 +122,12 @@ class LocalProbe:
                 label=m.get("label",i),block_landscape=bool(m.get("block_landscape")),placements=m["placements"],draw_triangles=m["draw_triangles"],
                 bounds_m=self.spatial["pages"][i],distance_m=distance(self.spatial["pages"][i],pos),
                 package=r.get("package"),actor=r.get("actor")))
+        column=[]
+        for i in column_pages(self.spatial,pos[:2]):
+            m=self.pages.index["pages"][i];r=self.by_page.get(i,{})
+            column.append(dict(id=i,label=m.get("label",i),candidate=bool(m.get("candidate")),
+                block_landscape=bool(m.get("block_landscape")),bounds_m=self.spatial["pages"][i],
+                package=r.get("package"),actor=r.get("actor"),facility_id=m.get("facility_id")))
         # Root-distance inventory is separate from mesh-bounds associations.
         # It can identify unpaged packages but cannot establish their overlap.
         roots=[]
@@ -126,13 +138,16 @@ class LocalProbe:
             roots.append(dict(actor=r["actor"],definition=r["definition"],position_m=r["position_m"],distance_xy_m=d,
                 primary_placements=sum(p["placements"] for p in deps if p["primary_candidate"]),
                 other_placements=sum(p["placements"] for p in deps if not p["primary_candidate"]),
-                packages=[dict(package=p["package"],roles=p["roles"],status=p["status"],placements=p["placements"],local_report_available=bool(p["local_file"])) for p in deps]))
+                packages=[dict(package=p["package"],roles=p["roles"],status=p["status"],placements=p["placements"],local_report_available=bool(p["local_file"]),
+                    primary_candidate=p["primary_candidate"],
+                    candidate_page_ids=[i for c in self.candidates if c["actor"]==r["actor"] and c["package"]==p["package"] for i in c["page_ids"]]) for p in deps]))
         roots.sort(key=lambda r:r["distance_xy_m"])
         return dict(schema="ai3d.local-world-probe.v1",position_m=pos,radius_m=radius,terrain=surface,
-                    tile=list(k),page_candidates=results,root_inventory=roots[:12],nearby_root_count=len(roots),
+                    tile=list(k),page_candidates=results,column_page_candidates=column,root_inventory=roots[:12],nearby_root_count=len(roots),
                     caveats=["Conservative page/instance bounds, not exact intersections or runtime activation.",
                     "Root inventory is proximity only; packages without pages may be missing, excluded or nonvisual.",
-                    "Native mask sample uses provisional orientation and threshold. No geometry modified."])
+                    "Column candidates are conservative page bounds at this XY, including deeper pages; not proof of triangle intersection.",
+                             "Native mask sample uses provisional orientation and threshold. No geometry modified."])
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("pages",type=Path);p.add_argument("output",type=Path)

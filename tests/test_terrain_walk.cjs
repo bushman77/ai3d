@@ -32,3 +32,12 @@ test("surface spawn chooses upper block terrain, not props or base terrain",()=>
  assert.equal(C.surfaceRay([base],[upper],[.25,.25],true).z,25);
  assert.equal(C.surfaceRay([base],[group(-200,"block landscape")],[.25,.25],false).z,-174);
 });
+
+test("column diagnostics distinguish masked base from deep resident geometry",()=>{
+ const base={axis:[0,1],xyz:new Float32Array([0,0,10,1,0,10,0,1,10,1,1,10]),minZ:10,maxZ:10,hiddenQuads:[1]};
+ const g={meshId:"m00001",pageId:"c0001p0001",collider:C.prepare({positions:[0,0,0,1,0,0,0,1,0],indices:[0,1,2]},[{position_m:[0,0,-180],scale:[1,1,1],rotation_xyzw:[0,0,0,1]}])};
+ const r=C.columnHits([base],[g],[.2,.2],true);
+ assert.equal(r.hit_count,2);assert.equal(r.hits[0].visible,false);
+ assert.equal(r.hits[1].z,-180);assert.equal(r.hits[1].page_id,"c0001p0001");
+ assert.equal(C.columnHits([base],[g],[4,4],true).hit_count,0);
+});

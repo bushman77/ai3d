@@ -503,6 +503,31 @@ const WalkCollision={
   const h=b||a;
   return h?{...h,z:top-h.t}:null;
  },
+ // Inspect each resident mesh instance independently from above its bounds.
+ // The highest hit per instance is retained; this is not an all-face ray trace.
+ columnHits(meshes,groups,xy,masked){
+  const hits=[];const all=()=>true;
+  for(const m of meshes){
+   const n=m.axis.length,p=m.xyz;
+   if(xy[0]<p[0]||xy[0]>p[(n-1)*3]||xy[1]<p[1]||xy[1]>p[(n-1)*n*3+1])continue;
+   const top=m.maxZ+(m.offset||0)+1,o=[...xy,top],max=m.maxZ-m.minZ+2;
+   const raw=this.terrainRay([m],o,[0,0,-1],max,false,all);
+   const visible=this.terrainRay([m],o,[0,0,-1],max,masked,all);
+   if(raw)hits.push({source:"base terrain",z:top-raw.t,visible:!!visible,normal:raw.n,tile:m.key||null});
+  }
+  for(const g of groups){
+   const m=g.collider;if(!m)continue;
+   for(let i=0;i<m.instances.length;i++){
+    const r=m.instances[i];
+    if(Math.abs(r.c[0]-xy[0])>r.radius||Math.abs(r.c[1]-xy[1])>r.radius)continue;
+    const top=r.c[2]+r.radius+1;
+    const hit=this.envRay([[m,r]],[...xy,top],[0,0,-1],2*r.radius+2,all);
+    if(hit)hits.push({source:hit.source,z:top-hit.t,visible:true,normal:hit.n,mesh_id:g.meshId||null,page_id:g.pageId||null,instance_index:i});
+   }
+  }
+  hits.sort((a,b)=>b.z-a.z);
+  return {hit_count:hits.length,hits:hits.slice(0,100),truncated:hits.length>100};
+ },
  terrainRay(meshes,o,d,max,masked,accept){
   let best=null;
   for(const m of meshes){
@@ -804,6 +829,8 @@ class Terrain3D {
   const resident=new Set(this.streamGroups.keys()),planned=new Set(this.worldPages&&this.el("autoStream").checked?this.streamPlan():[]);
   const candidateEnabled=this.el("streamCandidates").checked,auto=this.el("autoStream").checked,facility=this.el("facilitySelect").value;
   this.el("probeStatus").textContent="Inspecting "+pos.map(v=>v.toFixed(1)).join(", ");
+  const visibleGroups=this.el("environmentVisible").checked?(auto?[...this.streamGroups.values()].flatMap(e=>e.groups):this.environmentGroups):[];
+  const column=WalkCollision.columnHits(this.el("terrainVisible").checked?[...this.meshes.values()]:[],visibleGroups,pos.slice(0,2),this.el("visibility3d").checked);
   try{
    const d=await this.json("/local-probe?x="+pos[0]+"&y="+pos[1]+"&z="+pos[2]+"&radius="+radius);
    if(gen!==this.probeGeneration)return;
@@ -811,11 +838,19 @@ class Terrain3D {
      resident_page_ids:[...resident],planned_page_ids:[...planned],
      terrain_sample_axis:this.meshes.get(d.tile.join(","))?.axis||null,walking:!!this.walk};
    for(const p of d.page_candidates)p.viewer_status=!auto?"manual_mode_unknown":resident.has(p.id)?"resident":planned.has(p.id)?"planned_not_resident":(p.block_landscape?!this.el("streamLandscapes").checked:p.candidate&&!candidateEnabled)&&!facility?"candidate_disabled":"not_selected_by_stream_plan";
+   d.viewer_column=column;
+   const stateFor=p=>!auto?"manual_mode_unknown":resident.has(p.id)?"resident":planned.has(p.id)?"planned_not_resident":(p.block_landscape?!this.el("streamLandscapes").checked:p.candidate&&!candidateEnabled)&&!facility?"candidate_disabled":"not_selected_by_stream_plan";
+   for(const p of d.column_page_candidates||[])p.viewer_status=stateFor(p);
    this.lastProbe=d;
    const s=d.terrain,counts={};for(const p of d.page_candidates)counts[p.viewer_status]=(counts[p.viewer_status]||0)+1;
    this.el("probeStatus").textContent=d.page_candidates.length+" nearby pages · "+(counts.resident||0)+" resident · tile "+d.tile.join(",")+" · "+(s?"native Z "+s.elevation_m.toFixed(2)+" m":"no native tile");
    const lines=["Position: "+pos.map(v=>v.toFixed(2)).join(", ")+" m","Native sample: "+(s?JSON.stringify(s):"unavailable"),"Page states: "+JSON.stringify(counts),"","Nearby page bounds (conservative):"];
    for(const p of d.page_candidates)lines.push(p.viewer_status+" | "+p.label+" | "+p.placements+" placements | "+p.distance_m.toFixed(1)+" m | "+(p.package||"primary page"));
+   lines.push("","Vertical column: actual resident triangle hits (highest per instance):");
+   for(const hit of column.hits)lines.push(hit.z.toFixed(2)+" m | "+hit.source+(hit.visible?"":" | MASKED")+" | "+(hit.page_id||"")+" "+(hit.mesh_id||""));
+   if(!column.hit_count)lines.push("No resident triangle hit at this XY.");
+   lines.push("","Vertical column page bounds (including nonresident and deep pages):");
+   for(const p of d.column_page_candidates||[])lines.push(p.viewer_status+" | "+p.label+" | Z "+p.bounds_m.lo[2].toFixed(1)+" to "+p.bounds_m.hi[2].toFixed(1)+" | "+(p.package||"primary page"));
    lines.push("","Nearby block roots (proximity only):");
    for(const r of d.root_inventory){lines.push(r.definition+" · "+r.distance_xy_m.toFixed(1)+" m · "+r.primary_placements+" primary / "+r.other_placements+" other placements");for(const p of r.packages)if(p.placements||!p.local_report_available)lines.push("  "+p.roles.join(",")+" | "+p.status+" | "+p.placements+" | "+p.package);}
    lines.push("",...d.caveats);
@@ -880,6 +915,7 @@ class Terrain3D {
     const data=await this.json("/world-page?id="+encodeURIComponent(id));
     if(gen!==this.streamEpoch||this.lost||!this.el("autoStream").checked)return;
     const groups=this.uploadEnvironment(data,this.worldPages.pages[id]?.block_landscape?"block landscape":"mesh");
+    for(const g of groups)g.pageId=id;
     this.streamGroups.set(id,{groups,placements:data.placements.length});
     this.landscapeStatus(ids);this.draw();
    }catch(e){if(gen!==this.streamEpoch)return;failures++;this.el("streamStatus").textContent=String(e);}
@@ -1132,7 +1168,7 @@ class Terrain3D {
    gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(m.positions),gl.STATIC_DRAW);
    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(m.indices),gl.STATIC_DRAW);
    gl.bindBuffer(gl.ARRAY_BUFFER,instances);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(placements.flatMap(p=>[...p.position_m,...p.scale,...p.rotation_xyzw])),gl.STATIC_DRAW);
-   groups.push({vbo,ibo,instances,count:m.indices.length,placements:placements.length,color:m.color,collider:Object.assign(WalkCollision.prepare(m,placements),{source})});
+   groups.push({vbo,ibo,instances,meshId:m.id,count:m.indices.length,placements:placements.length,color:m.color,collider:Object.assign(WalkCollision.prepare(m,placements),{source})});
   }
   return groups;
  }
@@ -1243,7 +1279,19 @@ class Terrain3D {
     const o=document.createElement("option");o.value=r.id;o.textContent=r.label+" · "+r.position_m.map(v=>v.toFixed(0)).join(", ");select.append(o);
    }
    this.el("poiGo").disabled=!rows.length;
+   updateInspect();
    status.textContent=rows.length+" located candidates"+(rows.length>250?" · filter to narrow":"")+" · activation unverified";
+  };
+  const selected=()=>data.entries.find(p=>p.id===select.value);
+  const updateInspect=()=>{this.el("poiInspect").disabled=!selected()?.facility_id||!selected()?.page_ids?.length;};
+  select.onchange=updateInspect;
+  this.el("poiInspect").onclick=()=>{
+   const r=selected();if(!r?.facility_id||!r.page_ids?.length)return;
+   const f=this.el("facilitySelect");f.value=r.facility_id;
+   if(f.value!==r.facility_id)return;
+   this.el("facilityFocus").click();
+   this.center=r.position_m.slice();this.pan=[0,0];this.scheduleStream(true);this.draw();
+   status.textContent=r.label+" · isolated facility geometry · activation unverified";
   };
   filter.oninput=refresh;kind.onchange=refresh;
   this.el("poiGo").onclick=()=>{

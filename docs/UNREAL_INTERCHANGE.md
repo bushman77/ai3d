@@ -900,3 +900,7 @@ Run `python3 -m tools.unreal.resource_registration --resources RESOURCES017E.jso
 ## EQ-018A: layered terrain surface walking
 
 Walk on surface waits for the walking-focus stream selection, then casts a vertical ray from above the actual base and resident block landscape bounds. It selects the topmost actual triangle (rejects steep or absent surfaces) and ignores ordinary meshes for initial spawn. Landscape pages are classified as terrain colliders even if optional prop mesh collision is off. Respawn repeats the surface query for surface walks. Walk from pivot and ordinary gravity/step physics stay unchanged, preserving underground exploration. This does not resolve overlapping landscape ownership, missing geometry, or terrain pages omitted by budget.
+
+## EQ-018B: vertical missing-geometry probe and facility inspection
+
+The saved local probe now includes a full-height XY column of conservative indexed page bounds, including nonresident pages far below the current altitude, and actual highest triangle hits per resident mesh instance (up to 100 hits, with explicit truncation and mesh/page identities). Masked base terrain is reported separately. The POI facility selector offers an isolated geometry inspection at its recovered bounds center. Restart the viewer to load new server and client code; existing page and spatial indexes are unchanged. This is a diagnostic, not a claim that all underlying facility geometry or variants have been recovered.
