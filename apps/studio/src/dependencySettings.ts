@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { selectedInference } from "./inferenceSettings";
-type Package={name:string;version:string|null};
+type Package={name:string;version:string|null;installable?:boolean};
 type Entry={id:string;name:string;category:string;purpose:string;path:string|null;version:string|null;status:string;evidence:string;packages:Package[];official_source:string|null;configured_path?:string|null;configurable?:boolean};
 export type DependencyProfile={schema:string;repository:string;captured_at_unix_ms:number;entries:Entry[];warnings:string[];install_locations?:{default_root:string;component_dirs:Record<string,string>}};
 type Device={vendor:string;dedicated_bytes:number|null};
@@ -8,6 +8,8 @@ type Asset={name:string;url:string;bytes:number;digest:string|null;os:string;arc
 type Release={repo:string;tag:string;os:string;architecture:string;assets:Asset[];note:string;error?:string};
 type Scope="production"|"characters"|"architecture"|"worlds"|"llm"|"development";
 let profile:DependencyProfile|null=null, busy=false, error="", freshness="saved", rootKey="";
+let repairTarget="",repairNotice="",repairConfirm:{id:string;name:string;path:string}|null=null;
+const openEntries=new Set<string>();
 let scope:Scope="production", filter="all", release:Release|null=null, releaseId="", releaseBusy=false, releaseError="";
 const expanded=new Set<string>();
 const collapsed=new Set<string>();
@@ -17,7 +19,7 @@ export function getDependencyProfile(){return profile?{snapshot:profile,freshnes
 export async function openDependencies(repository:string,redraw:()=>void,force=false){
   if(busy)return;
   if(rootKey===repository&&profile&&!force)return;
-  if(rootKey!==repository){rootKey=repository;profile=null;release=null;}
+  if(rootKey!==repository){rootKey=repository;profile=null;release=null;repairConfirm=null;repairNotice="";openEntries.clear();}
   busy=true;error="";freshness="saved";redraw();
   try{
     if(!profile&&!force){try{profile=await invoke<DependencyProfile|null>("dependencies_cached");redraw();}catch{/* regenerate malformed or obsolete cache */}}
@@ -55,10 +57,42 @@ function installForm(id:string){
   const value=id==="default"?prefs?.default_root||"":prefs?.component_dirs?.[id]||"";
   return '<form class="hub-form dependency-config" data-install-location="'+esc(id)+'"><label>'+(id==="default"?"Default managed runtime directory":"Preferred installation directory (optional)")+'<input name="path" value="'+esc(value)+'" placeholder="'+esc(id==="default"?"Absolute directory":(prefs?.default_root||"Default managed runtime directory")+" / "+id)+'"></label><button type="button" data-install-browse="true" '+(busy?"disabled":"")+'>Browse folder…</button><button type="submit" '+(busy?"disabled":"")+'>Save location</button><small>'+(id==="default"?"Blank resets to the application data directory.":"Blank inherits the default location. Does not move an existing installation.")+'</small></form>';
 }
+function packageRow(d:Entry,p:Package){
+  return '<div class="setting-line"><span>'+esc(p.name)+'</span>'+
+    (p.version?'<span class="path">'+esc(p.version)+'</span>':p.installable&&d.path?
+      '<button type="button" data-package-install="'+esc(p.name)+'" data-package-env="'+esc(d.id)+'" '+(busy?"disabled":"")+'>'+(repairTarget===d.id+":"+p.name?"Installing…":"Install")+'</button>':
+      '<span class="muted" title="Requires dedicated setup or an environment not supported for wheel repair">Not found · manual setup</span>')+'</div>';
+}
+function repairPanel(){
+  if(!repairConfirm)return "";
+  const t=repairConfirm;
+  return '<section class="panel"><h2>Install '+esc(t.name)+'</h2><p>Install compatible PyPI wheels into this existing virtual environment:</p><p class="path">'+esc(t.path)+'</p><p class="muted">Studio will first resolve wheel compatibility, reject any plan that replaces existing distributions or adds GPU frameworks, then install hash-checked wheels. No administrator permissions or source builds.</p><div class="dependency-toolbar"><button data-action="confirm-package-install" '+(busy?"disabled":"")+'>Confirm install</button><button data-action="cancel-package-install" '+(busy?"disabled":"")+'>Cancel</button></div></section>';
+}
+export function requestPackageInstall(id:string,name:string,redraw:()=>void){
+  if(busy)return;
+  const d=profile?.entries.find(e=>e.id===id);
+  if(!d?.path||!d.packages.some(p=>p.name===name&&!p.version&&p.installable))return;
+  openEntries.add(id);repairConfirm={id,name,path:d.path};repairNotice="";error="";redraw();
+  document.querySelector<HTMLElement>('[data-action="confirm-package-install"]')?.scrollIntoView({block:"nearest"});
+}
+export function cancelPackageInstall(redraw:()=>void){if(!busy){repairConfirm=null;redraw();}}
+export async function confirmPackageInstall(repository:string,redraw:()=>void){
+  if(busy||!repairConfirm)return;
+  const t=repairConfirm;repairConfirm=null;repairTarget=t.id+":"+t.name;repairNotice="";error="";busy=true;redraw();
+  let problem="";
+  try{
+    const result=await invoke<{message:string;installed:string[]}>("install_python_package",{id:t.id,package:t.name,expectedPath:t.path});
+    repairNotice=result.message+(result.installed.length?" Added: "+result.installed.join(", ")+".":"");
+  }catch(e){problem=String(e);}
+  finally{busy=false;repairTarget="";}
+  await openDependencies(repository,redraw,true);
+  if(problem){error=problem+(error?" / Rescan: "+error:"");redraw();}
+}
+export function recordEntryToggle(id:string,open:boolean){if(open)openEntries.add(id);else openEntries.delete(id);}
 function entry(d:Entry,gpus:Device[],known:boolean){
   const r=relevance(d,gpus,known);
   const state=good(d.status)?"found":r.required?"dependency-warning":"muted";
-  return '<div class="dependency-entry"><div class="hub-row"><div><strong>'+esc(d.name)+'</strong><small>'+esc(r.label)+' · '+esc(d.purpose)+'</small>'+(d.version?'<small>Reported: '+esc(d.version)+'</small>':'')+'</div><span class="'+state+'">'+esc(d.status)+'</span></div><details class="hardware-details"><summary>Installation details'+(d.packages.length?' · '+d.packages.length+' packages':'')+'</summary><p class="path">'+esc(d.path||"No path detected")+'</p><p>'+esc(d.evidence)+'</p>'+d.packages.map(p=>'<div class="setting-line"><span>'+esc(p.name)+'</span><span class="'+(p.version?'path':'muted')+'">'+esc(p.version||"Not found")+'</span></div>').join("")+
+  return '<div class="dependency-entry"><div class="hub-row"><div><strong>'+esc(d.name)+'</strong><small>'+esc(r.label)+' · '+esc(d.purpose)+'</small>'+(d.version?'<small>Reported: '+esc(d.version)+'</small>':'')+'</div><span class="'+state+'">'+esc(d.status)+'</span></div><details class="hardware-details" data-dependency-entry="'+esc(d.id)+'" '+(openEntries.has(d.id)?"open":"")+'><summary>Installation details'+(d.packages.length?' · '+d.packages.length+' packages':'')+'</summary><p class="path">'+esc(d.path||"No path detected")+'</p><p>'+esc(d.evidence)+'</p>'+d.packages.map(p=>packageRow(d,p)).join("")+
     ((d.configurable||configurable.has(d.id))?'<form class="hub-form dependency-config" data-dependency-form="'+esc(d.id)+'"><label>Executable override (blank = automatic)<input name="path" value="'+esc(d.configured_path||"")+'" placeholder="Absolute executable path"></label><button type="button" data-dependency-browse="'+esc(d.id)+'" '+(busy?"disabled":"")+'>Browse…</button><button type="submit" '+(busy?"disabled":"")+'>Save and rescan</button><small>Trusted local executable only. Overrides configure discovery, not existing CLI pipeline execution.</small></form>':'')+
     ((d.configurable||configurable.has(d.id))?installForm(d.id):"")+
     (["llama","sd"].includes(d.id)?'<button data-dependency-release="'+esc(d.id)+'" '+(releaseBusy?"disabled":"")+'>Find prebuilt releases</button>':'')+
@@ -98,7 +132,8 @@ export function renderDependencies(compute=false,gpus:Device[]=[],known=false){
   const categories=[...new Set(visible.map(d=>d.category))];
   const review=entries.filter(d=>needsReview(d,gpus,known)).length;
   return '<div class="section-head"><h2>'+(compute?"Compute backends":"Installed software")+'</h2><button data-action="refresh-dependencies" '+(busy?"disabled":"")+'>'+(busy?"Scanning…":"Scan dependencies")+'</button></div><p class="muted">'+(compute?"Compiler and driver utility evidence only. No GPU execution tests.":"Build tools are optional unless building from source. Select a workflow to see relevant dependencies.")+'</p>'+
-    (busy?'<p role="status" class="notice">Inspecting installed runtimes and package metadata…</p>':'')+(error?'<p role="alert" class="notice error">'+esc(error)+'</p>':'')+
+    (busy?'<p role="status" class="notice">'+(repairTarget?"Checking and installing compatible wheels…":"Inspecting installed runtimes and package metadata…")+'</p>':'')+(error?'<p role="alert" class="notice error">'+esc(error)+'</p>':'')+
+    (!compute?repairPanel():"")+(repairNotice?'<p class="notice" role="status">'+esc(repairNotice)+'</p>':"")+
     (profile?'<p class="muted">'+(freshness==="current"?"Last scanned":"Saved inventory · not refreshed")+' · '+esc(new Date(profile.captured_at_unix_ms).toLocaleString())+'</p>':'')+
     (profile?.warnings||[]).map(w=>'<div class="notice">'+esc(w)+'</div>').join("")+
     (entries.length?'<div class="hardware-metrics"><div class="hardware-metric"><small>Entries</small><strong>'+entries.length+'</strong></div><div class="hardware-metric"><small>Detected · not functionally tested</small><strong>'+entries.filter(d=>good(d.status)).length+'</strong></div><div class="hardware-metric"><small>Workflow needs review</small><strong>'+review+'</strong></div></div>':'')+
