@@ -1,0 +1,66 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from ai3d import studio_model_hub as hub
+
+class ModelHubTests(unittest.TestCase):
+    def test_catalogue_does_not_modify_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"config").mkdir()
+            (root/"config/default.json").write_text(Path("config/default.json").read_text())
+            data = hub.inventory(root)
+            self.assertEqual(len(data["catalogue"]), 5)
+            self.assertFalse(hub.registry_path(root).exists())
+
+    def test_local_and_server_registration_and_role_assignment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            weight = root/"model.gguf"
+            weight.write_bytes(b"test")
+            m = hub.register(root, dict(name="Test", role="reasoning", source="local", path=str(weight)))
+            self.assertEqual(hub.assign(root, dict(role="reasoning", id=m["id"])), {"reasoning":m["id"]})
+            with self.assertRaises(ValueError):
+                hub.assign(root, dict(role="vision", id=m["id"]))
+            s = hub.register(root, dict(name="Vision", role="vision", source="server",
+                endpoint="http://127.0.0.1:8080/v1", model="test-vlm"))
+            hub.assign(root, dict(role="vision", id=s["id"]))
+            self.assertEqual(hub.read_registry(root)["assignments"]["vision"], s["id"])
+            self.assertNotIn("reasoning", hub.assign(root, dict(role="reasoning", id="")))
+            with self.assertRaises(ValueError):
+                hub.register(root, dict(name="Invalid",role="vision",source="server",
+                    endpoint="http://user:secret@localhost/v1",model="test"))
+
+    def test_download_pins_revision_and_checks_size(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); path=root/"cached.gguf"; path.write_bytes(b"abc")
+            rev="a"*40
+            info=SimpleNamespace(sha=rev,siblings=[SimpleNamespace(rfilename="model.gguf",size=3)])
+            req=dict(repo="owner/model",filename="model.gguf",revision=rev,bytes=3,confirmed=True)
+            from unittest.mock import Mock
+            api=Mock();api.model_info.return_value=info;fetch=Mock(return_value=str(path))
+            with patch.object(hub,"hub",return_value=(api,fetch)):
+                with self.assertRaises(ValueError):
+                    hub.download(root, dict(req,confirmed=False))
+                with self.assertRaises(ValueError):
+                    hub.download(root, dict(req,bytes=4))
+                m=hub.download(root,req)
+                self.assertEqual(m["revision"],rev)
+                self.assertEqual(fetch.call_args.kwargs["revision"],rev)
+                self.assertEqual(hub.download(root,req)["id"],m["id"])
+                self.assertEqual(fetch.call_count,1)
+                hub.declare(root,dict(id=m["id"],role="reasoning"))
+                hub.assign(root,dict(role="reasoning",id=m["id"]))
+                self.assertEqual(hub.read_registry(root)["assignments"]["reasoning"],m["id"])
+
+    def test_invalid_repository_and_path(self):
+        for repo in ("../model","https://huggingface.co/a/b","a/b/c"):
+            with self.assertRaises(ValueError):hub.repository(repo)
+        for path in ("../model.gguf","/model.gguf","a//b.gguf","script.py","a\\b.gguf"):
+            with self.assertRaises(ValueError):hub.filename(path)
+
+if __name__=="__main__":
+    unittest.main()
