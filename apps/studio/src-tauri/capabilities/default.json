@@ -1,0 +1,10 @@
+{
+  "identifier": "studio-main",
+  "description": "Local Studio main window",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default"
+  ]
+}
