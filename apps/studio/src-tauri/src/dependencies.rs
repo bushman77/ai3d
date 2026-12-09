@@ -113,12 +113,23 @@ fn resolve_executable(d:&mut Dependency,names:&[&str],paths:&[PathBuf],overrides
         else{d.status="Configured path missing".into();d.evidence="Configured executable unavailable; no silent fallback.".into();}
     }else{d.path=locate(names,paths);}
 }
+fn version_line(id:&str,output:&str)->Option<String>{
+    let mut lines=output.lines().map(str::trim);
+    let line=if id=="vulkan"{
+        lines.find(|l|l.starts_with("Vulkan Instance Version:"))
+    }else if id=="cuda"{
+        lines.find(|l|l.contains("release ")&&l.chars().any(|c|c.is_ascii_digit()))
+    }else{
+        lines.find(|l|l.chars().any(|c|c.is_ascii_digit())&&!l.starts_with("WARNING")&&!l.starts_with("Warning"))
+    };
+    line.map(|s|s.chars().take(250).collect())
+}
 fn probe(mut d:Dependency,names:&[&str],paths:&[PathBuf],args:&[&str],overrides:&Overrides)->Dependency{
     resolve_executable(&mut d,names,paths,overrides);
     if let Some(path)=&d.path {
         match run_probe(&d.id,path,args){
             Ok(v)=>{
-                d.version=v.lines().map(str::trim).find(|l|!l.is_empty()).map(|s|s.chars().take(250).collect());
+                d.version=version_line(&d.id,&v);
                 d.status=if d.version.is_some(){"Version detected"}else{"Present"}.into();
                 d.evidence="Command responded; functional and backend compatibility not tested.".into();
             }
@@ -421,6 +432,22 @@ pub fn save_install_location(app:tauri::AppHandle,id:String,path:String)->Result
     fs::write(&tmp,serde_json::to_vec_pretty(&locations).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
     fs::rename(tmp,dest).map_err(|e|e.to_string())
 }
+pub(crate) fn model_hub_python(app:&tauri::AppHandle,root:&Path)->Result<String,String>{
+    let overrides=read_overrides(app,root)?;
+    for id in ["hub","python"]{
+        if let Some(p)=overrides.get(id){
+            if valid_executable(id,Path::new(p)){return Ok(p.clone());}
+            return Err(format!("Configured {id} interpreter is missing. Correct its path in Dependencies."));
+        }
+    }
+    let mut candidates=python_paths(&root.join("apps/studio/.model-hub-venv"));
+    #[cfg(windows)] {
+        if let Some(base)=env::var_os("LOCALAPPDATA"){
+            candidates.extend(version_dirs(&PathBuf::from(base).join("Programs/Python"),"python","python.exe"));
+        }
+    }
+    locate(&["python3","python"],&candidates).ok_or("Python not detected. Configure an installed interpreter in Settings / Dependencies.".into())
+}
 fn cache_path(app:&tauri::AppHandle)->Result<PathBuf,String>{
     Ok(app.path().app_config_dir().map_err(|e|e.to_string())?.join("dependencies.json"))
 }
@@ -462,10 +489,9 @@ pub async fn dependencies_snapshot(app:tauri::AppHandle)->Result<DependencyProfi
 #[tauri::command]
 pub async fn runtime_releases(app:tauri::AppHandle,id:String)->Result<Value,String>{
     if !["llama","sd"].contains(&id.as_str()){return Err("Unsupported release provider".into());}
-    let root=checked_root(&load_settings(app)?.repository)?;
+    let root=checked_root(&load_settings(app.clone())?.repository)?;
     tauri::async_runtime::spawn_blocking(move||{
-        let python=locate(&["python3","python"],&python_paths(&root.join("apps/studio/.model-hub-venv")))
-            .ok_or("Python not detected")?;
+        let python=model_hub_python(&app,&root)?;
         let script=root.join("ai3d/studio_runtime_releases.py");
         let script=script.to_str().ok_or("Invalid helper path")?;
         let result=run(&python,&["-I",script,&id],25)?;
@@ -488,6 +514,12 @@ mod tests{
         assert_eq!(npm_node_cli(&cli),Some((base.join("node.exe"),cli)));
         assert!(!valid_executable("npm",&base.join("npm")));
         fs::remove_dir_all(base).unwrap();
+    }
+    #[test] fn version_parser_skips_vulkan_banner(){
+        let text="==========\nVULKANINFO\n==========\nVulkan Instance Version: 1.4.321\n";
+        assert_eq!(version_line("vulkan",text).as_deref(),Some("Vulkan Instance Version: 1.4.321"));
+        assert_eq!(version_line("vulkan","====\nVULKANINFO"),None);
+        assert_eq!(version_line("cuda","nvcc: NVIDIA compiler\nCuda compilation tools, release 13.0, V13.0.1").as_deref(),Some("Cuda compilation tools, release 13.0, V13.0.1"));
     }
     #[test] fn rejects_relative_install_destination(){
         assert!(!valid_destination("relative/path"));
