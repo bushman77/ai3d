@@ -407,3 +407,42 @@ Test Node/npm discovery on a native Windows machine with Node in Program
 Files and with a custom install; test Rust/Cargo manual paths; verify the
 saved directory preferences survive app restart. The Windows-only npm
 layout regression test is exercised by native Windows CI.
+
+## UI-006D — Windows feedback and independent compute probes
+
+Settings displays ordinary Windows drive and UNC paths rather than Rust's
+canonical extended-length prefix. Internal checked_root continues to
+canonicalize before filesystem access. Model Hub checks for the actual
+helper script and invokes it directly with isolated Python and the
+workspace as working directory; the dedicated Model Hub executable
+override and environment take precedence over system Python. A missing
+helper is reported explicitly. Settings / General / Use bundled workspace
+switches to an installer-owned workspace without deleting or moving the
+old checkout. The installer must contain pipeline-payload resources;
+managed workspace source upgrades remain a separate milestone.
+
+The Vulkan utility version parser now reads Vulkan Instance Version
+instead of banner separators; nvcc reads its release line.
+Settings / Compute backends / Test runtime availability separately probes:
+- Vulkan loader and instance creation, physical device names and types.
+- CUDA driver library initialization and device enumeration.
+- HIP runtime library initialization and device enumeration, including
+  known HIP_PATH, SDK and standard loader locations.
+- SYCL device list using sycl-ls if available.
+- Actual detected/configured llama-server --list-devices output.
+- Native CPU process availability, not instruction-set compatibility.
+
+Vulkan, CUDA and HIP native calls run in isolated child processes;
+a driver crash or timeout is reported rather than a successful probe.
+A missing compiler is not a runtime failure. System HIP discovery may
+miss private runtime libraries inside a particular prebuilt package;
+the llama.cpp package probe checks that executable's device list
+separately. No compute kernel, model loading or inference is tested.
+The shared utility runner retains stdout, not stderr; some package
+diagnostics may be absent. SYCL without sycl-ls remains untested.
+
+Run tests on both operating systems, then verify the installed Windows
+package on a clean workspace. Test Model Hub inventory and Vulkan/HIP
+enumeration on the AMD machine, and CUDA/Vulkan enumeration on NVIDIA.
+Model Hub discovery/download still needs Python and huggingface_hub;
+automatic dependency provisioning and actual inference jobs remain pending.
