@@ -165,3 +165,24 @@ verify persistence. Windows detection has not been native-tested.
 Next: capability execution probes, a per-model hardware compatibility
 estimator and hardware-aware Hugging Face recommendations. These are not
 yet implemented; UI-003 does not infer model fit from a file size alone.
+
+### UI-003I — Shared machine profile
+
+Hardware discovery now runs once at Studio startup, independently of project
+discovery, and refreshes on request. The last detected profile is stored in
+Tauri's per-user app configuration directory as hardware.json, alongside
+settings.json, not in the AI3D repository. It contains a schema identifier,
+capture timestamp, GPUs, driver evidence, CPU, RAM, drives and mounted-volume
+capacity. A saved snapshot is labeled as such until refreshed. Free memory
+and storage figures are measurements at detection time, not live guarantees.
+
+All detected GPUs appear within one Graphics adapters panel, with one entry
+per device using the same fields. Device identifiers and vendor-specific probe
+evidence are under expandable diagnostics. Hardware settings and future
+Model Hub consumers can use the shared client getHardwareProfile accessor;
+the backend exposes hardware_cached and hardware_snapshot. Model ranking
+and job scheduling are not connected to this profile yet.
+
+Refresh the hardware page and restart Studio to verify the timestamp,
+device list and cache persistence. The cache stays local; no telemetry upload
+is added. Windows native testing remains necessary.
