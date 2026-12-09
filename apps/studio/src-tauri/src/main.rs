@@ -127,7 +127,7 @@ fn discover(root: &Path) -> (Vec<Project>, Vec<String>) {
         if path.join("modules").is_dir() { add_project(&mut projects, &path, "Architecture", "Module kit", "manifest.json"); }
     }
     for (folder, evidence, detail) in [("buildings", "building.glb", "Building"),
-        ("families", "family.json", "Building family"), ("settlements", "settlement.blend", "Settlement scene"),
+        ("families", "family.json", "Building family"), ("settlements", "layout.json", "Settlement layout"),
         ("game_packs", "pack.json", "Game asset pack")] {
         for path in folders(&arch.join(folder), &mut warnings) {
             add_project(&mut projects, &path, "Architecture", detail, evidence);
