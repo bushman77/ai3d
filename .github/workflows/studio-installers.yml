@@ -1,0 +1,34 @@
+name: AI3D Studio installers
+on:
+  push:
+    branches:
+      - 'studio-build/windows/**'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Set up Rust MSVC
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+          rustup default stable-x86_64-pc-windows-msvc
+      - name: Test packaging helpers
+        run: python -m unittest discover -s tests -p "test_studio*.py" -v
+      - name: Build native Windows NSIS installer
+        run: python scripts/ai3d-build.py native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai3d-studio-windows-x64-${{ github.sha }}
+          path: dist/studio/${{ github.sha }}/local-windows/
+          if-no-files-found: error
+          retention-days: 14
