@@ -142,3 +142,8 @@ dt{color:#9caec4}dd{margin:0;overflow-wrap:anywhere}
 .hardware-details{margin:12px 0 4px;color:var(--muted);font-size:12px}
 .hardware-details>summary{cursor:pointer;padding:8px 0;color:var(--accent)}
 .graphics-panel>.hardware-details{border-top:1px solid var(--line);padding-top:10px}
+
+.dependency-entry+.dependency-entry{border-top:1px solid var(--line)}
+.dependency-entry .hub-row{border-bottom:0;padding-bottom:4px}
+.dependency-entry .hardware-details{margin:0 0 12px}
+.dependency-url{user-select:text;overflow-wrap:anywhere;color:var(--accent)}
