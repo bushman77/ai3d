@@ -266,6 +266,21 @@ pub async fn dependencies_snapshot(app:tauri::AppHandle)->Result<DependencyProfi
         Ok(profile)
     }).await.map_err(|e|e.to_string())?
 }
+// Read only official release metadata through a fixed Python helper.
+// The executable override for Model Hub is intentionally not used here.
+#[tauri::command]
+pub async fn runtime_releases(app:tauri::AppHandle,id:String)->Result<Value,String>{
+    if !["llama","sd"].contains(&id.as_str()){return Err("Unsupported release provider".into());}
+    let root=checked_root(&load_settings(app)?.repository)?;
+    tauri::async_runtime::spawn_blocking(move||{
+        let python=locate(&["python3","python"],&python_paths(&root.join("apps/studio/.model-hub-venv")))
+            .ok_or("Python not detected")?;
+        let script=root.join("ai3d/studio_runtime_releases.py");
+        let script=script.to_str().ok_or("Invalid helper path")?;
+        let result=run(&python,&["-I",script,&id],25)?;
+        serde_json::from_str(&result).map_err(|e|format!("Release metadata: {e}"))
+    }).await.map_err(|e|e.to_string())?
+}
 #[cfg(test)]
 mod tests{
     use super::*;
