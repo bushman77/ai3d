@@ -179,3 +179,25 @@ test("clipping sliders preserve a valid perspective interval",()=>{
  assert.equal(camera.clipRange(1,1),null);
  assert.equal(camera.clipRange(0,500),null);
 });
+
+test("destination directory includes nested facilities and refreshes stale POI page lists",()=>{
+ const index={facilities:[{id:"old",label:"Station 1",page_ids:["a","b"],root_position_m:[0,0,0]},{id:"new",label:"Nested Geological 071",page_ids:["c"],root_position_m:[10,0,-5]},{id:"missing",label:"Dungeon 2",page_ids:[],root_position_m:[20,0,0]}]};
+ const rows=stream.destinations(index,[{id:"poi1",category:"facility",facility_id:"old",position_m:[1,2,3],page_ids:["a"]},{id:"resource",category:"resource_point",position_m:[3,4,5]}]);
+ assert.equal(rows.length,4);
+ assert.deepEqual(Array.from(rows[0].page_ids),["a","b"]);
+ assert.deepEqual(Array.from(rows[0].position_m),[1,2,3]);
+ assert.equal(rows.find(r=>r.facility_id==="new").page_ids[0],"c");
+ assert.equal(rows.find(r=>r.facility_id==="missing").page_ids.length,0);
+});
+test("automatic nearby interiors use real 3D regions and reject overlapping candidates",()=>{
+ const index={facilities:[{id:"a",nested_interior:true,page_ids:["a1"]},{id:"b",nested_interior:true,page_ids:["b1"]},{id:"old",page_ids:["a1"]}]};
+ const box=(x,z)=>({lo:[x,0,z],hi:[x+2,2,z+2]});
+ const spatial={facility_pages:{a1:{...box(0,-50),regions:[box(0,-50)]},b1:box(100,-50)}};
+ assert.equal(stream.nearbyNested(index,spatial,[1,1,0]).facility,null);
+ assert.equal(stream.nearbyNested(index,spatial,[1,1,-49]).facility.id,"a");
+ assert.equal(stream.nearbyNested(index,spatial,[25,1,-49]).facility,null);
+ assert.equal(stream.nearbyNested(index,spatial,[25,1,-49],"a").facility.id,"a");
+ assert.equal(stream.nearbyNested(index,spatial,[40,1,-49],"a").facility,null);
+ spatial.facility_pages.b1=box(0,-50);
+ assert.equal(stream.nearbyNested(index,spatial,[1,1,-49],"a").facility,null);
+});
