@@ -83,7 +83,7 @@ fn positive(n: u64) -> Option<u64> { (n > 0).then_some(n) }
 
 // Fixed program/arguments only. Bound duration and retained output; drain excess
 // output to avoid filling the child pipe. No shell interpolation of user input.
-fn run(program: &str, args: &[&str], seconds: u64) -> Result<String, String> {
+pub(crate) fn run(program: &str, args: &[&str], seconds: u64) -> Result<String, String> {
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)] {
