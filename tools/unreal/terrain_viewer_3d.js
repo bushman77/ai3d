@@ -375,7 +375,7 @@ const TerrainStream={
  },
  // Candidate detail has its own pool, and is selected horizontally so a
  // deep interior is not excluded just because the player is on the surface.
- candidateSelection(index,spatial,focus,radius){
+ candidateSelection(index,spatial,focus,radius,pool="facility"){
   if(!spatial)return {selected:[],nearby:0,groups:0,completeGroups:0};
   const groups=new Map();
   const xy=id=>Math.hypot(...focus.slice(0,2).map((v,i)=>Math.max(spatial.pages[id].lo[i]-v,0,v-spatial.pages[id].hi[i])));
@@ -384,6 +384,7 @@ const TerrainStream={
   // are deliberately absent from the spatial index.
   for(const id of Object.keys(spatial.pages)){
    const p=index.pages[id];if(!p?.candidate||p.block_landscape)continue;
+   if(pool==="facility"?p.supplemental:!p.supplemental||p.supplemental_kind!==pool)continue;
    const key=p.facility_id?"facility:"+p.facility_id:"page:"+id;
    if(!groups.has(key))groups.set(key,[]);
    groups.get(key).push(id);
@@ -391,7 +392,8 @@ const TerrainStream={
   const near=[...groups.entries()].map(([key,ids])=>({key,ids,distance:Math.min(...ids.map(xy)),vertical:Math.min(...ids.map(z))}))
    .filter(g=>g.distance<=radius).sort((a,b)=>a.distance-b.distance||a.vertical-b.vertical||a.key.localeCompare(b.key));
   const selected=[];let triangles=0,placements=0,meshes=0,completeGroups=0;
-  const fits=(n,t,p,m)=>selected.length+n<=12&&triangles+t<=12000000&&placements+p<=30000&&meshes+m<=384;
+  const limits=pool==="vegetation"?[8,6000000,20000,128]:pool==="assembly"?[8,8000000,20000,256]:[12,12000000,30000,384];
+  const fits=(n,t,p,m)=>selected.length+n<=limits[0]&&triangles+t<=limits[1]&&placements+p<=limits[2]&&meshes+m<=limits[3];
   const add=id=>{const p=index.pages[id];selected.push(id);triangles+=p.draw_triangles;placements+=p.placements;meshes+=p.meshes;};
   for(const g of near){
    g.ids.sort((a,b)=>xy(a)-xy(b)||z(a)-z(b)||a.localeCompare(b));
@@ -867,7 +869,7 @@ class Terrain3D {
    const d=await this.json("/local-probe?x="+pos[0]+"&y="+pos[1]+"&z="+pos[2]+"&radius="+radius);
    if(gen!==this.probeGeneration)return;
    d.viewer={auto_stream:auto,candidate_enabled:candidateEnabled,block_landscape_enabled:this.el("streamLandscapes").checked,block_landscape_nearby_pages:this.landscapeSelection?.nearby||0,environment_visible:this.el("environmentVisible").checked,facility,visibility_enabled:this.el("visibility3d").checked,
-     resident_page_ids:[...resident],planned_page_ids:[...planned],candidate_selection:this.candidateSelection||null,
+     resident_page_ids:[...resident],planned_page_ids:[...planned],candidate_selection:this.candidateSelection||null,supplemental_selections:this.supplementalSelections||[],
      terrain_sample_axis:this.meshes.get(d.tile.join(","))?.axis||null,walking:!!this.walk};
    for(const p of d.page_candidates)p.viewer_status=!auto?"manual_mode_unknown":resident.has(p.id)?"resident":planned.has(p.id)?"planned_not_resident":(p.block_landscape?!this.el("streamLandscapes").checked:p.candidate&&!candidateEnabled)&&!facility?"candidate_disabled":"not_selected_by_stream_plan";
    d.viewer_column=column;
@@ -906,7 +908,7 @@ class Terrain3D {
  }
  streamPlan(){
   const facility=this.worldPages.facilities?.find(g=>g.id===this.el("facilitySelect").value);
-  if(facility){this.landscapeSelection={selected:[],nearby:0};this.candidateSelection=null;return TerrainStream.budget(this.worldPages,facility.page_ids);}
+  if(facility){this.landscapeSelection={selected:[],nearby:0};this.candidateSelection=null;this.supplementalSelections=[];return TerrainStream.budget(this.worldPages,facility.page_ids);}
   const camera=this.camera(),ray=TerrainCamera.ray([0,0],camera);
   // Center of view at pivot elevation, falling back to the view plane near horizon.
   let focus=ray.origin;
@@ -919,13 +921,14 @@ class Terrain3D {
   const radius=Math.min(2000,Math.max(256,span*.65));
   const separateCandidates=!!this.spatial&&span<=this.tileSize*5&&this.el("streamCandidates").checked;
   this.candidateSelection=separateCandidates?TerrainStream.candidateSelection(this.worldPages,this.spatial,focus,radius):null;
+  this.supplementalSelections=separateCandidates?["assembly","vegetation"].map(k=>TerrainStream.candidateSelection(this.worldPages,this.spatial,focus,radius,k)):[];
   const sharedCandidates=this.el("streamCandidates").checked&&!separateCandidates;
   const ordinary=this.spatial&&this.el("spatialStream").checked&&span<=this.tileSize*5?
    TerrainStream.spatialPlan(this.worldPages,this.spatial,focus,radius,sharedCandidates):
    TerrainStream.plan(this.worldPages,focus,span,this.tileSize,sharedCandidates);
   this.landscapeSelection=this.el("streamLandscapes").checked&&span<=this.tileSize*5?
    TerrainStream.landscapeSelection(this.worldPages,this.spatial,focus,radius):{selected:[],nearby:0};
-  return [...this.landscapeSelection.selected,...(this.candidateSelection?.selected||[]),...ordinary];
+  return [...this.landscapeSelection.selected,...(this.candidateSelection?.selected||[]),...ordinary,...this.supplementalSelections.flatMap(c=>c.selected)];
  }
  scheduleStream(force=false){
   if(!this.worldPages||this.lost||!this.el("autoStream").checked)return;
@@ -966,6 +969,7 @@ class Terrain3D {
   this.el("candidateStatus").textContent=!this.el("streamCandidates").checked?"Facility/underground candidates off":c?
    "Facility/underground pages: "+residentCandidates+"/"+c.selected.length+" resident · "+(c.nearby-c.selected.length)+" nearby omitted by budget · "+c.completeGroups+"/"+c.groups+" groups fully selected":
    "Facility/underground detail: zoom closer for independent streaming";
+  this.el("supplementalStatus").textContent=(this.supplementalSelections||[]).map((v,i)=>(i?"Vegetation":"Additional assemblies")+": "+v.selected.filter(id=>this.streamGroups.has(id)).length+"/"+v.selected.length+" resident · "+(v.nearby-v.selected.length)+" omitted by budget").join(" | ");
   const selected=ids.filter(id=>this.worldPages.pages[id]?.block_landscape);
   const resident=selected.filter(id=>this.streamGroups.has(id));
   const nearby=this.landscapeSelection?.nearby||0,omitted=Math.max(0,nearby-selected.length);

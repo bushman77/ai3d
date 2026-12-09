@@ -46,3 +46,12 @@ test("candidate pool reports budget omissions instead of hiding them",()=>{
  const r=stream.candidateSelection({pages},spatial,[5,5,0],50);
  assert.equal(r.nearby,15);assert.equal(r.selected.length,12);assert.equal(r.completeGroups,12);
 });
+
+test("supplemental assembly and vegetation pools cannot consume facility slots",()=>{
+ const meta=(extra={})=>({candidate:true,draw_triangles:100,placements:10,meshes:1,...extra});
+ const index={pages:{f:meta(),a:meta({supplemental:true,supplemental_kind:"assembly"}),v:meta({supplemental:true,supplemental_kind:"vegetation"})}};
+ const spatial={pages:Object.fromEntries(Object.keys(index.pages).map(id=>[id,{lo:[0,0,-500],hi:[10,10,-400]}]))};
+ assert.deepEqual(Array.from(stream.candidateSelection(index,spatial,[5,5,0],50).selected),["f"]);
+ assert.deepEqual(Array.from(stream.candidateSelection(index,spatial,[5,5,0],50,"assembly").selected),["a"]);
+ assert.deepEqual(Array.from(stream.candidateSelection(index,spatial,[5,5,0],50,"vegetation").selected),["v"]);
+});
