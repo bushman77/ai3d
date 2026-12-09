@@ -743,6 +743,13 @@ class Terrain3D {
   this.el("streamBlockedStations").onchange=()=>{this.scheduleStream(true);this.draw();};
   this.el("streamLandscapes").onchange=()=>{this.scheduleStream(true);this.draw();};
   this.el("probeLocal").onclick=()=>this.probeLocal();
+  this.el("probeFloor").onclick=()=>this.probeLocal(true);
+  this.el("probeFloorView").onclick=()=>{
+   const audit=this.lastProbe?.facility_floor_audit,hit=audit?.floor_candidates?.[0];
+   if(!hit||audit.facility_id!==this.el("facilitySelect").value)return;
+   this.exitWalk();this.setFreeLook(true);this.center=[audit.position_m[0],audit.position_m[1],hit.z_m+1.7];this.pan=[0,0];
+   this.scheduleStream(true);this.draw();this.el("probeStatus").textContent="Viewing floor candidate (not verified walkable): "+hit.page_id;
+  };
   this.el("spatialStream").onchange=()=>this.scheduleStream(true);
   this.el("probeSave").onclick=()=>{if(!this.lastProbe)return;const url=URL.createObjectURL(new Blob([JSON.stringify(this.lastProbe,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="ai3d-local-probe.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
   document.addEventListener("keydown",e=>{if(e.code==="KeyP"&&!e.repeat&&this.walk&&document.pointerLockElement===this.cv){e.preventDefault();this.probeLocal();}});
@@ -967,8 +974,10 @@ class Terrain3D {
   // Stop and report a runaway fall, without masking the opening.
   if(p[2]<Math.min(-1500,w.spawn[2]-500)){w.fell=true;w.falls++;}
  }
- async probeLocal(){
+ async probeLocal(floorAudit=false){
   if(!this.info.local_probe)return;
+  if(floorAudit&&!this.el("facilitySelect").value){this.el("probeStatus").textContent="Select an isolated facility first.";return;}
+  this.el("probeFloorView").disabled=true;
   let pos=this.walk?this.walk.feet.slice():this.center.slice();
   if(!this.walk&&!this.freeLook){const ray=TerrainCamera.ray([0,0],this.camera());if(Math.abs(ray.direction[2])>.05)pos=TerrainCamera.point(ray,(this.center[2]-ray.origin[2])/ray.direction[2]);}
   const radius=this.el("probeRadius").valueAsNumber;
@@ -977,17 +986,21 @@ class Terrain3D {
   const resident=new Set(this.streamGroups.keys()),planned=new Set(this.worldPages&&this.el("autoStream").checked?this.streamPlan():[]);
   const candidateEnabled=this.el("streamCandidates").checked,auto=this.el("autoStream").checked,facility=this.el("facilitySelect").value;
   const facilitySelection=auto&&facility?this.facilitySelection||null:null;
-  this.el("probeStatus").textContent="Inspecting "+pos.map(v=>v.toFixed(1)).join(", ");
+  this.el("probeStatus").textContent=(floorAudit?"Auditing all facility geometry at ":"Inspecting ")+pos.map(v=>v.toFixed(1)).join(", ");
   const visibleGroups=this.el("environmentVisible").checked?(auto?[...this.streamGroups.values()].flatMap(e=>e.groups):this.environmentGroups):[];
   const column=WalkCollision.columnHits(this.el("terrainVisible").checked?[...this.meshes.values()]:[],visibleGroups.filter(g=>this.meshGroupVisible(g)),pos.slice(0,2),this.el("visibility3d").checked);
   try{
-   const d=await this.json("/local-probe?x="+pos[0]+"&y="+pos[1]+"&z="+pos[2]+"&radius="+radius+(facility?"&facility="+encodeURIComponent(facility):""));
+   const d=await this.json("/local-probe?x="+pos[0]+"&y="+pos[1]+"&z="+pos[2]+"&radius="+radius+(facility?"&facility="+encodeURIComponent(facility):"")+(floorAudit?"&floor=1":""));
    if(gen!==this.probeGeneration)return;
    d.viewer={auto_stream:auto,candidate_enabled:candidateEnabled,block_landscape_enabled:this.el("streamLandscapes").checked,block_landscape_nearby_pages:this.landscapeSelection?.nearby||0,environment_visible:this.el("environmentVisible").checked,facility,visibility_enabled:this.el("visibility3d").checked,
      resident_page_ids:[...resident],planned_page_ids:[...planned],facility_selection:facilitySelection,candidate_selection:this.candidateSelection||null,supplemental_selections:this.supplementalSelections||[],
      terrain_sample_axis:this.meshes.get(d.tile.join(","))?.axis||null,walking:!!this.walk};
    for(const p of d.page_candidates)p.viewer_status=!auto?"manual_mode_unknown":resident.has(p.id)?"resident":planned.has(p.id)?"planned_not_resident":(p.block_landscape?!this.el("streamLandscapes").checked:p.candidate&&!candidateEnabled)&&!facility?"candidate_disabled":"not_selected_by_stream_plan";
    d.viewer_column=column;
+   if(d.facility_floor_audit){
+    const a=d.facility_floor_audit;
+    for(const h of [...a.hits,...a.floor_candidates]){h.viewer_status=resident.has(h.page_id)?"resident":planned.has(h.page_id)?"planned_not_resident":"not_selected_by_stream_plan";h.mesh_group_hidden=this.hiddenMeshGroups.has(h.page_id+"/"+h.mesh_id);}
+   }
    d.viewer.hidden_mesh_groups=[...this.hiddenMeshGroups];
    d.viewer.blocked_station_variants_enabled=this.el("streamBlockedStations").checked;
    const select=this.el("probeMeshSelect");select.replaceChildren();const seen=new Set();
@@ -1006,6 +1019,7 @@ class Terrain3D {
     for(const ex of d.isolated_facility.duplicate_examples)for(const r of ex.references)r.viewer_status=stateFor({id:r.page_id});
    }
    this.lastProbe=d;
+   this.el("probeFloorView").disabled=!d.facility_floor_audit?.floor_candidates?.length;
    const s=d.terrain,counts={};for(const p of d.page_candidates)counts[p.viewer_status]=(counts[p.viewer_status]||0)+1;
    this.el("probeStatus").textContent=d.page_candidates.length+" nearby pages · "+(counts.resident||0)+" resident · tile "+d.tile.join(",")+" · "+(s?"native Z "+s.elevation_m.toFixed(2)+" m":"no native tile");
    const lines=["Position: "+pos.map(v=>v.toFixed(2)).join(", ")+" m","Native sample: "+(s?JSON.stringify(s):"unavailable"),"Page states: "+JSON.stringify(counts),"","Nearby page bounds (conservative):"];
@@ -1031,6 +1045,13 @@ class Terrain3D {
     lines.push("Nearest exact duplicate examples:");
     for(const e of f.duplicate_examples)lines.push(e.occurrences+" copies | "+e.mesh_reference+" | "+e.distance_to_pivot_m.toFixed(2)+" m | "+e.references.map(r=>r.page_id+" "+r.viewer_status).join(", "));
     lines.push(f.caveat);
+   }
+   if(d.facility_floor_audit){
+    const a=d.facility_floor_audit;
+    lines.push("","FULL FACILITY FLOOR AUDIT (independent of streaming)",a.pages_examined+" pages · "+a.placements_examined+" placements · "+a.triangle_hit_count+" downward triangle hits · "+a.floor_candidate_count+" slope candidates",a.caveat);
+    for(const h of a.floor_candidates)lines.push(h.z_m.toFixed(3)+" m | "+h.distance_m.toFixed(3)+" m below | normal Z "+h.normal_z.toFixed(3)+" | "+h.viewer_status+(h.mesh_group_hidden?" | HIDDEN":"")+" | "+h.page_id+" | "+h.mesh_reference);
+    if(!a.floor_candidate_count)lines.push("No floor-slope triangle at this exact XY in the selected facility library.");
+    this.el("probeStatus").textContent=a.pages_examined+" pages audited · "+a.floor_candidate_count+" floor candidates · "+(a.floor_candidates[0]?a.floor_candidates[0].distance_m.toFixed(2)+" m to nearest":"none below");
    }
    lines.push("","Nearby block roots (proximity only):");
    for(const r of d.root_inventory){lines.push(r.definition+" · "+r.distance_xy_m.toFixed(1)+" m · "+r.primary_placements+" primary / "+r.other_placements+" other placements");for(const p of r.packages)if(p.placements||!p.local_report_available)lines.push("  "+p.roles.join(",")+" | "+p.status+" | "+p.placements+" | "+p.package);}
