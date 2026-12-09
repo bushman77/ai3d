@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
+import { openDependencies } from "./dependencySettings";
 import { openModelHub, renderModelHub, handleHubClick, handleHubChange, handleHubForm } from "./modelHub";
 import { type Performance, defaultPerformance, initializeHardware, openSystemSettings, refreshHardware, selectSettingsSection, renderSystemSettings, parsePerformance } from "./systemSettings";
 
@@ -7,10 +8,10 @@ type Settings = { repository: string; last_project: string | null; performance: 
 type Project = { name: string; kind: string; detail: string; path: string; evidence: string; modified: number };
 type Runtime = { name: string; location: string | null; detail: string };
 type Inventory = { projects: Project[]; runtimes: Runtime[]; warnings: string[] };
-type Page = "Home" | "Projects" | "Characters" | "Architecture" | "Worlds" | "Asset library" | "Exports" | "Model Hub" | "Job manager" | "Runtime manager" | "Settings";
+type Page = "Home" | "Projects" | "Characters" | "Architecture" | "Worlds" | "Asset library" | "Exports" | "Model Hub" | "Job manager" | "Settings";
 const navigation: [Page,string][] = [
   ["Home","⌂"],["Projects","▤"],["Characters","♙"],["Architecture","▥"],["Worlds","◎"],
-  ["Asset library","▦"],["Exports","⇧"],["Model Hub","◈"],["Job manager","≡"],["Runtime manager","⚙"],["Settings","⚒"]
+  ["Asset library","▦"],["Exports","⇧"],["Model Hub","◈"],["Job manager","≡"],["Settings","⚒"]
 ];
 const descriptions: Record<string,string> = {
   Characters:"Reference generation · multiview · shape · texture · rigging",
@@ -41,7 +42,7 @@ const webgl = (() => {
     return "WebGL2 context available";
   } catch { return "WebGL2 unavailable"; }
 })();
-function navigate(next: Page) { page = next; search = ""; selected = null; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();}); }
+function navigate(next: Page) { page = next; search = ""; selected = null; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
 function card(p: Project) {
   const date = p.modified ? new Date(p.modified*1000).toLocaleDateString() : "Unknown";
   return `<button class="project-card" data-project="${escape(p.path)}">
@@ -87,9 +88,6 @@ function content() {
   if (page==="Home") return home();
   if (page==="Model Hub") return renderModelHub();
   if (page==="Settings") return renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">The existing terrain renderer will be integrated in a later milestone.</p></section>`,settings.performance);
-  if (page==="Runtime manager") return `<h1>Runtime manager</h1><p class="lead">Local tool discovery. Paths are detected, not executed or version-validated.</p>
-    <button data-action="scan" ${busy?"disabled":""}>Refresh detection</button>
-    <section class="panel runtime-table">${(inventory?.runtimes||[]).map(r=>`<div class="runtime"><div><strong>${escape(r.name)}</strong><small>${escape(r.detail)}</small><span class="path">${escape(r.location||"No matching path detected")}</span></div><span class="${r.location?"found":"muted"}">${r.location?"Path found":"Not detected"}</span></div>`).join("") || "<p>No runtime inventory yet.</p>"}</section>`;
   if (page==="Job manager") return '<h1>Job manager</h1><section class="panel"><h2>Processing controller</h2><p>Not connected yet. Existing CLI pipelines continue to work independently. No jobs are simulated or started by Studio.</p></section>';
   const rows = projects().filter(p=>(page==="Projects"||page==="Asset library"||p.kind===page)
     && (!search||[p.name,p.detail,p.path].join(" ").toLowerCase().includes(search.toLowerCase())));
@@ -107,7 +105,7 @@ function render() {
     <main>${error?`<div role="alert" class="notice error">${escape(error)} <button data-page="Settings">Settings</button></div>`:""}
     ${message?`<div role="status" class="notice">${escape(message)}</div>`:""}
     ${(inventory?.warnings||[]).map(w=>`<div class="notice">${escape(w)}</div>`).join("")}
-    ${content()}</main><footer><span>${escape(webgl)}</span><span>UI-003 · Hardware and resource policy</span></footer></div></div>`;
+    ${content()}</main><footer><span>${escape(webgl)}</span><span>UI-004 · System dependencies</span></footer></div></div>`;
   const input = document.querySelector<HTMLInputElement>("#search");
   if (input) input.oninput = () => {
     const pos = input.selectionStart; search = input.value; render();
@@ -125,7 +123,8 @@ async function scan() {
 }
 app.addEventListener("click",async event=>{
   const target=(event.target as Element).closest<HTMLElement>("button");if(!target)return;
-  if(target.dataset.settingsSection){selectSettingsSection(target.dataset.settingsSection,render);return;}
+  if(target.dataset.settingsSection){selectSettingsSection(target.dataset.settingsSection,()=>{if(page==="Settings")render();},settings.repository);return;}
+  if(target.dataset.action==="refresh-dependencies"){await openDependencies(settings.repository,()=>{if(page==="Settings")render();},true);return;}
   if(target.dataset.action==="refresh-hardware"){await refreshHardware(()=>{if(page==="Settings")render();});return;}
   if(target.dataset.hub){await handleHubClick(target,render);return;}
   const destination=target.dataset.page as Page|undefined;
