@@ -532,9 +532,8 @@ pub async fn runtime_releases(app:tauri::AppHandle,id:String)->Result<Value,Stri
     let root=checked_root(&load_settings(app.clone())?.repository)?;
     tauri::async_runtime::spawn_blocking(move||{
         let python=model_hub_python(&app,&root)?;
-        let script=root.join("ai3d/studio_runtime_releases.py");
-        let script=script.to_str().ok_or("Invalid helper path")?;
-        let result=run(&python,&["-I",script,&id],25)?;
+        let script=include_str!(concat!(env!("OUT_DIR"),"/studio_runtime_releases.py"));
+        let result=run(&python,&["-I","-X","utf8","-c",script,&id],25)?;
         serde_json::from_str(&result).map_err(|e|format!("Release metadata: {e}"))
     }).await.map_err(|e|e.to_string())?
 }
