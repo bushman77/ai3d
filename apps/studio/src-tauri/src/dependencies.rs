@@ -348,6 +348,18 @@ pub async fn runtime_releases(app:tauri::AppHandle,id:String)->Result<Value,Stri
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test] fn versioned_blender_locations_are_discovered(){
+        let base=std::env::temp_dir().join(format!("ai3d-blender-test-{}-{}",std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
+        for name in ["Blender 4.9","Blender 4.10","Blender 5.0","Unrelated"]{
+            let dir=base.join(name);fs::create_dir_all(&dir).unwrap();fs::write(dir.join("blender.exe"),b"test").unwrap();
+        }
+        let paths=version_dirs(&base,"blender","blender.exe");
+        assert_eq!(paths.len(),3);
+        assert_eq!(paths[0],base.join("Blender 5.0/blender.exe"));
+        assert_eq!(paths[1],base.join("Blender 4.10/blender.exe"));
+        fs::remove_dir_all(base).unwrap();
+    }
     #[test] fn missing_path_is_not_verified(){
         let d=probe(item("test","Test","System tools","test",None),&[],&[],&["--version"],&Overrides::new());
         assert_eq!(d.status,"Not detected");assert!(d.version.is_none());
