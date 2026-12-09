@@ -5,9 +5,10 @@ export const defaultPerformance:Performance={ram_budget_gib:null,vram_budget_gib
 type Gpu={id:string;vendor:string;vendor_id:number;device_id:number;name:string;driver:string|null;dedicated_bytes:number|null;free_dedicated_bytes:number|null;shared_bytes:number|null;source:string};
 type Drive={id:string;manufacturer:string|null;model:string|null;transport:string|null;capacity_bytes:number|null;source:string};
 type Volume={name:string;mount:string;filesystem:string;total_bytes:number;available_bytes:number};
-type Hardware={schema:string;os:string;architecture:string;cpu:string|null;logical_cores:number;total_ram_bytes:number;available_ram_bytes:number;swap_bytes:number;free_swap_bytes:number;gpus:Gpu[];drives:Drive[];volumes:Volume[];probes:{name:string;status:string;evidence:string}[];warnings:string[]};
+export type Hardware={schema:string;captured_at_unix_ms:number;os:string;architecture:string;cpu:string|null;logical_cores:number;total_ram_bytes:number;available_ram_bytes:number;swap_bytes:number;free_swap_bytes:number;gpus:Gpu[];drives:Drive[];volumes:Volume[];probes:{name:string;status:string;evidence:string}[];warnings:string[]};
 type Section="General"|"Hardware"|"Performance"|"Storage";
-let section:Section="General", hw:Hardware|null=null, pending=false, problem="";
+let section:Section="General", hw:Hardware|null=null, pending=false, problem="", freshness:"saved"|"current"="saved";
+export function getHardwareProfile(){return hw?{snapshot:hw,freshness}:null;}
 const e=(v:unknown)=>String(v??"Unknown").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
 const gib=(n:number|null)=>n===null?"Unknown":(n/1073741824).toFixed(1)+" GiB";
 const metric=(name:string,value:string)=>'<div class="hardware-metric"><small>'+e(name)+'</small><strong>'+e(value)+'</strong></div>';
@@ -15,7 +16,14 @@ const line=(name:string,value:unknown)=>'<div class="setting-line"><span>'+e(nam
 const meter=(total:number,available:number)=>'<div class="capacity-meter" role="img" aria-label="'+e(gib(available)+" available of "+gib(total))+'"><span style="width:'+Math.max(0,Math.min(100,total?(total-available)/total*100:0))+'%"></span></div>';
 export async function refreshHardware(redraw:()=>void){
   if(pending)return;pending=true;problem="";redraw();
-  try{hw=await invoke<Hardware>("hardware_snapshot");}catch(err){problem=String(err);}finally{pending=false;if(section==="Hardware"||section==="Storage")redraw();else if(!document.querySelector("#settings-form :focus, #performance-form :focus"))redraw();}
+  try{hw=await invoke<Hardware>("hardware_snapshot");freshness="current";}catch(err){problem=String(err);freshness="saved";}finally{pending=false;if(section==="Hardware"||section==="Storage")redraw();}
+}
+export async function initializeHardware(redraw:()=>void){
+  if(pending||hw)return;
+  pending=true;
+  try{hw=await invoke<Hardware|null>("hardware_cached");freshness="saved";}catch(err){problem=String(err);}
+  finally{pending=false;}
+  await refreshHardware(redraw);
 }
 export function openSystemSettings(redraw:()=>void){if(!hw&&!pending&&(section==="Hardware"||section==="Storage"))void refreshHardware(redraw);}
 export function selectSettingsSection(next:string,redraw:()=>void){if(["General","Hardware","Performance","Storage"].includes(next)){section=next as Section;redraw();openSystemSettings(redraw);}}
@@ -23,8 +31,8 @@ function hardware(){
   if(!hw)return '<section class="panel"><p>Hardware inventory not loaded.</p></section>';
   return '<div class="hardware-metrics">'+metric("Operating system",hw.os)+metric("Architecture",hw.architecture)+metric("Logical CPU cores",String(hw.logical_cores))+metric("System RAM",gib(hw.total_ram_bytes))+'</div>'+
     '<section class="panel"><h2>Processor and memory</h2>'+line("Processor",hw.cpu)+line("Available RAM",gib(hw.available_ram_bytes))+meter(hw.total_ram_bytes,hw.available_ram_bytes)+line("Swap / page file",gib(hw.swap_bytes))+line("Available swap",gib(hw.free_swap_bytes))+'</section>'+
-    '<h2>Graphics adapters</h2>'+(hw.gpus.length?hw.gpus.map(g=>'<section class="panel"><div class="section-head"><h3>'+e(g.name)+'</h3><small>'+e(g.vendor)+'</small></div>'+line("Device identifier",g.id)+line("PCI vendor / device",g.vendor_id.toString(16).padStart(4,"0")+" / "+g.device_id.toString(16).padStart(4,"0"))+line("Driver",g.driver)+line("Dedicated video memory / region",gib(g.dedicated_bytes))+line("Reported free dedicated memory",gib(g.free_dedicated_bytes))+line("Shared system memory",gib(g.shared_bytes))+'<small>'+e(g.source)+'</small></section>').join(""):'<p>No hardware graphics adapter identified.</p>')+
-    '<section class="panel"><h2>Compute capability evidence</h2>'+hw.probes.map(p=>'<div class="hub-row"><div><strong>'+e(p.name)+'</strong><small>'+e(p.evidence)+'</small></div><span class="muted">'+e(p.status)+'</span></div>').join("")+'</section>';
+    '<section class="panel graphics-panel"><div class="section-head"><h2>Graphics adapters</h2><small>'+hw.gpus.length+' detected</small></div>'+(hw.gpus.length?hw.gpus.map((g,i)=>'<div class="graphics-device"><div class="section-head"><h3>'+e(g.name)+'</h3><small>Adapter '+(i+1)+'</small></div>'+line("Manufacturer",g.vendor)+line("Driver",g.driver)+line("Dedicated video memory / region",gib(g.dedicated_bytes))+line("Free video memory (at detection)",gib(g.free_dedicated_bytes))+line("Shared system memory",gib(g.shared_bytes))+(g.dedicated_bytes!==null&&g.free_dedicated_bytes!==null?meter(g.dedicated_bytes,g.free_dedicated_bytes):"")+'<details class="hardware-details"><summary>Device identification &amp; detection source</summary>'+line("Device identifier",g.id)+line("PCI vendor / device",g.vendor_id.toString(16).padStart(4,"0")+" / "+g.device_id.toString(16).padStart(4,"0"))+'<small>'+e(g.source)+'</small></details></div>').join(""):'<p>No hardware graphics adapter identified.</p>')+
+    '<details class="hardware-details"><summary>Compute capability &amp; driver diagnostics</summary>'+hw.probes.map(p=>'<div class="hub-row"><div><strong>'+e(p.name)+'</strong><small>'+e(p.evidence)+'</small></div><span class="muted">'+e(p.status)+'</span></div>').join("")+'</details></section>';
 }
 function storage(){
   if(!hw)return '<section class="panel"><p>Storage inventory not loaded.</p></section>';
@@ -38,7 +46,8 @@ function performance(p:Performance){
 }
 export function renderSystemSettings(general:string,p:Performance){
   return '<h1>Settings</h1><p class="lead">Manage your workstation and local development environment.</p><div class="hub-tabs">'+["General","Hardware","Performance","Storage"].map(s=>'<button data-settings-section="'+s+'" class="'+(section===s?"active":"")+'">'+s+'</button>').join("")+'<button data-action="refresh-hardware" '+(pending?"disabled":"")+'>Refresh hardware</button></div>'+
-    (pending?'<div role="status" class="notice">Detecting hardware…</div>':'')+(problem?'<div role="alert" class="notice error">'+e(problem)+'</div>':'')+
+    (pending&&(section==="Hardware"||section==="Storage")?'<div role="status" class="notice">Detecting hardware…</div>':'')+
+    (hw&&(section==="Hardware"||section==="Storage")?'<p class="muted">'+(freshness==="saved"?"Saved profile · not refreshed this session":"Last detected")+' · '+e(new Date(hw.captured_at_unix_ms).toLocaleString())+' · available memory and disk space are snapshots, not live values.</p>':'')+(problem?'<div role="alert" class="notice error">'+e(problem)+'</div>':'')+
     ((section==="Hardware"||section==="Storage")?(hw?.warnings||[]).map(w=>'<div class="notice">'+e(w)+'</div>').join(""):"")+
     (section==="General"?general:section==="Hardware"?hardware():section==="Storage"?storage():performance(p));
 }
