@@ -451,11 +451,11 @@ const TerrainStream={
   }
   return {selected,nearby:within.length};
  },
- facilityPlan(index,spatial,facility,focus){
+ facilityPlan(index,spatial,facility,focus,options={}){
   const ids=facility.page_ids.filter(id=>index.pages[id]);
   const boxes=spatial?.facility_pages||{};
   // Use the actual eye/feet position, quantized to 2 m to reduce page churn.
-  const pos=focus.map(v=>Math.round(v/2)*2);
+  const pos=focus.map(v=>Math.round(v/2)*2),resident=new Set(options.resident||[]);
   const distance=b=>Math.hypot(...pos.map((v,i)=>Math.max(b.lo[i]-v,0,v-b.hi[i])));
   const centerDistance=b=>Math.hypot(...pos.map((v,i)=>v-(b.lo[i]+b.hi[i])/2));
   const scores=new Map(ids.map((id,i)=>{
@@ -467,7 +467,8 @@ const TerrainStream={
    // Nearby nested architecture gets first claim on the existing hard budget.
    const label=index.pages[id].label||"",dressing=/_Props|_Foliage/i.test(label)?1:0;
    const structural=!!index.pages[id].nested_interior&&/^Interior: SE_Ecolab_Geological_\d+(?:_Art(?:_\d+)?|_Cave_\d+)?$/i.test(label);
-   return [id,[Math.floor(near/8),dressing,near,center,i,index.pages[id].nested_landscape&&near<=8?-1:structural&&near<=64?0:1]];
+   const retained=resident.has(id)&&near<=64,rankDistance=Math.max(0,near-(retained?8:0));
+   return [id,[Math.floor(rankDistance/8),dressing,rankDistance,center,i,index.pages[id].nested_landscape&&near<=8?-1:structural&&near<=64?0:1,near,retained]];
   }));
   const ordered=ids.slice().sort((a,b)=>{
    const x=scores.get(a),y=scores.get(b);
@@ -483,12 +484,19 @@ const TerrainStream={
   const terrainLimits={pages:12,draw_triangles:2000000,placements:1024,meshes:192};
   const terrainOrder=ordered.filter(id=>index.pages[id].nested_landscape);
   const architectureOrder=ordered.filter(id=>!index.pages[id].nested_landscape);
-  const terrainSelected=this.budget(index,terrainOrder,details,terrainLimits);
-  const selected=[...terrainSelected,...this.budget(index,architectureOrder,details,limits)];
+  const wholeLimits={pages:48,draw_triangles:32000000,placements:80000,meshes:1536};
+  const totalCost={pages:ids.length,draw_triangles:0,placements:0,meshes:0};
+  for(const id of ids)for(const k of ["draw_triangles","placements","meshes"])totalCost[k]+=index.pages[id][k];
+  const wholeRequested=!!options.whole&&!!facility.nested_interior;
+  const wholeReasons=Object.keys(wholeLimits).filter(k=>!Number.isFinite(totalCost[k])||totalCost[k]>wholeLimits[k]);
+  const whole=wholeRequested&&!wholeReasons.length;
+  const terrainSelected=whole?terrainOrder:this.budget(index,terrainOrder,details,terrainLimits);
+  const selected=whole?ids.slice():[...terrainSelected,...this.budget(index,architectureOrder,details,limits)];
+  if(whole)for(const id of ids)details[id]={selected:true,budget_reasons:[]};
   const pages=ordered.map(id=>{
    const p=index.pages[id],score=scores.get(id),indexed=Number.isFinite(score[0]);
    return {id,label:p.label||"",priority_structure:indexed&&score[5]<=0,
-    distance_m:indexed?score[2]:null,draw_triangles:p.draw_triangles,placements:p.placements,meshes:p.meshes,
+    distance_m:indexed?score[6]:null,residency_bias:indexed&&!!score[7],draw_triangles:p.draw_triangles,placements:p.placements,meshes:p.meshes,
     selected:details[id].selected,budget_reasons:details[id].budget_reasons};
   });
   const nearby=pages.filter(p=>p.priority_structure);
@@ -496,7 +504,8 @@ const TerrainStream={
   for(const id of selected)for(const k of ["draw_triangles","placements","meshes"])used[k]+=index.pages[id][k];
   return {selected,total:ids.length,indexed:ids.filter(id=>boxes[id]||spatial?.pages?.[id]).length,
    structural_radius_m:64,nearby_structure_pages:nearby.length,
-   selected_structure_pages:nearby.filter(p=>p.selected).length,limits:Object.fromEntries(Object.keys(limits).map(k=>[k,limits[k]+(terrainOrder.length?terrainLimits[k]:0)])),used,pages,
+   selected_structure_pages:nearby.filter(p=>p.selected).length,limits:whole?wholeLimits:Object.fromEntries(Object.keys(limits).map(k=>[k,limits[k]+(terrainOrder.length?terrainLimits[k]:0)])),used,pages,
+   whole_facility:{requested:wholeRequested,active:whole,limits:wholeLimits,total_cost:totalCost,budget_reasons:wholeRequested?wholeReasons:[]},
    terrain:{selected:terrainSelected,total:terrainOrder.length,limits:terrainLimits},architecture_limits:limits};
  },
  budget(index,ordered,details=null,limits={pages:8,draw_triangles:24000000,placements:60000,meshes:384}){
@@ -763,6 +772,7 @@ class Terrain3D {
   this.el("fixture3d").onclick=()=>{this.stopStream();this.makeFixture();};
   this.el("autoStream").onchange=()=>{if(this.el("autoStream").checked){this.environmentGeneration++;this.clearEnvironment();this.el("environmentVisible").checked=true;this.scheduleStream(true);}else{this.stopStream();if(this.worldPages)this.chooseWorldCell();}};
   this.el("streamCandidates").onchange=()=>this.scheduleStream(true);
+  this.el("facilityStable").onchange=()=>this.scheduleStream(true);
   this.el("streamBlockedStations").onchange=()=>{this.scheduleStream(true);this.draw();};
   this.el("streamLandscapes").onchange=()=>{this.scheduleStream(true);this.draw();};
   this.el("probeLocal").onclick=()=>this.probeLocal();
@@ -1132,7 +1142,7 @@ class Terrain3D {
   else if(this.freeLook)focus=this.center;
   if(facility){
    this.landscapeSelection={selected:[],nearby:0};this.candidateSelection=null;this.supplementalSelections=[];
-   this.facilitySelection=TerrainStream.facilityPlan(this.worldPages,this.spatial,facility,focus);
+   this.facilitySelection=TerrainStream.facilityPlan(this.worldPages,this.spatial,facility,focus,{whole:this.el("facilityStable").checked,resident:[...this.streamGroups.keys()]});
    return this.facilitySelection.selected;
   }
   this.facilitySelection=null;
@@ -1151,7 +1161,12 @@ class Terrain3D {
  }
  scheduleStream(force=false){
   if(!this.worldPages||this.lost||!this.el("autoStream").checked)return;
-  const ids=this.streamPlan(),signature=ids.join(",");
+  const ids=this.streamPlan(),scope=this.el("facilitySelect").value,signature=scope+"|"+ids.slice().sort().join(",");
+  if(this.streamScope!==scope){
+   this.streamScope=scope;
+   for(const entry of this.streamGroups.values())this.disposeGroups(entry.groups);
+   this.streamGroups.clear();
+  }
   if(!force&&signature===this.streamSignature){this.landscapeStatus(ids);return;}
   this.streamSignature=signature;const gen=++this.streamEpoch;
   clearTimeout(this.streamTimer);
@@ -1187,7 +1202,7 @@ class Terrain3D {
   if(f){
    const resident=f.selected.filter(id=>this.streamGroups.has(id)).length;
    const residentStructure=f.pages.filter(p=>p.priority_structure&&this.streamGroups.has(p.id)).length;
-   this.el("facilityStatus").textContent="Isolated facility · "+resident+"/"+f.selected.length+" selected pages resident · "+(f.total-f.selected.length)+" of "+f.total+" omitted by budget · "+(f.indexed===f.total?"local XYZ streaming":f.indexed+" pages indexed; remaining order fixed")+" · nearby structure "+residentStructure+"/"+f.nearby_structure_pages+" resident; "+f.selected_structure_pages+" selected · native terrain "+(f.terrain?.selected.filter(id=>this.streamGroups.has(id)).length||0)+"/"+(f.terrain?.total||0)+" pages resident · activation unverified";
+   this.el("facilityStatus").textContent="Isolated facility · "+resident+"/"+f.selected.length+" selected pages resident · "+(f.total-f.selected.length)+" of "+f.total+" omitted by budget · "+(f.indexed===f.total?"local XYZ streaming":f.indexed+" pages indexed; remaining order fixed")+" · nearby structure "+residentStructure+"/"+f.nearby_structure_pages+" resident; "+f.selected_structure_pages+" selected · "+(f.whole_facility?.active?"whole facility pinned":f.whole_facility?.requested?"whole facility exceeds "+f.whole_facility.budget_reasons.join(", ")+" cap; local streaming":"local streaming")+" · native terrain "+(f.terrain?.selected.filter(id=>this.streamGroups.has(id)).length||0)+"/"+(f.terrain?.total||0)+" pages resident · activation unverified";
   }
   const c=this.candidateSelection;
   const residentCandidates=c?c.selected.filter(id=>this.streamGroups.has(id)).length:0;
