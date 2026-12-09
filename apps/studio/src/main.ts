@@ -27,6 +27,7 @@ let inventory: Inventory | null = null;
 let selected: Project | null = null;
 let search = "";
 let busy = false;
+let starting = true;
 let message = "";
 let error = "";
 const escape = (value: unknown): string => String(value ?? "").replace(/[&<>"']/g, char =>
@@ -55,11 +56,11 @@ function cards(rows: Project[]) {
     '<div class="empty">No matching local projects. Check your repository path or generate an output with an existing pipeline.</div>';
 }
 function settingsForm() {
-  return `<section class="panel settings-panel"><h2>Repository location</h2>
-    <p>Point Studio at your existing AI3D checkout. Discovery is read-only; no files are imported, copied or regenerated.</p>
+  return `<section class="panel settings-panel"><h2>Workspace location</h2>
+    <p>Installed Studio creates a local workspace automatically. Developers can optionally use an existing AI3D checkout.</p>
     <form id="settings-form"><label for="repository">Absolute directory path</label>
     <input id="repository" name="repository" value="${escape(settings.repository)}" placeholder="/home/your-user/ai3d" required>
-    <button type="submit" class="primary" ${busy?"disabled":""}>Save and scan</button></form></section>`;
+    <button type="submit" class="primary" ${busy?"disabled":""}>Save and scan</button></form><button data-action="initialize-workspace" ${busy?"disabled":""}>Retry automatic workspace setup</button></section>`;
 }
 function details(p: Project) {
   return `<section class="panel"><div class="section-head"><h2>Selected project</h2><button data-action="clear">Close</button></div>
@@ -105,7 +106,7 @@ function render() {
     <main>${error?`<div role="alert" class="notice error">${escape(error)} <button data-page="Settings">Settings</button></div>`:""}
     ${message?`<div role="status" class="notice">${escape(message)}</div>`:""}
     ${(inventory?.warnings||[]).map(w=>`<div class="notice">${escape(w)}</div>`).join("")}
-    ${content()}</main><footer><span>${escape(webgl)}</span><span>UI-004 · System dependencies</span></footer></div></div>`;
+    ${content()}</main><footer><span>${escape(webgl)}</span><span>UI-006 · Workspace provisioning</span></footer></div></div>`;
   const input = document.querySelector<HTMLInputElement>("#search");
   if (input) input.oninput = () => {
     const pos = input.selectionStart; search = input.value; render();
@@ -123,6 +124,8 @@ async function scan() {
 }
 app.addEventListener("click",async event=>{
   const target=(event.target as Element).closest<HTMLElement>("button");if(!target)return;
+  if(starting)return;
+  if(target.dataset.action==="initialize-workspace"){await initializeWorkspace();return;}
   if(target.dataset.dependencyRelease){await findRuntimeRelease(target.dataset.dependencyRelease,()=>{if(page==="Settings")render();});return;}
   if(target.dataset.dependencyClose){closeRuntimeRelease(render);return;}
   if(target.dataset.settingsSection){selectSettingsSection(target.dataset.settingsSection,()=>{if(page==="Settings")render();},settings.repository);return;}
@@ -164,6 +167,7 @@ app.addEventListener("toggle",event=>{
 },true);
 app.addEventListener("submit",async event=>{
   const form=event.target as HTMLFormElement;
+  if(starting){event.preventDefault();return;}
   if(form.dataset.dependencyForm){event.preventDefault();await configureDependency(form,settings.repository,()=>{if(page==="Settings")render();});return;}
   if(form.dataset.hubForm){event.preventDefault();await handleHubForm(form,render);return;}
   if(form.id==="performance-form"){
@@ -180,8 +184,12 @@ app.addEventListener("submit",async event=>{
   catch(e){error=String(e);busy=false;render();return;}
   busy=false;await scan();
 });
+async function initializeWorkspace(){
+  starting=true;busy=true;error="";message="Preparing local AI3D workspace…";render();
+  try {
+    settings=await invoke<Settings>("initialize_workspace");
+    starting=false;busy=false;void initializeHardware(()=>{if(page==="Settings")render();});await scan();
+  } catch(e){starting=false;busy=false;message="";error=String(e);page="Settings";render();}
+}
 render();
-(async()=>{
-  try {settings=await invoke<Settings>("load_settings");void initializeHardware(()=>{if(page==="Settings")render();});await scan();}
-  catch(e){error=String(e)+" — start this application with npm run tauri -- dev.";page="Settings";render();}
-})();
+void initializeWorkspace();
