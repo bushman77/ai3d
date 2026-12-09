@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { selectedInference } from "./inferenceSettings";
 type Package={name:string;version:string|null};
 type Entry={id:string;name:string;category:string;purpose:string;path:string|null;version:string|null;status:string;evidence:string;packages:Package[];official_source:string|null;configured_path?:string|null};
 export type DependencyProfile={schema:string;repository:string;captured_at_unix_ms:number;entries:Entry[];warnings:string[]};
@@ -10,7 +11,7 @@ let profile:DependencyProfile|null=null, busy=false, error="", freshness="saved"
 let scope:Scope="production", filter="all", release:Release|null=null, releaseId="", releaseBusy=false, releaseError="";
 const expanded=new Set<string>();
 const collapsed=new Set<string>();
-const configurable=new Set(["python","blender","llama","sd","hunyuan","paint","hub","dotnet"]);
+const configurable=new Set(["python","blender","llama","ollama","sd","hunyuan","paint","hub","dotnet"]);
 const esc=(v:unknown)=>String(v??"Unknown").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
 export function getDependencyProfile(){return profile?{snapshot:profile,freshness}:null;}
 export async function openDependencies(repository:string,redraw:()=>void,force=false){
@@ -30,10 +31,11 @@ const requirements:Record<Scope,string[]>={
   characters:["python","blender","sd","hunyuan","paint"],
   architecture:["python","blender"],
   worlds:["python","dotnet","cue4parse","eqg"],
-  llm:["llama"],
+  llm:[],
   development:[...build],
 };
 function relevance(d:Entry,gpus:Device[],known:boolean):{label:string;required:boolean}{
+  if(d.id==="llama"||d.id==="ollama"){const preferred=selectedInference()===d.id;return {label:preferred?"Preferred inference provider":"Alternative inference provider",required:false};}
   if(d.id==="git-lfs"||d.id==="wine"||d.id==="vulkan")return {label:"Optional",required:false};
   const vendors=new Set(gpus.map(g=>g.vendor));
   const vendor=({cuda:"NVIDIA",nvml:"NVIDIA",hip:"AMD",sycl:"Intel"} as Record<string,string>)[d.id];
@@ -52,7 +54,7 @@ function entry(d:Entry,gpus:Device[],known:boolean){
   const r=relevance(d,gpus,known);
   const state=good(d.status)?"found":r.required?"dependency-warning":"muted";
   return '<div class="dependency-entry"><div class="hub-row"><div><strong>'+esc(d.name)+'</strong><small>'+esc(r.label)+' · '+esc(d.purpose)+'</small>'+(d.version?'<small>Reported: '+esc(d.version)+'</small>':'')+'</div><span class="'+state+'">'+esc(d.status)+'</span></div><details class="hardware-details"><summary>Installation details'+(d.packages.length?' · '+d.packages.length+' packages':'')+'</summary><p class="path">'+esc(d.path||"No path detected")+'</p><p>'+esc(d.evidence)+'</p>'+d.packages.map(p=>'<div class="setting-line"><span>'+esc(p.name)+'</span><span class="'+(p.version?'path':'muted')+'">'+esc(p.version||"Not found")+'</span></div>').join("")+
-    (configurable.has(d.id)?'<form class="hub-form dependency-config" data-dependency-form="'+esc(d.id)+'"><label>Executable override (blank = automatic)<input name="path" value="'+esc(d.configured_path||"")+'" placeholder="Absolute executable path"></label><button type="submit" '+(busy?"disabled":"")+'>Save and rescan</button><small>Trusted local executable only. Overrides configure discovery, not existing CLI pipeline execution.</small></form>':'')+
+    (configurable.has(d.id)?'<form class="hub-form dependency-config" data-dependency-form="'+esc(d.id)+'"><label>Executable override (blank = automatic)<input name="path" value="'+esc(d.configured_path||"")+'" placeholder="Absolute executable path"></label><button type="button" data-dependency-browse="'+esc(d.id)+'" '+(busy?"disabled":"")+'>Browse…</button><button type="submit" '+(busy?"disabled":"")+'>Save and rescan</button><small>Trusted local executable only. Overrides configure discovery, not existing CLI pipeline execution.</small></form>':'')+
     (["llama","sd"].includes(d.id)?'<button data-dependency-release="'+esc(d.id)+'" '+(releaseBusy?"disabled":"")+'>Find prebuilt releases</button>':'')+
     (d.official_source?'<p class="muted">Official installation or download source:</p><p class="path dependency-url">'+esc(d.official_source)+'</p>':'')+'</details></div>';
 }
