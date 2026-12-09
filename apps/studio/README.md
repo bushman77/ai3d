@@ -376,3 +376,34 @@ Run the Studio test menu, build installers, verify native dialogs
 on both OSes, and test an installed/offline provider and a responding
 local server. The new Rust HTTP client is loopback-only and the dialog
 plugin is invoked through a constrained native command.
+
+## UI-006C — Runtime locations and Windows npm detection
+
+Settings / Dependencies and Compute backends allow manual executable
+overrides for every executable-backed inventory entry, including Rust,
+Cargo, Git, Node, npm, compilers and diagnostic utilities. Source-only
+entries and the WebView2 status entry do not have executable overrides.
+Rust/Cargo discovery also checks CARGO_HOME/bin or the user's .cargo/bin.
+Windows Node/npm discovery checks standard Node.js installation locations.
+
+On Windows npm is not the extensionless Unix shell script. Detection uses
+npm.cmd (or an explicitly selected npm-cli.js) and runs the adjacent
+node.exe with node_modules/npm/bin/npm-cli.js and fixed --version arguments.
+It does not interpret user paths as cmd.exe shell commands. A native npm.exe
+can also be selected. Nonstandard shim layouts may need further adaptation.
+
+The new Managed installation locations panel and per-component installation
+directory forms store preferences in install_locations.json under the
+per-user app configuration directory. Default: the app local data
+directory's runtimes subdirectory; per-component blank values inherit the
+default. Choose an existing folder via Browse folder or enter a new absolute
+subdirectory. Saving does not create, move, download or install runtimes.
+Future managed installers must consume these preferences and check available
+space, permissions, installer support, integrity and version conflicts.
+System installers and third-party package managers may restrict destinations.
+
+These are distinct from existing executable overrides in runtime_paths.json.
+Test Node/npm discovery on a native Windows machine with Node in Program
+Files and with a custom install; test Rust/Cargo manual paths; verify the
+saved directory preferences survive app restart. The Windows-only npm
+layout regression test is exercised by native Windows CI.
