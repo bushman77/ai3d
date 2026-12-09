@@ -888,3 +888,7 @@ Re-run `world_poi_catalog` with a new output path. It recognizes resource marker
 ## EQ-017D: resource zone map inspection
 
 Re-run `inspect-resource-data` with a fresh report filename. The typed metadata walker now traverses parsed `UScriptMap.Properties` key/value entries and `UScriptSet.Properties` elements, preserving parser types, counts, nested paths and the existing per-container and object traversal budgets. Strings are bounded previews. The original definition inspection remains unchanged. The report describes parser-visible entries, not guaranteed effective runtime maps (removed/inherited entries or unsupported fields may not be represented). No raw serialization or automatic resource placement inference.
+
+## EQ-017E: compact resource point decoder
+
+`dotnet run --project tools/unreal/UnrealInterchange.csproj --no-build -- decode-resource-points "$PAKS" GAME_DuneAwakening POI017B.json NEW.json --authorized` follows the observed m_Zones/Groups/Clusters/Points structure directly, without the generic walker depth or item limits. Exact parsed name keys, center vectors, cluster scores, point locations, enum names and quaternion components are retained. Safety limits reject oversized objects rather than silently truncating; a failed object emits no partial points and includes an error. One zero-tagged-property object remains unresolved. Coordinates stay in the serialized native frame until registration is established. The report is local authorized data, not a runtime spawn registry.

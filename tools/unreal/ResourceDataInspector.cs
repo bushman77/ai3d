@@ -44,6 +44,7 @@ internal static class ResourceDataInspector
     }
     public static int Run(string[] args)
     {
+        bool compact=args[0]=="decode-resource-points";
         if(args.Length is not (6 or 7)||args[5]!="--authorized")
             throw new ArgumentException("inspect-resource-data <authorized-paks> <EGame> <poi-index.json> <new-report.json> --authorized [mappings.usmap]");
         if(!Directory.Exists(args[1]))throw new DirectoryNotFoundException(args[1]);
@@ -59,11 +60,12 @@ internal static class ResourceDataInspector
         provider.Initialize();provider.Mount();
         using var file=new FileStream(args[4],FileMode.CreateNew,FileAccess.Write);
         using var writer=new Utf8JsonWriter(file);
-        writer.WriteStartObject();writer.WriteString("schema","ai3d.resource-data-inspection.v1");
+        writer.WriteStartObject();writer.WriteString("schema",compact?"ai3d.resource-point-data.v1":"ai3d.resource-data-inspection.v1");
         writer.WriteString("engine",game.ToString());writer.WriteBoolean("placement_resolved",false);
         writer.WriteBoolean("runtime_activation_resolved",false);
         writer.WriteStartArray("packages");
         int matched=0,read=0,review=0,n=0,total=0,empty=0;
+        long points=0,clusters=0,groups=0,zones=0;int complete=0;
         foreach(var target in targets.OrderBy(x=>x.Key,StringComparer.Ordinal))
         {
             var records=new List<object>();var errors=new List<object>();int actual=0;
@@ -75,13 +77,21 @@ internal static class ResourceDataInspector
                     try
                     {
                         var obj=package.ExportsLazy[i].Value;
-                        if(!Related.Contains(obj.ExportType))continue;
+                        if(!Related.Contains(obj.ExportType)||compact&&obj.ExportType!="ResourceNodeData")continue;
                         if(obj.ExportType=="ResourceNodeData")
                         {
                             actual++;
                             if(obj.Properties.Count==0)empty++;
                         }
-                        records.Add(Inspect(obj,i+1));
+                        if(compact)
+                        {
+                            var result=ResourcePointDecoder.Decode(obj,i+1);
+                            records.Add(result.Report);
+                            points+=result.Points;clusters+=result.Clusters;groups+=result.Groups;zones+=result.Zones;
+                            if(result.Complete)complete++;
+                            else if(obj.Properties.Count>0)errors.Add(new{export_index=i+1,error="resource_point_decode_incomplete"});
+                        }
+                        else records.Add(Inspect(obj,i+1));
                     }
                     catch(Exception e){errors.Add(new{export_index=i+1,error=e.GetType().Name,message=e.Message});}
                 }
@@ -98,6 +108,7 @@ internal static class ResourceDataInspector
         var summary=new{packages=targets.Count,inventory_matched=matched,review_packages=review,
             expected_resource_data=targets.Values.Sum(),observed_resource_data=total,
             resource_data_with_zero_tagged_properties=empty,related_records=read,
+            compact_points=compact,complete_point_objects=complete,decoded_zones=zones,decoded_groups=groups,decoded_clusters=clusters,decoded_points=points,
             placement_resolved=false,runtime_activation_resolved=false};
         writer.WritePropertyName("summary");JsonSerializer.Serialize(writer,summary);writer.WriteEndObject();writer.Flush();
         Console.WriteLine(JsonSerializer.Serialize(summary,new JsonSerializerOptions{WriteIndented=true}));
@@ -123,6 +134,7 @@ internal static class ResourceDataInspector
         using var opaque=JsonDocument.Parse(JsonSerializer.Serialize(strict.Walk(map,"fixture",0)));
         if(opaque.RootElement.GetProperty("status").GetString()!="opaque")
             throw new Exception("Strict metadata walker changed");
+        ResourcePointDecoder.SelfTest();
         Console.WriteLine("Resource data inspector self-test: exact selection, count checks, typed map and strict-mode isolation passed");
         return 0;
     }

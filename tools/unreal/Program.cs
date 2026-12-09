@@ -15,6 +15,8 @@ try
         return PreviewMeshExporter.SelfTest();
     if (args.Length > 0 && args[0] == "test-assembly-instances")
         return AssemblyInstanceInspector.SelfTest();
+    if (args.Length > 0 && args[0] == "decode-resource-points")
+        return ResourceDataInspector.Run(args);
     if (args.Length > 0 && args[0] == "inspect-resource-data")
         return ResourceDataInspector.Run(args);
     if (args.Length == 1 && args[0] == "test-resource-data")
