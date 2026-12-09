@@ -233,3 +233,35 @@ Open Settings → Dependencies and Compute backends. Verify the timestamps,
 reported versions, package inventory and persistence after restart. Compare
 results against the existing working CLI environments before installing
 anything. Native Windows builds and functional runtime checks remain pending.
+
+### UI-004C — Workflow-aware dependency management
+
+Settings → Dependencies and Compute backends now support workflow selection,
+All / Workflow needs review / Missing or unverified filters, and collapsible
+categories. Git LFS and vendor compiler/diagnostic tools are optional for
+production. Hardware manufacturer evidence is not compute compatibility.
+An incomplete package inventory is a review item, not proof of runtime
+failure. Integrated AMD graphics may be detected on an NVIDIA workstation;
+this does not require HIP installation.
+
+Executable overrides for supported runtimes persist in runtime_paths.json
+in the per-user app configuration directory, scoped to the selected checkout.
+A blank value resets automatic discovery. These paths configure detection,
+not the existing CLI launchers or Model Hub execution; choose trusted local
+executables. A missing configured path does not silently fall back.
+
+Expand llama.cpp or stable-diffusion.cpp installation details and select
+Find prebuilt releases to query the official upstream GitHub latest release.
+The helper identifies archive candidates using OS, architecture and filename
+tokens, ranks hardware candidates using the hardware profile, and displays
+the official asset URL, size, release tag and publisher digest when provided.
+Unknown platform/backend matches remain uncertain. No GPU compatibility is
+guaranteed, and CUDA companion packages may still be required. Automatic
+download, digest verification, safe extraction and activation are not
+implemented. Network access to GitHub API and a working Python interpreter
+are needed for this feature. No package upgrades are performed.
+
+Run npm run build and cargo test --manifest-path src-tauri/Cargo.toml from
+apps/studio and the Python release classification tests from the repository
+root. Verify the workflow review filter, custom path persistence, and
+release discovery on Linux and Windows before enabling installation.
