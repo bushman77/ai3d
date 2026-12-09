@@ -91,3 +91,35 @@ dt{color:#9caec4}dd{margin:0;overflow-wrap:anywhere}
 @media(max-width:1000px){.shell{grid-template-columns:196px minmax(0,1fr)}.brand strong{font-size:16px}.brand-mark{width:34px;height:34px}.metrics{grid-template-columns:repeat(2,1fr)}.sidebar{padding:15px 10px}main{padding:23px}}
 @media(max-width:760px){.shell{grid-template-columns:160px minmax(0,1fr)}.brand small{display:none}.brand{padding-left:0;gap:7px}.brand strong{font-size:14px}nav button{font-size:12px;padding:8px 6px;gap:6px}.quick-grid{grid-template-columns:1fr}main{padding:16px}header,footer{padding:10px 12px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
+
+/* UI-002 Model Hub: the same Studio surfaces, with progressive disclosure. */
+.hub-tabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:0 0 12px;margin:0 0 20px}
+.hub-tabs button{background:transparent;border-color:transparent}
+.hub-tabs button.active{background:#304766;border-color:#45638b;color:#edf5ff}
+.hub-tabs button:last-child{margin-left:auto;border-color:#415064}
+.hub-catalogue{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.hub-recipe{margin:0;display:flex;flex-direction:column;gap:10px}
+.hub-recipe p{font-size:13px;margin:0}
+.hub-recipe>button{align-self:start;margin-top:auto}
+.hub-recipe details{font-size:12px;color:#b8c7d9}
+.hub-recipe summary{cursor:pointer;padding:6px 0;color:var(--accent)}
+.hub-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 0;border-bottom:1px solid var(--line)}
+.hub-row:last-child,.hub-recipe .hub-row{border-bottom:0}
+.hub-row>div{min-width:0;flex:1}
+.hub-row strong,.hub-row small,.hub-row .path{display:block;overflow-wrap:anywhere}
+.hub-row small{margin:5px 0}
+.hub-row .path{font-size:12px}
+.hub-row>span{font-size:12px;white-space:nowrap}
+.hub-file{padding:7px 0;border-top:1px solid var(--line);display:grid;gap:3px}
+.hub-form{display:grid;gap:14px;max-width:680px}
+.hub-form label{display:grid;gap:7px;color:#c2ccda;font-size:13px}
+.hub-form button,.hub-confirm button{justify-self:start}
+.hub-inline{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.hub-inline>strong{flex:1}
+.hub-inline select{max-width:100%;min-width:0}
+.hub-select,.hub-form select,.hub-inline select{font:inherit;color:inherit;background:#151b24;border:1px solid #475469;border-radius:6px;padding:10px 12px}
+.hub-select{display:block;width:100%;margin:8px 0}
+.hub-confirm{display:grid;gap:12px;padding:14px 0 0}
+.hub-confirm label{display:flex;gap:8px;align-items:center;font-size:13px}
+.hub-confirm input[type=checkbox]{accent-color:#82b4f5}
+@media(max-width:900px){.hub-row{flex-wrap:wrap}.hub-catalogue{grid-template-columns:1fr}}
