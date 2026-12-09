@@ -446,3 +446,31 @@ package on a clean workspace. Test Model Hub inventory and Vulkan/HIP
 enumeration on the AMD machine, and CUDA/Vulkan enumeration on NVIDIA.
 Model Hub discovery/download still needs Python and huggingface_hub;
 automatic dependency provisioning and actual inference jobs remain pending.
+
+## UI-007A — Install missing Python packages in place
+
+Supported missing Python distributions show an Install button in Settings /
+Dependencies / Installation details. Confirm the target interpreter and
+Studio uses that interpreter's pip on both Windows and Linux. This is an
+existing-environment repair, not an installation of Python or creation of
+a new virtual environment. Global Python is deliberately not modified.
+
+Repair first resolves a wheel-only PyPI plan using pip --dry-run --report.
+It rejects proposed replacements of any installed distribution, GPU
+framework additions, non-PyPI wheels and missing SHA-256 hashes. It then
+installs the exact resolved version/hash requirements with --no-deps,
+checks existing distribution versions and rescans the inventory. Missing
+transitive packages may be added. Network or compatibility failure is
+reported in the UI. A failed install may leave newly added packages;
+the operation is not a transactional rollback or a runtime/import test.
+
+Initial allowlist includes Paint3D PyMeshLab, xatlas, OmegaConf, ordinary
+Hunyuan3D wheel dependencies, and huggingface_hub in a dedicated virtual
+environment. GPU frameworks, source-built extensions and local project
+packages require their own installation workflows and are marked manual
+setup. No package is installed during a scan; user confirmation is required.
+The helper is embedded in the native executable, independent of the
+workspace source revision. Existing environments with incompatible
+Python or pip lacking report support need dedicated setup instead.
+Regression tests exercise plan validation without network or mutation;
+actual compatible wheel installation needs validation on each native OS.
