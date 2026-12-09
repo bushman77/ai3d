@@ -6,7 +6,8 @@ use tauri::Manager;
 use base64::Engine;
 
 static PREVIEW_LOCK:Mutex<()>=Mutex::new(());
-const PREVIEWS:&[&str]=&["studio-preview.jpg","preview.png","preview.jpg","thumbnail.png","thumbnail.jpg","screenshot.png","screenshot.jpg","01_reference.png","previews/front.png","previews/preview.png"];
+static GENERATE_LOCK:Mutex<()>=Mutex::new(());
+const PREVIEWS:&[&str]=&["studio-preview.jpg","preview.png","preview.jpg","thumbnail.png","thumbnail.jpg","screenshot.png","screenshot.jpg","01_reference.png","previews/front.png","previews/preview.png","render.png","render.jpg","overview.png","overview.jpg","previews/render.png","previews/overview.png"];
 fn project_dir(root:&Path,project:&str)->Result<PathBuf,String>{
     let out=root.join("outputs").canonicalize().map_err(|e|e.to_string())?;
     let path=Path::new(project).canonicalize().map_err(|e|e.to_string())?;
@@ -37,7 +38,7 @@ fn thumbnail(path:&Path)->Result<Vec<u8>,String>{
 #[tauri::command]
 pub async fn project_thumbnail(app:tauri::AppHandle,project:String)->Result<Option<String>,String>{
     tauri::async_runtime::spawn_blocking(move||{
-        let root=checked_root(&load_settings(app)?.repository)?;
+        let root=checked_root(&load_settings(app.clone())?.repository)?;
         let dir=project_dir(&root,&project)?;
         for name in PREVIEWS{
             if let Some(file)=contained_file(&dir,&dir.join(name)){
@@ -46,7 +47,21 @@ pub async fn project_thumbnail(app:tauri::AppHandle,project:String)->Result<Opti
                 }
             }
         }
-        Ok(None)
+        // Only generate for recognized projects. Keep scans metadata-only;
+        // preview generation happens on demand and is serialized.
+        let kind=if dir.starts_with(root.join("outputs/unreal"))&&super::world_index(&dir){"world"}
+            else if dir.starts_with(root.join("outputs/architecture")){"architecture"}
+            else if dir.starts_with(root.join("outputs/eqemu")){"export"}
+            else if dir.parent()==Some(root.join("outputs").as_path()){"character"}
+            else{return Ok(None);};
+        let _guard=GENERATE_LOCK.lock().map_err(|_|"Preview generator unavailable")?;
+        let python=crate::dependencies::model_hub_python(&app,&root)?;
+        let helper=include_str!("project_preview.py");
+        let output=crate::hardware::run(&python,&["-I","-X","utf8","-c",helper,&display_path(&dir),kind],25)?;
+        let value:serde_json::Value=serde_json::from_str(&output).map_err(|e|e.to_string())?;
+        if let Some(message)=value["error"].as_str(){return Err(message.to_owned());}
+        let image=value["image"].as_str().filter(|v|v.starts_with("data:image/png;base64,")&&v.len()<=1024*1024).ok_or("Invalid generated preview")?;
+        Ok(Some(image.to_owned()))
     }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
