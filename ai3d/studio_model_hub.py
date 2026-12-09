@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import math
+import shutil
 import sys
 import tempfile
 from urllib.parse import urlsplit
@@ -125,6 +127,26 @@ def inspect(repo):
     return dict(repo=repo, revision=info.sha, license=str(license_id or "Not declared"),
                 gated=bool(info.gated), files=files[:2000], truncated=len(files)>2000)
 
+def check_download_space(repo, name, revision, size, reserve_gib):
+    """Use the SDK's effective cache destination, not repository disk capacity."""
+    from huggingface_hub import constants, try_to_load_from_cache
+    require(isinstance(reserve_gib, (int, float)) and not isinstance(reserve_gib, bool)
+            and math.isfinite(reserve_gib) and 0 <= reserve_gib <= 65536,
+            "Invalid minimum free storage reserve")
+    cached = try_to_load_from_cache(repo, name, revision=revision, cache_dir=constants.HF_HUB_CACHE)
+    if isinstance(cached, str) and file_status(Path(cached))["bytes"] == size:
+        return
+    destination = Path(constants.HF_HUB_CACHE).expanduser().resolve()
+    existing = destination
+    while not existing.exists() and existing != existing.parent:
+        existing = existing.parent
+    free = shutil.disk_usage(existing).free
+    # Conservative: require a full file plus reserve even for partial downloads.
+    required = size + math.ceil(reserve_gib * 1024**3)
+    require(free >= required,
+            f"Insufficient free space for {destination}: {free / 1024**3:.2f} GiB available, "
+            f"{required / 1024**3:.2f} GiB required including reserve. No download started.")
+
 def download(root, request):
     repo = repository(request["repo"])
     name = filename(request["filename"])
@@ -142,6 +164,7 @@ def download(root, request):
                      and m.get("filename")==name), None)
     if existing and file_status(Path(existing["path"]))["bytes"] == match.size:
         return existing
+    check_download_space(repo, name, rev, match.size, request.get("minimum_free_gib", 2.0))
     path = Path(fetch(repo_id=repo, filename=name, revision=rev, endpoint=ENDPOINT))
     require(path.is_file() and path.stat().st_size == match.size, "Downloaded file size mismatch")
     record = dict(id=existing["id"] if existing else uuid.uuid4().hex,
