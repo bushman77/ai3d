@@ -2,6 +2,10 @@
 // These functions mirror the orthographic vertex shader. All screen
 // coordinates are normalized device coordinates (NDC), with Y up.
 const TerrainCamera = {
+ clipRange(near,far){
+  return Number.isFinite(near)&&Number.isFinite(far)&&near>=.01&&near<=100&&far>near&&far<=50000?[near,far]:null;
+ },
+ clipPreset(name){return name==="near"?[.5,5000]:name==="indoor"?[.5,500]:[.05,5000];},
  offsetStats(a,b,da,db,tol){
   let max=0,sum=0,sq=0,exact=0,over=0;
   for(let i=0;i<a.length;i++){const d=Math.abs(a[i]-b[i]+da-db);max=Math.max(max,d);sum+=d;sq+=d*d;if(d<1e-9)exact++;if(d>tol+1e-9)over++;}
@@ -779,7 +783,16 @@ class Terrain3D {
   this.el("probeFloor").onclick=()=>this.probeLocal(true);
   this.el("isolateLoad").onclick=()=>this.loadIsolatedInstance();
   this.el("isolateMode").onchange=()=>this.draw();
-  this.el("depthRange").onchange=()=>this.draw();
+  this.clipPlanes=TerrainCamera.clipPreset("default");this.customClipPlanes=this.clipPlanes.slice();
+  const setClip=range=>{this.clipPlanes=range.slice();this.el("clipNear").value=range[0];this.el("clipFar").value=range[1];this.clipError="";this.draw();};
+  this.el("depthRange").onchange=()=>setClip(this.el("depthRange").value==="custom"?this.customClipPlanes:TerrainCamera.clipPreset(this.el("depthRange").value));
+  this.el("applyClip").onclick=()=>{
+   const range=TerrainCamera.clipRange(this.el("clipNear").valueAsNumber,this.el("clipFar").valueAsNumber);
+   if(!range){this.clipError="Invalid clipping: near 0.01–100 m; far greater than near, up to 50000 m. Keeping previous range.";this.draw();return;}
+   this.customClipPlanes=range.slice();this.el("depthRange").value="custom";setClip(range);
+  };
+  for(const id of ["clipNear","clipFar"])this.el(id).addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();this.el("applyClip").click();}});
+  this.el("resetClip").onclick=()=>{this.el("depthRange").value="default";this.customClipPlanes=TerrainCamera.clipPreset("default");setClip(this.customClipPlanes);};
   this.el("unlitDiagnostic").onchange=()=>this.draw();
   this.depthBits=gl.getParameter(gl.DEPTH_BITS);
   this.el("isolateDown").onclick=()=>{this.exitWalk();this.setFreeLook(true);this.pitch=Math.PI/2;this.draw();};
@@ -1741,10 +1754,10 @@ class Terrain3D {
   gl.viewport(0,0,w,h);gl.clearColor(.045,.07,.10,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   gl.useProgram(this.program);gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);
   gl.uniform1i(u.firstPerson,this.walk||this.freeLook?1:0);
-  const depth=this.el("depthRange").value,range=depth==="near"?[.5,5000]:depth==="indoor"?[.5,500]:[.05,5000];
+  const range=this.clipPlanes||TerrainCamera.clipPreset("default");
   const unlit=this.el("unlitDiagnostic").checked;
   gl.uniform2fv(u.depthRange,range);gl.uniform1i(u.unlitDiagnostic,unlit?1:0);
-  this.el("depthStatus").textContent=this.depthBits+"-bit depth buffer | "+(this.walk||this.freeLook?range.join("–")+" m":"orthographic (range unchanged)")+" | "+(unlit?"unlit":"lit");
+  this.el("depthStatus").textContent=this.depthBits+"-bit depth buffer | "+(this.walk||this.freeLook?range.join("–")+" m":"orthographic (range unchanged)")+" | "+(unlit?"unlit":"lit")+(this.clipError?" | "+this.clipError:"");
   gl.uniform3fv(u.center,this.center);gl.uniform2f(u.rotation,this.yaw,this.pitch);gl.uniform2fv(u.pan,this.pan);gl.uniform2f(u.viewport,w,h);
   gl.uniform1f(u.zoom,this.zoom);gl.uniform1f(u.extent,this.extent);gl.uniform1f(u.exaggeration,this.walk||this.freeLook?1:Number(this.el("height3d").value));gl.uniform2f(u.heights,this.info.min_m,this.info.max_m);
   gl.uniform1i(u.environmentMode,0);gl.uniform1i(u.lineMode,0);gl.enableVertexAttribArray(0);
