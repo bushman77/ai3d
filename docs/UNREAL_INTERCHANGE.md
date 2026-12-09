@@ -972,3 +972,13 @@ The isolated facility status reports nearby priority structure resident and sele
 Select an isolated facility and use **Find floor (all facility pages)**. This explicitly requests the local probe with `floor=1`; it reads every page in that facility, including omitted pages, processes unique mesh files individually and intersects a downward world-Z ray with actual transformed triangles at the probe XY. Bounds reject irrelevant instances; a nonuniform-scale inverse ray preserves distances in metres. Results include total hits and slope candidate counts, the closest 64 of each, page/mesh/placement/triangle IDs, signed world normal Z and per-page statistics. The browser annotates residency and hidden mesh groups. Unlike the older column probe, multiple intersections in one mesh instance are retained.
 
 The slope threshold is absolute normal Z >= 0.65; two-sided hits can be ceilings, props or unsuitable surfaces, not proven walkable floor. The optional **View nearest floor candidate** control moves only the free-look camera to 1.7 m above the sampled candidate, not the walking character. It does not force page residency. No result at one XY does not prove the entire facility lacks floor geometry; imported meshes only, no terrain or unimported sources. This explicit local request can take longer than a regular probe. Save probe JSON after completion. No geometry rebuild or budget increase. Restart viewer and hard refresh. Test: `python3 -m unittest discover -s tests -p 'test_facility_floor_audit.py'`.
+
+## EQ-019O: nearby named floor surface search
+
+Run from the repository root:
+
+```bash
+python3 -m tools.unreal.nearby_floor_search outputs/unreal/world019k_pages nested_geo_0002 --position 1948.345 540.019 59.332 --radius 24 --step 1 --vertical 20 --authorized
+```
+
+This local diagnostic scans floor/stairs/platform/walkway/plateau-named mesh placements in the selected isolated facility, regardless of rendering residency. It filters instance bounds, projects upward-facing triangles onto a local XY grid and calculates exact triangle elevations at the sampled points. The closest sampled surface per placement is ranked by distance to the original camera minus 1.7 m. Candidate camera positions are 1.7 m above the surface. Not a guarantee of clearance, walkability, activation, or complete floor inventory; no geometry or camera state is changed. Grid spacing can miss narrow surfaces. Regression tests: `python3 -m unittest discover -s tests -p 'test_nearby_floor_search.py'`.
