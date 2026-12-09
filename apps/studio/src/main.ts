@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
 import { openInference, saveInference } from "./inferenceSettings";
-import { openDependencies, setDependencyFilter, setDependencyScope, recordDependencyToggle, configureDependency, findRuntimeRelease, closeRuntimeRelease } from "./dependencySettings";
+import { saveInstallLocation, openDependencies, setDependencyFilter, setDependencyScope, recordDependencyToggle, configureDependency, findRuntimeRelease, closeRuntimeRelease } from "./dependencySettings";
 import { openModelHub, renderModelHub, handleHubClick, handleHubChange, handleHubForm } from "./modelHub";
 import { type Performance, defaultPerformance, initializeHardware, openSystemSettings, refreshHardware, selectSettingsSection, renderSystemSettings, parsePerformance } from "./systemSettings";
 
@@ -128,6 +128,12 @@ app.addEventListener("click",async event=>{
   if(starting)return;
   if(target.dataset.action==="initialize-workspace"){await initializeWorkspace();return;}
   if(target.dataset.action==="refresh-inference"){await openInference(settings.repository,()=>{if(page==="Settings")render();},true);return;}
+  if(target.dataset.installBrowse){
+    const input=target.closest("form")?.querySelector<HTMLInputElement>('input[name="path"]');
+    try{const path=await invoke<string|null>("browse_install_location");if(path&&input&&input.isConnected)input.value=path;}
+    catch(e){error=String(e);render();}
+    return;
+  }
   if(target.dataset.dependencyBrowse){
     const form=target.closest("form");
     const input=form?.querySelector<HTMLInputElement>('input[name="path"]');
@@ -178,6 +184,7 @@ app.addEventListener("submit",async event=>{
   const form=event.target as HTMLFormElement;
   if(starting){event.preventDefault();return;}
   if(form.id==="inference-form"){event.preventDefault();await saveInference(form,settings.repository,()=>{if(page==="Settings")render();});return;}
+  if(form.dataset.installLocation){event.preventDefault();await saveInstallLocation(form,settings.repository,()=>{if(page==="Settings")render();});return;}
   if(form.dataset.dependencyForm){event.preventDefault();await configureDependency(form,settings.repository,()=>{if(page==="Settings")render();});return;}
   if(form.dataset.hubForm){event.preventDefault();await handleHubForm(form,render);return;}
   if(form.id==="performance-form"){
