@@ -5,6 +5,12 @@ const TerrainCamera = {
  clipRange(near,far){
   return Number.isFinite(near)&&Number.isFinite(far)&&near>=.01&&near<=100&&far>near&&far<=50000?[near,far]:null;
  },
+ clipSlider(range,axis,exponent){
+  if(!Number.isFinite(exponent)||!this.clipRange(...range)||(axis!==0&&axis!==1))return null;
+  const v=Number(Math.pow(10,exponent).toPrecision(4));
+  const [near,far]=range;
+  return axis===0?this.clipRange(Math.max(.01,Math.min(100,far*.99,v)),far):this.clipRange(near,Math.min(50000,Math.max(.02,near*1.01,v)));
+ },
  clipPreset(name){return name==="near"?[.5,5000]:name==="indoor"?[.5,500]:[.05,5000];},
  offsetStats(a,b,da,db,tol){
   let max=0,sum=0,sq=0,exact=0,over=0;
@@ -784,7 +790,7 @@ class Terrain3D {
   this.el("isolateLoad").onclick=()=>this.loadIsolatedInstance();
   this.el("isolateMode").onchange=()=>this.draw();
   this.clipPlanes=TerrainCamera.clipPreset("default");this.customClipPlanes=this.clipPlanes.slice();
-  const setClip=range=>{this.clipPlanes=range.slice();this.el("clipNear").value=range[0];this.el("clipFar").value=range[1];this.clipError="";this.draw();};
+  const setClip=range=>{this.clipPlanes=range.slice();this.el("clipNear").value=range[0];this.el("clipFar").value=range[1];this.el("clipNearSlider").value=Math.log10(range[0]);this.el("clipFarSlider").value=Math.log10(range[1]);this.clipError="";this.draw();};
   this.el("depthRange").onchange=()=>setClip(this.el("depthRange").value==="custom"?this.customClipPlanes:TerrainCamera.clipPreset(this.el("depthRange").value));
   this.el("applyClip").onclick=()=>{
    const range=TerrainCamera.clipRange(this.el("clipNear").valueAsNumber,this.el("clipFar").valueAsNumber);
@@ -792,6 +798,11 @@ class Terrain3D {
    this.customClipPlanes=range.slice();this.el("depthRange").value="custom";setClip(range);
   };
   for(const id of ["clipNear","clipFar"])this.el(id).addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();this.el("applyClip").click();}});
+  for(const [axis,id] of ["clipNearSlider","clipFarSlider"].entries())this.el(id).oninput=()=>{
+   const range=TerrainCamera.clipSlider(this.clipPlanes,axis,this.el(id).valueAsNumber);
+   if(!range)return;
+   this.customClipPlanes=range.slice();this.el("depthRange").value="custom";setClip(range);
+  };
   this.el("resetClip").onclick=()=>{this.el("depthRange").value="default";this.customClipPlanes=TerrainCamera.clipPreset("default");setClip(this.customClipPlanes);};
   this.el("unlitDiagnostic").onchange=()=>this.draw();
   this.depthBits=gl.getParameter(gl.DEPTH_BITS);
