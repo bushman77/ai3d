@@ -84,37 +84,68 @@ fn positive(n: u64) -> Option<u64> { (n > 0).then_some(n) }
 // Fixed program/arguments only. Bound duration and retained output; drain excess
 // output to avoid filling the child pipe. No shell interpolation of user input.
 pub(crate) fn run(program: &str, args: &[&str], seconds: u64) -> Result<String, String> {
-    let mut cmd = Command::new(program);
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    #[cfg(windows)] {
+    run_capture(program,args,seconds,&[],None).map(|(out,_)|out)
+}
+pub(crate) fn run_capture(program:&str,args:&[&str],seconds:u64,variables:&[(String,String)],directory:Option<&Path>)->Result<(String,String),String>{
+    let mut cmd=Command::new(program);
+    cmd.args(args).envs(variables.iter().map(|(k,v)|(k,v)))
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some(dir)=directory{cmd.current_dir(dir);}
+    #[cfg(windows)]{
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    let mut child = cmd.spawn().map_err(|e| format!("{program}: {e}"))?;
-    let mut stdout = child.stdout.take().ok_or("Missing probe stdout")?;
-    let reader = thread::spawn(move || {
-        let mut kept = Vec::new(); let mut buf = [0u8; 8192];
-        loop {
-            let n = stdout.read(&mut buf)?;
-            if n == 0 { break; }
-            if kept.len() + n <= 4 * 1024 * 1024 { kept.extend_from_slice(&buf[..n]); }
-            else { return Err(std::io::Error::other("Probe output exceeds 4 MiB")); }
-        }
-        Ok::<_,std::io::Error>(kept)
-    });
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                if !status.success() { return Err(format!("{program}: exit {status}")); }
-                // Standard inventory utilities do not spawn persistent stdout owners.
-                let output = reader.join().map_err(|_| "Probe reader failed")?.map_err(|e| e.to_string())?;
-                return Ok(String::from_utf8_lossy(&output).into_owned());
-            }
-            Ok(None) if start.elapsed() < Duration::from_secs(seconds) => thread::sleep(Duration::from_millis(40)),
-            _ => { let _ = child.kill(); let _ = child.wait(); return Err(format!("{program}: timed out or wait failed")); }
-        }
+    let mut child=cmd.spawn().map_err(|e|format!("{program}: {e}"))?;
+    let stdout=child.stdout.take().ok_or("Missing probe stdout")?;
+    let stderr=child.stderr.take().ok_or("Missing probe stderr")?;
+    // Drain both pipes concurrently. A child can otherwise block on a full
+    // stderr pipe while Studio is waiting for stdout.
+    fn reader<R:Read+Send+'static>(mut stream:R,limit:usize)->std::sync::mpsc::Receiver<Result<(Vec<u8>,bool),std::io::Error>>{
+        let (tx,rx)=std::sync::mpsc::sync_channel(1);
+        thread::spawn(move||{
+            let result=(||{
+                let mut kept=Vec::new();let mut buf=[0u8;8192];let mut truncated=false;
+                loop{
+                    let n=stream.read(&mut buf)?;
+                    if n==0{break;}
+                    let remaining=limit.saturating_sub(kept.len());
+                    kept.extend_from_slice(&buf[..n.min(remaining)]);
+                    truncated|=n>remaining;
+                }
+                Ok((kept,truncated))
+            })();
+            let _=tx.send(result);
+        });
+        rx
     }
+    let out=reader(stdout,4*1024*1024);
+    let err=reader(stderr,64*1024);
+    let start=Instant::now();
+    let budget=Duration::from_secs(seconds);
+    let status=loop{
+        match child.try_wait(){
+            Ok(Some(status))=>break status,
+            Ok(None) if start.elapsed()<budget=>thread::sleep(Duration::from_millis(40)),
+            _=>{let _=child.kill();let _=child.wait();return Err(format!("{program}: timed out or wait failed"));}
+        }
+    };
+    // Keep the deadline even when a descendant retains an inherited pipe.
+    let receive=|rx:std::sync::mpsc::Receiver<Result<(Vec<u8>,bool),std::io::Error>>|{
+        rx.recv_timeout(budget.saturating_sub(start.elapsed())).map_err(|_|format!("{program}: output collection timed out"))?
+            .map_err(|e|e.to_string())
+    };
+    let (out,overflow)=receive(out)?;
+    let (err,truncated)=receive(err)?;
+    let output=String::from_utf8_lossy(&out).into_owned();
+    let mut diagnostic=String::from_utf8_lossy(&err).trim().to_owned();
+    if truncated{diagnostic.push_str("\n[stderr truncated]");}
+    if !status.success(){
+        let evidence=if diagnostic.is_empty(){output.trim()}else{&diagnostic};
+        let evidence:String=evidence.chars().filter(|c|!c.is_control()||*c=='\n'||*c=='\t').take(4000).collect();
+        return Err(if evidence.is_empty(){format!("{program}: exit {status}")}else{format!("{program}: exit {status}\n{evidence}")});
+    }
+    if overflow{return Err("Probe stdout exceeds 4 MiB".into());}
+    Ok((output,diagnostic))
 }
 fn mib(s: &str) -> Option<u64> { s.trim().parse::<u64>().ok()?.checked_mul(1024*1024) }
 fn pci(s: &str) -> Option<String> {
@@ -348,6 +379,19 @@ pub async fn hardware_snapshot(app:tauri::AppHandle)->Result<Hardware,String>{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn probe_preserves_failure_stderr_and_success_stdout(){
+        #[cfg(windows)] let program=std::env::var("ComSpec").unwrap_or_else(|_|r"C:\Windows\System32\cmd.exe".into());
+        #[cfg(not(windows))] let program="/bin/sh".to_owned();
+        #[cfg(windows)] let fail=["/D","/C","echo missing-toolchain 1>&2 & exit /b 1"];
+        #[cfg(not(windows))] let fail=["-c","printf 'missing-toolchain' >&2; exit 1"];
+        let error=run(&program,&fail,5).unwrap_err();
+        assert!(error.contains("missing-toolchain"),"{error}");
+        #[cfg(windows)] let ok=["/D","/C","echo version-1 & echo warning 1>&2"];
+        #[cfg(not(windows))] let ok=["-c","printf 'version-1'; printf 'warning' >&2"];
+        let (stdout,stderr)=run_capture(&program,&ok,5,&[],None).unwrap();
+        assert_eq!(stdout.trim(),"version-1");
+        assert_eq!(stderr.trim(),"warning");
+    }
     #[test] fn vendor_and_pci_identity(){
         assert_eq!(vendor_name(0x10de),"NVIDIA");
         assert_eq!(vendor_name(0x1002),"AMD");
