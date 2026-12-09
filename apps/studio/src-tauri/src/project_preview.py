@@ -214,10 +214,31 @@ def render(points,kind):
                 pixels[at:at+3]=rgb
     return png(pixels)
 
+def layout_points(root,path,schema):
+    data=read_json(root,path)
+    require(data.get("schema")==schema,"Unknown architecture layout")
+    rows=data["buildings"]
+    require(0<len(rows)<=2000,"Layout preview budget exceeded")
+    result=[]
+    for row in rows:
+        x0,y0,x1,y1=row["bounds_xy"]
+        x,y,z=row["position"]
+        require(vector((x0,y0,z)) and vector((x1,y1,z)) and x0<=x1 and y0<=y1,"Invalid building bounds")
+        # Closed-pose AABB footprints from the actual layout report,
+        # never synthesized building walls or inferred heights.
+        for i in range(3):
+            for j in range(3):
+                result.append((x0+(x1-x0)*i/2,y0+(y1-y0)*j/2,z))
+    return result
+
 def preview(root,kind):
     root=Path(root).resolve(strict=True)
     if kind=="world":points=world(root)
     elif kind=="export":points=eqg(root)
+    elif kind=="architecture" and (root/"layout.json").is_file():
+        points=layout_points(root,root/"layout.json","ai3d.settlement.layout.v1")
+    elif kind=="architecture" and (root/"pack.json").is_file():
+        points=layout_points(root,root/"pack.json","ai3d.settlement.game_pack.v1")
     elif kind in ("architecture","character"):points=glb(root,representative(root))
     else:raise ValueError("Unsupported project type")
     return "data:image/png;base64,"+base64.b64encode(render(points,kind)).decode("ascii")
