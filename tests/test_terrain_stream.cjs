@@ -91,3 +91,41 @@ test("missing isolated bounds preserve existing budgeted order",()=>{
  const r=stream.facilityPlan({pages},null,{page_ids:["b","a"]},[0,0,0]);
  assert.deepEqual(Array.from(r.selected),["b","a"]);assert.equal(r.indexed,0);
 });
+
+test("nearby nested architecture gets budget before closer props",()=>{
+ const meta=(layer,meshes=100)=>({nested_interior:true,label:"Interior: SE_Ecolab_Geological_060_"+layer,draw_triangles:6000000,placements:1000,meshes});
+ const pages={props:meta("Props"),foliage:meta("Foliage"),art:meta("Art"),art2:meta("Art_02"),cave:meta("Cave_01"),far:meta("Art_03"),other:meta("Art")};
+ const box=x=>({lo:[x,0,0],hi:[x+1,1,1]});
+ const spatial={facility_pages:{props:box(0),foliage:box(1),art:box(8),art2:box(22),cave:box(64),far:box(65),other:box(0)}};
+ const r=stream.facilityPlan({pages},spatial,{page_ids:["props","foliage","art","art2","cave","far"]},[0,0,0]);
+ assert.deepEqual(Array.from(r.selected),["art","art2","cave"]);
+ assert.equal(r.nearby_structure_pages,3);
+ assert.equal(r.selected_structure_pages,3);
+ assert.equal(r.used.meshes,300);
+ assert.deepEqual(Array.from(r.pages.find(p=>p.id==="props").budget_reasons),["meshes"]);
+ assert.equal(r.pages.find(p=>p.id==="far").priority_structure,false);
+ assert.ok(!r.pages.some(p=>p.id==="other"));
+});
+test("structure that cannot fit reports budget reasons without preventing smaller pages",()=>{
+ const meta=(layer,t,p,m)=>({nested_interior:true,label:"Interior: SE_Ecolab_Geological_060_"+layer,draw_triangles:t,placements:p,meshes:m});
+ const pages={large:meta("Art",25000000,60001,385),small:meta("Art_02",1,1,1),prop:meta("Props",1,1,1)};
+ const box={lo:[0,0,0],hi:[1,1,1]};
+ const r=stream.facilityPlan({pages},{facility_pages:{large:box,small:box,prop:box}},{page_ids:Object.keys(pages)},[0,0,0]);
+ assert.deepEqual(Array.from(r.selected),["small","prop"]);
+ assert.equal(r.nearby_structure_pages,2);assert.equal(r.selected_structure_pages,1);
+ assert.deepEqual(Array.from(r.pages.find(p=>p.id==="large").budget_reasons),["draw_triangles","placements","meshes"]);
+});
+test("facility plan reports page-cap omissions and preserves unknown-bound order",()=>{
+ const pages=Object.fromEntries(Array.from({length:10},(_,i)=>["p"+i,{draw_triangles:1,placements:1,meshes:1}]));
+ const r=stream.facilityPlan({pages},null,{page_ids:Object.keys(pages)},[0,0,0]);
+ assert.equal(r.selected.length,8);assert.equal(r.pages.length,10);
+ assert.deepEqual(Array.from(r.pages[8].budget_reasons),["pages"]);
+ assert.equal(r.pages[8].distance_m,null);
+ assert.equal(r.nearby_structure_pages,0);
+});
+test("non-nested art retains distance ordering",()=>{
+ const meta={draw_triangles:24000000,placements:1,meshes:1};
+ const pages={props:{...meta,label:"Props"},art:{...meta,label:"Art_02"}};
+ const r=stream.facilityPlan({pages},{facility_pages:{props:{lo:[0,0,0],hi:[1,1,1]},art:{lo:[20,0,0],hi:[21,1,1]}}},{page_ids:["props","art"]},[0,0,0]);
+ assert.deepEqual(Array.from(r.selected),["props"]);assert.equal(r.nearby_structure_pages,0);
+});
