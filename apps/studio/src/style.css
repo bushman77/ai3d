@@ -160,3 +160,10 @@ dt{color:#9caec4}dd{margin:0;overflow-wrap:anywhere}
 .dependency-warning{color:#e5b77c}
 .dependency-config{margin:10px 0 16px;max-width:680px}
 .settings-refresh{margin-left:auto}
+
+/* UI-008A: real project art, with category still visible over the screenshot. */
+.project-art{width:100%;height:auto;aspect-ratio:16/9;min-height:100px}
+.project-art>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.project-art.has-preview small{z-index:1;background:#101820d9;border-radius:4px;padding:3px 6px;color:#eef4fc}
+.project-detail-preview{width:min(100%,480px);margin:14px 0;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.project-detail-preview .project-art{aspect-ratio:16/9}
