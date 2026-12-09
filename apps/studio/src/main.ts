@@ -50,35 +50,65 @@ const webgl = (() => {
   } catch { return "WebGL2 unavailable"; }
 })();
 function navigate(next: Page) { page = next; search = ""; selected = null; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
+const previewFailures=new Map<string,string>();
 function art(p:Project){
-  const preview=previewCache.get(p.path);
-  return '<span class="project-art '+escape(p.kind.toLowerCase())+(preview?' has-preview':'')+'"'+(p.has_preview?' data-preview-project="'+escape(p.path)+'"':'')+'>'+
-    (preview?'<img alt="" src="'+escape(preview)+'">':'<span>'+symbol(p.kind)+'</span>')+'<small>'+escape(p.kind)+'</small></span>';
+  const preview=previewCache.get(p.path),generated=preview?.startsWith("data:image/png;base64,");
+  const status=preview?(generated?"Generated preview":"Project image"):previewCache.has(p.path)?"Preview unavailable":"Loading preview";
+  return '<span class="project-art '+escape(p.kind.toLowerCase())+(preview?' has-preview':'')+'" data-preview-project="'+escape(p.path)+'" title="'+escape(previewFailures.get(p.path)||status)+'">'+
+    (preview?'<img alt="" src="'+escape(preview)+'">':'<span>'+symbol(p.kind)+'</span>')+'<small>'+escape(p.kind)+'</small><span class="preview-state">'+escape(status)+'</span></span>';
+}
+let previewQueue:{path:string;epoch:number}[]=[];
+let previewWorkers=0;
+function paintPreview(path:string,data:string|null){
+  for(const element of document.querySelectorAll<HTMLElement>("[data-preview-project]")){
+    if(element.dataset.previewProject!==path)continue;
+    if(data){
+      const img=document.createElement("img");img.alt="";img.src=data;
+      element.querySelector(":scope > span:not(.preview-state)")?.remove();
+      element.querySelector("img")?.remove();
+      element.prepend(img);element.classList.add("has-preview");
+    }
+    const status=data?(data.startsWith("data:image/png;base64,")?"Generated preview":"Project image"):"Preview unavailable";
+    const label=element.querySelector(".preview-state");
+    if(label)label.textContent=status;
+    element.title=previewFailures.get(path)||status;
+  }
+}
+function runPreviewQueue(){
+  while(previewWorkers<2&&previewQueue.length){
+    const item=previewQueue.shift()!;
+    if(item.epoch!==previewEpoch||previewCache.has(item.path)){previewPending.delete(item.path);continue;}
+    if(!Array.from(document.querySelectorAll<HTMLElement>("[data-preview-project]")).some(el=>el.dataset.previewProject===item.path)){
+      previewPending.delete(item.path);continue;
+    }
+    previewWorkers++;
+    void (async()=>{
+      try{
+        const raw=await invoke<string|null>("project_thumbnail",{project:item.path});
+        const data=raw&&/^data:image\/(jpeg|png);base64,/.test(raw)?raw:null;
+        if(item.epoch===previewEpoch){
+          previewCache.set(item.path,data);paintPreview(item.path,data);
+        }
+      }catch(e){
+        if(item.epoch===previewEpoch){previewFailures.set(item.path,String(e));previewCache.set(item.path,null);paintPreview(item.path,null);}
+      }finally{
+        previewPending.delete(item.path);previewWorkers--;runPreviewQueue();
+        if(item.epoch!==previewEpoch)hydratePreviews();
+      }
+    })();
+  }
 }
 function hydratePreviews(){
   previewObserver?.disconnect();
-  const epoch=previewEpoch;
-  const load=async(el:HTMLElement)=>{
-    const path=el.dataset.previewProject;
-    if(!path||previewPending.has(path)||previewCache.has(path))return;
-    previewPending.add(path);
-    try{
-      const data=await invoke<string|null>("project_thumbnail",{project:path});
-      if(epoch!==previewEpoch)return;
-      previewCache.set(path,data);
-      if(data&&data.startsWith("data:image/jpeg;base64,")){
-        for(const element of document.querySelectorAll<HTMLElement>("[data-preview-project]")){
-          if(element.dataset.previewProject!==path)continue;
-          const img=document.createElement("img");img.alt="";img.src=data;
-          element.querySelector(":scope > span")?.remove();
-          element.prepend(img);element.classList.add("has-preview");
-        }
-      }
-    }catch{if(epoch===previewEpoch)previewCache.set(path,null);}
-    finally{previewPending.delete(path);}
-  };
   const observer=new IntersectionObserver(entries=>{
-    for(const entry of entries){if(entry.isIntersecting){observer.unobserve(entry.target);void load(entry.target as HTMLElement);}}
+    for(const entry of entries){
+      if(!entry.isIntersecting)continue;
+      observer.unobserve(entry.target);
+      const path=(entry.target as HTMLElement).dataset.previewProject;
+      if(!path||previewPending.has(path)||previewCache.has(path))continue;
+      previewPending.add(path);previewQueue.push({path,epoch:previewEpoch});
+    }
+    runPreviewQueue();
   },{rootMargin:"100px"});
   previewObserver=observer;
   for(const el of document.querySelectorAll<HTMLElement>("[data-preview-project]")){
@@ -109,7 +139,7 @@ function details(p: Project) {
     <dt>Directory</dt><dd class="path">${escape(p.path)}</dd>
     <dt>Detected artifact</dt><dd>${escape(p.evidence)}</dd>
     <dt>Availability</dt><dd>File detected; contents not fully validated</dd>
-    </dl><div class="actions">${p.kind==="Worlds"?`<button class="primary" data-action="open-world-viewer" ${viewerBusy||!p.viewer_available?"disabled":""}>${viewerBusy?"Starting viewer…":"Open world viewer"}</button>`:""}<button data-action="choose-project-preview" ${busy?"disabled":""}>${p.has_preview?"Change preview":"Choose screenshot"}</button><button data-action="copy">Copy project path</button></div>${p.kind==="Worlds"&&!p.viewer_available?`<p class="muted">Viewer profile missing or incomplete. Add a studio-viewer.json with matching terrain and spatial index files; no world data will be guessed.</p>`:p.kind==="Worlds"?`<p class="muted">Opens the existing terrain viewer in your default browser. Capture preview in the viewer, then choose the screenshot here.</p>`:`<p class="muted">Interactive viewers for this project type are not connected yet.</p>`}${activeViewer?`<p class="muted">Active viewer: ${escape(activeViewer.project)}</p><button data-action="stop-world-viewer" ${viewerBusy?"disabled":""}>Stop viewer</button>`:""}</section>`;
+    </dl><div class="actions">${p.kind==="Worlds"?`<button class="primary" data-action="open-world-viewer" ${viewerBusy||!p.viewer_available?"disabled":""}>${viewerBusy?"Starting viewer…":"Open world viewer"}</button>`:""}<button data-action="choose-project-preview" ${busy?"disabled":""}>${p.has_preview?"Change preview":"Choose screenshot"}</button><button data-action="copy">Copy project path</button></div>${p.kind==="Worlds"&&!p.viewer_available?`<p class="muted">Viewer profile missing or incomplete. Add a studio-viewer.json with matching terrain and spatial index files; no world data will be guessed.</p>`:p.kind==="Worlds"?`<p class="muted">Opens the existing terrain viewer in your default browser. Capture preview in the viewer, then choose the screenshot here.</p>`:`<p class="muted">Generated previews use sampled local geometry or layout data. Interactive viewers for this project type are not connected yet.</p>`}${activeViewer?`<p class="muted">Active viewer: ${escape(activeViewer.project)}</p><button data-action="stop-world-viewer" ${viewerBusy?"disabled":""}>Stop viewer</button>`:""}</section>`;
 }
 function home() {
   const last = projects().find(p => p.path===settings.last_project);
@@ -146,7 +176,7 @@ function render() {
     <main>${error?`<div role="alert" class="notice error">${escape(error)} <button data-page="Settings">Settings</button></div>`:""}
     ${message?`<div role="status" class="notice">${escape(message)}</div>`:""}
     ${(inventory?.warnings||[]).map(w=>`<div class="notice">${escape(w)}</div>`).join("")}
-    ${content()}</main><footer><span>${escape(webgl)}</span><span>UI-008A · Project previews and viewer</span></footer></div></div>`;
+    ${content()}</main><footer><span>${escape(webgl)}</span><span>UI-008B · All workspace previews</span></footer></div></div>`;
   hydratePreviews();
   const input = document.querySelector<HTMLInputElement>("#search");
   if (input) input.oninput = () => {
@@ -159,7 +189,7 @@ async function scan() {
   busy=true;error="";message="";render();
   try {
     inventory=await invoke<Inventory>("scan_workspace",{repository:settings.repository});
-    previewEpoch++;previewCache.clear();
+    previewEpoch++;previewCache.clear();previewFailures.clear();for(const job of previewQueue)previewPending.delete(job.path);previewQueue=[];
     selected=projects().find(p=>p.path===selected?.path)||null;
   } catch(e) { inventory=null;selected=null;error=String(e); }
   finally {busy=false;render();}
