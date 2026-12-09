@@ -361,6 +361,7 @@ if(typeof module!=="undefined")module.exports=Object.assign(TerrainCamera,{norma
 // Root-cell paging is an approximation, not geometry-frustum culling.
 // Hard caps apply to resident pages, including candidate previews.
 const TerrainStream={
+ isBlockedStation(p){return !!p?.supplemental&&/(?:^|_)BlockedEcolab(?:_|$)/i.test((p.label||"").replace(/^Additional: /,""));},
  plan(index,focus,span,tileSize,includeCandidates){
   if(span>tileSize*5)return index.overview?[index.overview]:[];
   const dist=c=>Math.hypot((c.x+.5)*tileSize-focus[0],(c.y+.5)*tileSize-focus[1]);
@@ -389,7 +390,7 @@ const TerrainStream={
  },
  // Candidate detail has its own pool, and is selected horizontally so a
  // deep interior is not excluded just because the player is on the surface.
- candidateSelection(index,spatial,focus,radius,pool="facility"){
+ candidateSelection(index,spatial,focus,radius,pool="facility",includeBlocked=false){
   if(!spatial)return {selected:[],nearby:0,groups:0,completeGroups:0};
   const groups=new Map();
   const xy=id=>Math.hypot(...focus.slice(0,2).map((v,i)=>Math.max(spatial.pages[id].lo[i]-v,0,v-spatial.pages[id].hi[i])));
@@ -399,6 +400,7 @@ const TerrainStream={
   for(const id of Object.keys(spatial.pages)){
    const p=index.pages[id];if(!p?.candidate||p.block_landscape)continue;
    if(pool==="facility"?p.supplemental:!p.supplemental||p.supplemental_kind!==pool)continue;
+   if(!includeBlocked&&this.isBlockedStation(p))continue;
    const key=p.facility_id?"facility:"+p.facility_id:"page:"+id;
    if(!groups.has(key))groups.set(key,[]);
    groups.get(key).push(id);
@@ -691,6 +693,7 @@ class Terrain3D {
   this.el("fixture3d").onclick=()=>{this.stopStream();this.makeFixture();};
   this.el("autoStream").onchange=()=>{if(this.el("autoStream").checked){this.environmentGeneration++;this.clearEnvironment();this.el("environmentVisible").checked=true;this.scheduleStream(true);}else{this.stopStream();if(this.worldPages)this.chooseWorldCell();}};
   this.el("streamCandidates").onchange=()=>this.scheduleStream(true);
+  this.el("streamBlockedStations").onchange=()=>{this.scheduleStream(true);this.draw();};
   this.el("streamLandscapes").onchange=()=>{this.scheduleStream(true);this.draw();};
   this.el("probeLocal").onclick=()=>this.probeLocal();
   this.el("spatialStream").onchange=()=>this.scheduleStream(true);
@@ -818,7 +821,7 @@ class Terrain3D {
   this.el("cameraLook").setAttribute("aria-pressed",String(enabled));
  }
  meshGroupKey(g){return g.pageId&&g.meshId?g.pageId+"/"+g.meshId:null;}
- meshGroupVisible(g){return !this.hiddenMeshGroups.has(this.meshGroupKey(g));}
+ meshGroupVisible(g){return !this.hiddenMeshGroups.has(this.meshGroupKey(g))&&(!this.el("autoStream").checked||this.el("streamBlockedStations").checked||!TerrainStream.isBlockedStation(this.worldPages?.pages[g.pageId]));}
  walkGroups(){
   if(!this.el("environmentVisible").checked)return [];
   const groups=this.el("autoStream").checked?[...this.streamGroups.entries()].filter(([id])=>!this.worldPages?.pages[id]?.block_landscape||this.el("streamLandscapes").checked).flatMap(([,e])=>e.groups):this.environmentGroups;
@@ -938,6 +941,7 @@ class Terrain3D {
    for(const p of d.page_candidates)p.viewer_status=!auto?"manual_mode_unknown":resident.has(p.id)?"resident":planned.has(p.id)?"planned_not_resident":(p.block_landscape?!this.el("streamLandscapes").checked:p.candidate&&!candidateEnabled)&&!facility?"candidate_disabled":"not_selected_by_stream_plan";
    d.viewer_column=column;
    d.viewer.hidden_mesh_groups=[...this.hiddenMeshGroups];
+   d.viewer.blocked_station_variants_enabled=this.el("streamBlockedStations").checked;
    const select=this.el("probeMeshSelect");select.replaceChildren();const seen=new Set();
    for(const hit of column.hits){
     if(!hit.page_id||!hit.mesh_id||hit.source==="block landscape")continue;
@@ -996,14 +1000,14 @@ class Terrain3D {
   const radius=Math.min(2000,Math.max(256,span*.65));
   const separateCandidates=!!this.spatial&&span<=this.tileSize*5&&this.el("streamCandidates").checked;
   this.candidateSelection=separateCandidates?TerrainStream.candidateSelection(this.worldPages,this.spatial,focus,radius):null;
-  this.supplementalSelections=separateCandidates?["assembly","vegetation"].map(k=>TerrainStream.candidateSelection(this.worldPages,this.spatial,focus,radius,k)):[];
+  this.supplementalSelections=separateCandidates?["assembly","vegetation"].map(k=>TerrainStream.candidateSelection(this.worldPages,this.spatial,focus,radius,k,this.el("streamBlockedStations").checked)):[];
   const sharedCandidates=this.el("streamCandidates").checked&&!separateCandidates;
   const ordinary=this.spatial&&this.el("spatialStream").checked&&span<=this.tileSize*5?
    TerrainStream.spatialPlan(this.worldPages,this.spatial,focus,radius,sharedCandidates):
    TerrainStream.plan(this.worldPages,focus,span,this.tileSize,sharedCandidates);
   this.landscapeSelection=this.el("streamLandscapes").checked&&span<=this.tileSize*5?
    TerrainStream.landscapeSelection(this.worldPages,this.spatial,focus,radius):{selected:[],nearby:0};
-  return [...this.landscapeSelection.selected,...(this.candidateSelection?.selected||[]),...ordinary,...this.supplementalSelections.flatMap(c=>c.selected)];
+  return [...this.landscapeSelection.selected,...(this.candidateSelection?.selected||[]),...ordinary,...this.supplementalSelections.flatMap(c=>c.selected)].filter(id=>this.el("streamBlockedStations").checked||!TerrainStream.isBlockedStation(this.worldPages.pages[id]));
  }
  scheduleStream(force=false){
   if(!this.worldPages||this.lost||!this.el("autoStream").checked)return;

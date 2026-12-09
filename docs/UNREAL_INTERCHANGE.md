@@ -920,3 +920,7 @@ When no visible terrain intersects the spawn XY, Walk on surface may use an actu
 ## EQ-018F: stationary perspective free look
 
 Ctrl+left drag retains map orbit. Ctrl+right drag enters a persistent perspective camera at the current view-center/pivot plane position, then changes yaw and pitch without moving the eye. No gravity or collision is applied in this inspection mode. Wheel moves forward/back along the view direction, Shift+wheel moves vertically (finer steps), plain drag translates the eye. Ctrl+left or the Return to orbit view button exits perspective. Probes and local streaming use the actual eye position; walking can start at the eye minus 1.7m. Existing geometry is unchanged. Restart the viewer and hard refresh.
+
+## EQ-018G: open Ecolab exploration preview
+
+Supplemental pages explicitly named `BlockedEcolab` are excluded by default from automatic selection, rendering and walking collision. They remain in the immutable page library and can be enabled via Include blocked Ecolab variants. This is an open-station inspection preference, not a resolved source activation rule. It does not remove tarps, add missing geometry or establish which station variant is active in the original world. Restart the viewer and hard refresh; no regeneration needed.

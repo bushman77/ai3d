@@ -55,3 +55,11 @@ test("supplemental assembly and vegetation pools cannot consume facility slots",
  assert.deepEqual(Array.from(stream.candidateSelection(index,spatial,[5,5,0],50,"assembly").selected),["a"]);
  assert.deepEqual(Array.from(stream.candidateSelection(index,spatial,[5,5,0],50,"vegetation").selected),["v"]);
 });
+
+test("explicit blocked Ecolab pages are excluded from open-station preview unless enabled",()=>{
+ const m={candidate:true,supplemental:true,supplemental_kind:"assembly",draw_triangles:100,placements:1,meshes:1};
+ const index={pages:{closed:{...m,label:"Additional: CB_Arrakis_Ecolab_M_01_BlockedEcolab"},open:{...m,label:"Additional: CB_Arrakis_Ecolab_M_01_Entrance"}}};
+ const spatial={pages:Object.fromEntries(Object.keys(index.pages).map(id=>[id,{lo:[0,0,0],hi:[10,10,10]}]))};
+ assert.deepEqual(Array.from(stream.candidateSelection(index,spatial,[5,5,0],50,"assembly").selected),["open"]);
+ assert.deepEqual(Array.from(stream.candidateSelection(index,spatial,[5,5,0],50,"assembly",true).selected),["closed","open"]);
+});
