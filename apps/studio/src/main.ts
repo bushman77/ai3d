@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
 import { openModelHub, renderModelHub, handleHubClick, handleHubChange, handleHubForm } from "./modelHub";
+import { type Performance, defaultPerformance, openSystemSettings, refreshHardware, selectSettingsSection, renderSystemSettings, parsePerformance } from "./systemSettings";
 
-type Settings = { repository: string; last_project: string | null };
+type Settings = { repository: string; last_project: string | null; performance: Performance };
 type Project = { name: string; kind: string; detail: string; path: string; evidence: string; modified: number };
 type Runtime = { name: string; location: string | null; detail: string };
 type Inventory = { projects: Project[]; runtimes: Runtime[]; warnings: string[] };
@@ -20,7 +21,7 @@ const descriptions: Record<string,string> = {
 };
 const app = document.querySelector<HTMLDivElement>("#app")!;
 let page: Page = "Home";
-let settings: Settings = {repository:"",last_project:null};
+let settings: Settings = {repository:"",last_project:null,performance:{...defaultPerformance}};
 let inventory: Inventory | null = null;
 let selected: Project | null = null;
 let search = "";
@@ -40,7 +41,7 @@ const webgl = (() => {
     return "WebGL2 context available";
   } catch { return "WebGL2 unavailable"; }
 })();
-function navigate(next: Page) { page = next; search = ""; selected = null; render(); if(next==="Model Hub")openModelHub(settings.repository,render); }
+function navigate(next: Page) { page = next; search = ""; selected = null; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();}); }
 function card(p: Project) {
   const date = p.modified ? new Date(p.modified*1000).toLocaleDateString() : "Unknown";
   return `<button class="project-card" data-project="${escape(p.path)}">
@@ -85,7 +86,7 @@ function home() {
 function content() {
   if (page==="Home") return home();
   if (page==="Model Hub") return renderModelHub();
-  if (page==="Settings") return `<h1>Settings</h1>${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">The existing terrain renderer will be integrated in a later milestone.</p></section>`;
+  if (page==="Settings") return renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">The existing terrain renderer will be integrated in a later milestone.</p></section>`,settings.performance);
   if (page==="Runtime manager") return `<h1>Runtime manager</h1><p class="lead">Local tool discovery. Paths are detected, not executed or version-validated.</p>
     <button data-action="scan" ${busy?"disabled":""}>Refresh detection</button>
     <section class="panel runtime-table">${(inventory?.runtimes||[]).map(r=>`<div class="runtime"><div><strong>${escape(r.name)}</strong><small>${escape(r.detail)}</small><span class="path">${escape(r.location||"No matching path detected")}</span></div><span class="${r.location?"found":"muted"}">${r.location?"Path found":"Not detected"}</span></div>`).join("") || "<p>No runtime inventory yet.</p>"}</section>`;
@@ -106,7 +107,7 @@ function render() {
     <main>${error?`<div role="alert" class="notice error">${escape(error)} <button data-page="Settings">Settings</button></div>`:""}
     ${message?`<div role="status" class="notice">${escape(message)}</div>`:""}
     ${(inventory?.warnings||[]).map(w=>`<div class="notice">${escape(w)}</div>`).join("")}
-    ${content()}</main><footer><span>${escape(webgl)}</span><span>UI-002 · Model Hub · No inference execution</span></footer></div></div>`;
+    ${content()}</main><footer><span>${escape(webgl)}</span><span>UI-003 · Hardware and resource policy</span></footer></div></div>`;
   const input = document.querySelector<HTMLInputElement>("#search");
   if (input) input.oninput = () => {
     const pos = input.selectionStart; search = input.value; render();
@@ -124,6 +125,8 @@ async function scan() {
 }
 app.addEventListener("click",async event=>{
   const target=(event.target as Element).closest<HTMLElement>("button");if(!target)return;
+  if(target.dataset.settingsSection){selectSettingsSection(target.dataset.settingsSection,render);return;}
+  if(target.dataset.action==="refresh-hardware"){await refreshHardware(()=>{if(page==="Settings")render();});return;}
   if(target.dataset.hub){await handleHubClick(target,render);return;}
   const destination=target.dataset.page as Page|undefined;
   if(destination){navigate(destination);return;}
@@ -149,11 +152,17 @@ app.addEventListener("change",event=>{const target=event.target;if(target instan
 app.addEventListener("submit",async event=>{
   const form=event.target as HTMLFormElement;
   if(form.dataset.hubForm){event.preventDefault();await handleHubForm(form,render);return;}
+  if(form.id==="performance-form"){
+    event.preventDefault();if(busy)return;
+    const performance=parsePerformance(form);busy=true;error="";message="";
+    try{settings=await invoke<Settings>("save_settings",{settings:{...settings,performance}});message="Resource policy saved.";}
+    catch(e){error=String(e);}finally{busy=false;render();}return;
+  }
   if(form.id!=="settings-form")return;
   event.preventDefault();if(busy)return;
   const repository=(document.querySelector<HTMLInputElement>("#repository")?.value||"").trim();
   busy=true;error="";message="";render();
-  try{settings=await invoke<Settings>("save_settings",{settings:{repository,last_project:null}});}
+  try{settings=await invoke<Settings>("save_settings",{settings:{...settings,repository,last_project:null}});}
   catch(e){error=String(e);busy=false;render();return;}
   busy=false;await scan();
 });
