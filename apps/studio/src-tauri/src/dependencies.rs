@@ -25,6 +25,8 @@ struct Dependency {
     official_source: Option<String>,
     #[serde(default)]
     configured_path: Option<String>,
+    #[serde(default)]
+    configurable: bool,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DependencyProfile {
@@ -37,21 +39,82 @@ pub struct DependencyProfile {
 fn item(id:&str,name:&str,category:&str,purpose:&str,source:Option<&str>)->Dependency{
     Dependency{id:id.into(),name:name.into(),category:category.into(),purpose:purpose.into(),
         path:None,version:None,status:"Not detected".into(),evidence:"No matching installation found in known locations or PATH.".into(),
-        packages:vec![],official_source:source.map(str::to_owned),configured_path:None}
+        packages:vec![],official_source:source.map(str::to_owned),configured_path:None,configurable:CONFIGURABLE.contains(&id)}
 }
 pub(crate) type Overrides=BTreeMap<String,String>;
-const CONFIGURABLE:&[&str]=&["python","blender","llama","ollama","sd","hunyuan","paint","hub","dotnet"];
+const CONFIGURABLE:&[&str]=&["git","git-lfs","node","npm","rustc","cargo","cmake","ninja","python","gcc","g++","make","systemd-run","webkit","msvc","nvml","cuda","vulkan","hip","sycl","blender","llama","ollama","sd","hunyuan","paint","hub","dotnet","wine"];
+fn valid_executable(id:&str,path:&Path)->bool{
+    if !path.is_absolute()||!path.is_file(){return false;}
+    #[cfg(windows)] {
+        let ext=path.extension().and_then(|s|s.to_str()).unwrap_or("");
+        let name=path.file_name().and_then(|s|s.to_str()).unwrap_or("");
+        if id=="npm" {return name.eq_ignore_ascii_case("npm.cmd")||name.eq_ignore_ascii_case("npm-cli.js")||name.eq_ignore_ascii_case("npm.exe");}
+        return ext.eq_ignore_ascii_case("exe");
+    }
+    #[cfg(not(windows))] {let _=id;true}
+}
+fn rust_candidates(name:&str)->Vec<PathBuf>{
+    let base=env::var_os("CARGO_HOME").map(PathBuf::from).unwrap_or_else(||home().join(".cargo")).join("bin");
+    local_exe(&base,name)
+}
+#[cfg(windows)]
+fn npm_node_cli(path:&Path)->Option<(PathBuf,PathBuf)>{
+    let name=path.file_name()?.to_str()?;
+    let base=if name.eq_ignore_ascii_case("npm-cli.js"){
+        // Standard layout: node_modules/npm/bin/npm-cli.js.
+        path.parent()?.parent()?.parent()?.parent()?
+    }else if name.eq_ignore_ascii_case("npm.cmd"){
+        path.parent()?
+    }else{return None;};
+    let node=base.join("node.exe");
+    let cli=base.join("node_modules/npm/bin/npm-cli.js");
+    (node.is_file()&&cli.is_file()).then_some((node,cli))
+}
+fn run_probe(id:&str,path:&str,args:&[&str])->Result<String,String>{
+    #[cfg(windows)] if id=="npm"&&!path.to_ascii_lowercase().ends_with(".exe"){
+        // Do not execute shell scripts or interpolate into cmd.exe. Invoke the
+        // installed npm CLI with its adjacent Node interpreter and fixed args.
+        let (node,cli)=npm_node_cli(Path::new(path)).ok_or("Choose npm.cmd or npm-cli.js in a complete Node.js installation containing node.exe and node_modules/npm/bin/npm-cli.js.")?;
+        let cli=cli.to_str().ok_or("Invalid npm CLI path")?;
+        let mut actual=vec![cli];actual.extend_from_slice(args);
+        return run(node.to_str().ok_or("Invalid Node.js path")?,&actual,6);
+    }
+    let _=id;
+    run(path,args,6)
+}
+fn system_candidates(id:&str,overrides:&Overrides)->Vec<PathBuf>{
+    #[allow(unused_mut)]
+    let mut paths=match id{"rustc"|"cargo"=>rust_candidates(id),_=>vec![]};
+    #[cfg(windows)]{
+        if id=="node"||id=="npm"{
+            if id=="npm"{
+                if let Some(node)=overrides.get("node"){
+                    if let Some(dir)=Path::new(node).parent(){paths.push(dir.join("npm.cmd"));paths.push(dir.join("node_modules/npm/bin/npm-cli.js"));}
+                }
+            }
+            for var in ["ProgramW6432","ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA"]{
+                if let Some(p)=env::var_os(var){
+                    for base in [PathBuf::from(&p).join("nodejs"),PathBuf::from(&p).join("Programs/nodejs")]{
+                        paths.push(base.join(if id=="node"{"node.exe"}else{"npm.cmd"}));
+                    }
+                }
+            }
+        }
+    }
+    let _=overrides;
+    paths
+}
 fn resolve_executable(d:&mut Dependency,names:&[&str],paths:&[PathBuf],overrides:&Overrides){
     if let Some(p)=overrides.get(&d.id){
         d.configured_path=Some(p.clone());
-        if Path::new(p).is_absolute()&&Path::new(p).is_file(){d.path=Some(p.clone());}
+        if valid_executable(&d.id,Path::new(p)){d.path=Some(p.clone());}
         else{d.status="Configured path missing".into();d.evidence="Configured executable unavailable; no silent fallback.".into();}
     }else{d.path=locate(names,paths);}
 }
 fn probe(mut d:Dependency,names:&[&str],paths:&[PathBuf],args:&[&str],overrides:&Overrides)->Dependency{
     resolve_executable(&mut d,names,paths,overrides);
     if let Some(path)=&d.path {
-        match run(path,args,6){
+        match run_probe(&d.id,path,args){
             Ok(v)=>{
                 d.version=v.lines().map(str::trim).find(|l|!l.is_empty()).map(|s|s.chars().take(250).collect());
                 d.status=if d.version.is_some(){"Version detected"}else{"Present"}.into();
@@ -172,14 +235,14 @@ fn collect(root:&Path,overrides:&Overrides)->DependencyProfile{
         ("git","Git","Source management",vec!["git"],vec!["--version"],"https://git-scm.com/downloads"),
         ("git-lfs","Git LFS","Large-file source management (optional)",vec!["git-lfs"],vec!["version"],"https://git-lfs.com/"),
         ("node","Node.js","Studio development only",vec!["node"],vec!["--version"],"https://nodejs.org/en/download"),
-        ("npm","npm","Studio development only",vec!["npm","npm.cmd"],vec!["--version"],"https://nodejs.org/en/download"),
+        ("npm","npm","Studio development only",if cfg!(windows){vec!["npm.cmd","npm.exe"]}else{vec!["npm"]},vec!["--version"],"https://nodejs.org/en/download"),
         ("rustc","Rust","Studio source builds only",vec!["rustc"],vec!["--version"],"https://rustup.rs/"),
         ("cargo","Cargo","Studio source builds only",vec!["cargo"],vec!["--version"],"https://rustup.rs/"),
         ("cmake","CMake","Native source builds",vec!["cmake"],vec!["--version"],"https://cmake.org/download/"),
         ("ninja","Ninja","Native source builds",vec!["ninja"],vec!["--version"],"https://ninja-build.org/"),
     ];
     for (id,name,purpose,names,args,url) in systems {
-        entries.push(probe(item(id,name,"System tools",purpose,Some(url)),&names,&[],&args,overrides));
+        entries.push(probe(item(id,name,"System tools",purpose,Some(url)),&names,&system_candidates(id,overrides),&args,overrides));
     }
     entries.push(inspect_python(item("python","System Python","System tools","Python orchestration; pip metadata is checked",Some("https://www.python.org/downloads/")),&[],&["python3","python"],&["pip"],overrides));
     #[cfg(target_os="linux")]
@@ -258,11 +321,11 @@ pub async fn browse_dependency(app:tauri::AppHandle,id:String)->Result<Option<St
     tauri::async_runtime::spawn_blocking(move||{
         let picker=app.dialog().file().set_title("Choose trusted installed executable");
         #[cfg(windows)]
-        let picker=picker.add_filter("Executable",&["exe"]);
+        let picker=if id=="npm"{picker.add_filter("npm launcher or CLI",&["cmd","js","exe"])}else{picker.add_filter("Executable",&["exe"])};
         match picker.blocking_pick_file(){
             Some(file)=>{
                 let path=file.into_path().map_err(|e|e.to_string())?;
-                if !path.is_absolute()||!path.is_file(){return Err("Choose an existing executable".into());}
+                if !valid_executable(&id,&path){return Err("Choose an existing executable (npm.cmd or npm-cli.js for npm).".into());}
                 if id=="blender" {
                     let name=path.file_name().and_then(|p|p.to_str()).unwrap_or("");
                     if !name.eq_ignore_ascii_case("blender")&&!name.eq_ignore_ascii_case("blender.exe"){
@@ -284,8 +347,8 @@ pub fn configure_dependency(app:tauri::AppHandle,id:String,path:String)->Result<
     let path=path.trim();
     if path.is_empty(){paths.remove(&id);}
     else{
-        if path.len()>4096||!Path::new(path).is_absolute()||!Path::new(path).is_file(){
-            return Err("Enter an existing absolute executable path, or leave blank to reset.".into());
+        if path.len()>4096||!valid_executable(&id,Path::new(path)){
+            return Err("Choose an existing absolute executable path, or leave blank to reset. On Windows npm accepts npm.cmd or npm-cli.js.".into());
         }
         // Retain the original venv interpreter path; canonicalizing its symlink
         // could resolve to the system interpreter and lose virtualenv semantics.
@@ -348,6 +411,20 @@ pub async fn runtime_releases(app:tauri::AppHandle,id:String)->Result<Value,Stri
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[cfg(windows)]
+    #[test] fn npm_cli_resolution_uses_adjacent_node(){
+        let base=std::env::temp_dir().join(format!("ai3d-npm-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
+        let cli=base.join("node_modules/npm/bin/npm-cli.js");
+        fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        fs::write(&cli,b"test").unwrap();
+        fs::write(base.join("node.exe"),b"test").unwrap();
+        fs::write(base.join("npm.cmd"),b"test").unwrap();
+        fs::write(base.join("npm"),b"test").unwrap();
+        assert_eq!(npm_node_cli(&base.join("npm.cmd")),Some((base.join("node.exe"),cli.clone())));
+        assert_eq!(npm_node_cli(&cli),Some((base.join("node.exe"),cli)));
+        assert!(!valid_executable("npm",&base.join("npm")));
+        fs::remove_dir_all(base).unwrap();
+    }
     #[test] fn versioned_blender_locations_are_discovered(){
         let base=std::env::temp_dir().join(format!("ai3d-blender-test-{}-{}",std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
