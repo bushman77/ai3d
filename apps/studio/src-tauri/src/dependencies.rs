@@ -131,8 +131,8 @@ fn override_target(id:&str,value:&str)->Option<String>{
     let path=PathBuf::from(value);
     if valid_executable(id,&path){return Some(value.to_owned());}
     if ["rustc","cargo"].contains(&id)&&path.is_absolute()&&path.is_dir(){
-        for base in [&path,path.join("bin").as_path()]{
-            for candidate in local_exe(base,id){
+        for base in [path.clone(),path.join("bin")]{
+            for candidate in local_exe(&base,id){
                 if valid_executable(id,&candidate){return Some(candidate.to_string_lossy().into_owned());}
             }
         }
