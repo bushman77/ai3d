@@ -47,7 +47,9 @@ test("plain drag pans and Ctrl-left drag orbits",()=>{
  assert.equal(cam.dragMode(0,true),"orbit");
  assert.equal(cam.dragMode(0,true,true),"pan");
  assert.equal(cam.dragMode(1,true),"pan");
- assert.equal(cam.dragMode(2,true),"pan");
+ assert.equal(cam.dragMode(2,true),"look");
+ assert.equal(cam.dragMode(2,true,true),"pan");
+ assert.equal(cam.dragMode(2,false),"pan");
 });
 
 test("vertical preview offsets affect picking but not source vertices",()=>{
@@ -126,4 +128,17 @@ test("fit zoom frames small meshes without clipping",()=>{
   assert.ok(c.zoom>60);
   for(const x of [0,24])for(const y of [0,9])for(const z of [0,18])assert.ok(cam.project([x,y,z],c).every(v=>Math.abs(v)<=.851));
  }
+});
+
+test("stationary free look keeps the eye fixed and permits full yaw and pitch",()=>{
+ const c=camera(),eye=cam.lookOrigin(c);
+ close(eye[2],c.center[2]);near(cam.project(eye,c),[0,0]);
+ const old=eye.slice();const a=cam.lookAngles(c.yaw,c.pitch,100,-200);
+ assert.ok(a.yaw<c.yaw);assert.ok(a.pitch<c.pitch);near(eye,old);
+ near(cam.lookMove(eye,a.yaw,a.pitch,0,0,0),eye);
+});
+test("free camera moves along the view direction at real meter scale",()=>{
+ near(cam.lookMove([10,20,30],0,0,0,0,5),[10,15,30]);
+ near(cam.lookMove([10,20,30],0,Math.PI/2,0,0,5),[10,20,25]);
+ near(cam.lookMove([10,20,30],0,0,2,3,0),[12,20,33]);
 });

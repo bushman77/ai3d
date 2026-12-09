@@ -916,3 +916,7 @@ Build a fresh library from the current world pages with `python3 -m tools.unreal
 ## EQ-018E: structural spawn fallback and reversible mesh inspection
 
 When no visible terrain intersects the spawn XY, Walk on surface may use an actual structural triangle between 2m above and 50m below the pivot (mesh collision enabled). Failed or steep spawns exit walking and restore the camera. The local probe lists intersecting mesh references and can temporarily hide a selected page/mesh group (all its instances) from rendering, collision and subsequent probes. Restore all meshes reverses this; no generated geometry or source data changes. Use to identify suspect caps/closure variants before choosing a permanent reconstruction rule. Existing libraries do not need rebuilding.
+
+## EQ-018F: stationary perspective free look
+
+Ctrl+left drag retains map orbit. Ctrl+right drag enters a persistent perspective camera at the current view-center/pivot plane position, then changes yaw and pitch without moving the eye. No gravity or collision is applied in this inspection mode. Wheel moves forward/back along the view direction, Shift+wheel moves vertically (finer steps), plain drag translates the eye. Ctrl+left or the Return to orbit view button exits perspective. Probes and local streaming use the actual eye position; walking can start at the eye minus 1.7m. Existing geometry is unchanged. Restart the viewer and hard refresh.
