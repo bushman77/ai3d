@@ -60,3 +60,11 @@ test("isolated CPU baking preserves scaled rotated world coordinates",()=>{
  assert.equal(JSON.stringify(b.placement),JSON.stringify({mesh:"m1",position_m:[0,0,0],scale:[1,1,1],rotation_xyzw:[0,0,0,1]}));
  assert.deepEqual(mesh.positions,[1,2,3,0,0,0,1,0,0]);
 });
+
+test("facility spawn finds nearby nested terrain, not a roof or distant floor",()=>{
+ const group=(z,source)=>({collider:Object.assign(C.prepare({positions:[0,0,0,1,0,0,0,1,0],indices:[0,1,2]},[{position_m:[0,0,z],scale:[1,1,1],rotation_xyzw:[0,0,0,1]}]),{source})});
+ const ground=group(10,"nested landscape"),roof=group(50,"mesh"),deep=group(-100,"nested landscape");
+ const hit=C.facilitySurface([roof,deep,ground],[.25,.25,11]);
+ assert.equal(hit.z,10);assert.equal(hit.source,"nested landscape");
+ assert.equal(C.facilitySurface([roof,deep],[.25,.25,11]),null);
+});
