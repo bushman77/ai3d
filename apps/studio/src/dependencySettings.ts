@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { selectedInference } from "./inferenceSettings";
 type Package={name:string;version:string|null};
-type Entry={id:string;name:string;category:string;purpose:string;path:string|null;version:string|null;status:string;evidence:string;packages:Package[];official_source:string|null;configured_path?:string|null};
-export type DependencyProfile={schema:string;repository:string;captured_at_unix_ms:number;entries:Entry[];warnings:string[]};
+type Entry={id:string;name:string;category:string;purpose:string;path:string|null;version:string|null;status:string;evidence:string;packages:Package[];official_source:string|null;configured_path?:string|null;configurable?:boolean};
+export type DependencyProfile={schema:string;repository:string;captured_at_unix_ms:number;entries:Entry[];warnings:string[];install_locations?:{default_root:string;component_dirs:Record<string,string>}};
 type Device={vendor:string;dedicated_bytes:number|null};
 type Asset={name:string;url:string;bytes:number;digest:string|null;os:string;architecture:string;backend:string;platform_match:boolean};
 type Release={repo:string;tag:string;os:string;architecture:string;assets:Asset[];note:string;error?:string};
@@ -11,7 +11,7 @@ let profile:DependencyProfile|null=null, busy=false, error="", freshness="saved"
 let scope:Scope="production", filter="all", release:Release|null=null, releaseId="", releaseBusy=false, releaseError="";
 const expanded=new Set<string>();
 const collapsed=new Set<string>();
-const configurable=new Set(["python","blender","llama","ollama","sd","hunyuan","paint","hub","dotnet"]);
+const configurable=new Set(["git","git-lfs","node","npm","rustc","cargo","cmake","ninja","python","gcc","g++","make","systemd-run","webkit","msvc","nvml","cuda","vulkan","hip","sycl","blender","llama","ollama","sd","hunyuan","paint","hub","dotnet","wine"]);
 const esc=(v:unknown)=>String(v??"Unknown").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
 export function getDependencyProfile(){return profile?{snapshot:profile,freshness}:null;}
 export async function openDependencies(repository:string,redraw:()=>void,force=false){
@@ -50,11 +50,17 @@ function relevance(d:Entry,gpus:Device[],known:boolean):{label:string;required:b
   return {label:"Outside selected workflow",required:false};
 }
 function needsReview(d:Entry,gpus:Device[],known:boolean){return relevance(d,gpus,known).required&&!good(d.status);}
+function installForm(id:string){
+  const prefs=profile?.install_locations;
+  const value=id==="default"?prefs?.default_root||"":prefs?.component_dirs?.[id]||"";
+  return '<form class="hub-form dependency-config" data-install-location="'+esc(id)+'"><label>'+(id==="default"?"Default managed runtime directory":"Preferred installation directory (optional)")+'<input name="path" value="'+esc(value)+'" placeholder="'+esc(id==="default"?"Absolute directory":(prefs?.default_root||"Default managed runtime directory")+" / "+id)+'"></label><button type="button" data-install-browse="true" '+(busy?"disabled":"")+'>Browse folder…</button><button type="submit" '+(busy?"disabled":"")+'>Save location</button><small>'+(id==="default"?"Blank resets to the application data directory.":"Blank inherits the default location. Does not move an existing installation.")+'</small></form>';
+}
 function entry(d:Entry,gpus:Device[],known:boolean){
   const r=relevance(d,gpus,known);
   const state=good(d.status)?"found":r.required?"dependency-warning":"muted";
   return '<div class="dependency-entry"><div class="hub-row"><div><strong>'+esc(d.name)+'</strong><small>'+esc(r.label)+' · '+esc(d.purpose)+'</small>'+(d.version?'<small>Reported: '+esc(d.version)+'</small>':'')+'</div><span class="'+state+'">'+esc(d.status)+'</span></div><details class="hardware-details"><summary>Installation details'+(d.packages.length?' · '+d.packages.length+' packages':'')+'</summary><p class="path">'+esc(d.path||"No path detected")+'</p><p>'+esc(d.evidence)+'</p>'+d.packages.map(p=>'<div class="setting-line"><span>'+esc(p.name)+'</span><span class="'+(p.version?'path':'muted')+'">'+esc(p.version||"Not found")+'</span></div>').join("")+
-    (configurable.has(d.id)?'<form class="hub-form dependency-config" data-dependency-form="'+esc(d.id)+'"><label>Executable override (blank = automatic)<input name="path" value="'+esc(d.configured_path||"")+'" placeholder="Absolute executable path"></label><button type="button" data-dependency-browse="'+esc(d.id)+'" '+(busy?"disabled":"")+'>Browse…</button><button type="submit" '+(busy?"disabled":"")+'>Save and rescan</button><small>Trusted local executable only. Overrides configure discovery, not existing CLI pipeline execution.</small></form>':'')+
+    ((d.configurable||configurable.has(d.id))?'<form class="hub-form dependency-config" data-dependency-form="'+esc(d.id)+'"><label>Executable override (blank = automatic)<input name="path" value="'+esc(d.configured_path||"")+'" placeholder="Absolute executable path"></label><button type="button" data-dependency-browse="'+esc(d.id)+'" '+(busy?"disabled":"")+'>Browse…</button><button type="submit" '+(busy?"disabled":"")+'>Save and rescan</button><small>Trusted local executable only. Overrides configure discovery, not existing CLI pipeline execution.</small></form>':'')+
+    ((d.configurable||configurable.has(d.id))?installForm(d.id):"")+
     (["llama","sd"].includes(d.id)?'<button data-dependency-release="'+esc(d.id)+'" '+(releaseBusy?"disabled":"")+'>Find prebuilt releases</button>':'')+
     (d.official_source?'<p class="muted">Official installation or download source:</p><p class="path dependency-url">'+esc(d.official_source)+'</p>':'')+'</details></div>';
 }
@@ -81,6 +87,11 @@ export async function configureDependency(form:HTMLFormElement,repository:string
   try{await invoke("configure_dependency",{id:form.dataset.dependencyForm,path:String(new FormData(form).get("path")||"")});await openDependencies(repository,redraw,true);}
   catch(e){error=String(e);redraw();}
 }
+export async function saveInstallLocation(form:HTMLFormElement,repository:string,redraw:()=>void){
+  if(busy)return;
+  try{await invoke("save_install_location",{id:form.dataset.installLocation,path:String(new FormData(form).get("path")||"")});await openDependencies(repository,redraw,true);}
+  catch(e){error=String(e);redraw();}
+}
 export function renderDependencies(compute=false,gpus:Device[]=[],known=false){
   const entries=profile?.entries.filter(d=>compute?d.category==="Compute backends":d.category!=="Compute backends")||[];
   const visible=entries.filter(d=>filter==="all"||(filter==="review"?needsReview(d,gpus,known):!good(d.status)));
@@ -92,6 +103,7 @@ export function renderDependencies(compute=false,gpus:Device[]=[],known=false){
     (profile?.warnings||[]).map(w=>'<div class="notice">'+esc(w)+'</div>').join("")+
     (entries.length?'<div class="hardware-metrics"><div class="hardware-metric"><small>Entries</small><strong>'+entries.length+'</strong></div><div class="hardware-metric"><small>Detected · not functionally tested</small><strong>'+entries.filter(d=>good(d.status)).length+'</strong></div><div class="hardware-metric"><small>Workflow needs review</small><strong>'+review+'</strong></div></div>':'')+
     '<div class="dependency-toolbar"><label>Workflow<select id="dependency-scope">'+[["production","All production workflows"],["characters","Characters"],["architecture","Architecture"],["worlds","World interchange / EQG"],["llm","Local LLM / VLM"],["development","Studio source development"]].map(([v,l])=>'<option value="'+v+'"'+(scope===v?" selected":"")+'>'+l+'</option>').join("")+'</select></label><label>Show<select id="dependency-filter">'+[["all","All dependencies"],["review","Workflow needs review"],["unverified","Missing / unverified"]].map(([v,l])=>'<option value="'+v+'"'+(filter===v?" selected":"")+'>'+l+'</option>').join("")+'</select></label></div>'+
+    (!compute&&profile?'<section class="panel"><h2>Managed installation locations</h2><p class="muted">Choose where future managed installers should put runtimes. These preferences are saved; automatic installation and relocation are not connected yet.</p>'+installForm("default")+'</section>':'')+
     (!compute?releasePanel(gpus):'')+
     categories.map(c=>{const rows=visible.filter(d=>d.category===c);const count=rows.filter(d=>needsReview(d,gpus,known)).length;return '<details class="panel dependency-category" data-dependency-category="'+esc(c)+'" '+(expanded.has(c)||(!collapsed.has(c)&&count>0)?"open":"")+'><summary><strong>'+esc(c)+'</strong><small>'+rows.length+' entries · '+count+' need review</small></summary>'+rows.map(d=>entry(d,gpus,known)).join("")+'</details>';}).join("")+
     (profile&&!visible.length?'<div class="empty">No entries match this filter.</div>':'')+
