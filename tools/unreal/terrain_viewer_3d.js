@@ -455,26 +455,46 @@ const TerrainStream={
    const regions=b.regions?.length?b.regions:[b];
    let near=Infinity,center=Infinity;
    for(const r of regions){const a=distance(r),c=centerDistance(r);if(a<near||a===near&&c<center){near=a;center=c;}}
-   // Prefer nearby architecture over dressing within the same 8 m distance band.
+   // Nearby nested architecture gets first claim on the existing hard budget.
    const label=index.pages[id].label||"",dressing=/_Props|_Foliage/i.test(label)?1:0;
-   return [id,[Math.floor(near/8),dressing,near,center,i]];
+   const structural=!!index.pages[id].nested_interior&&/(?:_Art(?:_\d+)?|_Cave_\d+)$/i.test(label);
+   return [id,[Math.floor(near/8),dressing,near,center,i,structural&&near<=64?0:1]];
   }));
   const ordered=ids.slice().sort((a,b)=>{
    const x=scores.get(a),y=scores.get(b);
    const ax=Number.isFinite(x[0]),by=Number.isFinite(y[0]);
    if(ax!==by)return ax?-1:1;
    if(!ax)return ids.indexOf(a)-ids.indexOf(b);
-   for(let i=0;i<x.length;i++)if(x[i]!==y[i])return x[i]-y[i];
+   if(x[5]!==y[5])return x[5]-y[5];
+   for(let i=0;i<5;i++)if(x[i]!==y[i])return x[i]-y[i];
    return 0;
   });
-  return {selected:this.budget(index,ordered),total:ids.length,indexed:ids.filter(id=>boxes[id]||spatial?.pages?.[id]).length};
+  const limits={pages:8,draw_triangles:24000000,placements:60000,meshes:384};
+  const details={};
+  const selected=this.budget(index,ordered,details,limits);
+  const pages=ordered.map(id=>{
+   const p=index.pages[id],score=scores.get(id),indexed=Number.isFinite(score[0]);
+   return {id,label:p.label||"",priority_structure:indexed&&score[5]===0,
+    distance_m:indexed?score[2]:null,draw_triangles:p.draw_triangles,placements:p.placements,meshes:p.meshes,
+    selected:details[id].selected,budget_reasons:details[id].budget_reasons};
+  });
+  const nearby=pages.filter(p=>p.priority_structure);
+  const used={pages:selected.length,draw_triangles:0,placements:0,meshes:0};
+  for(const id of selected)for(const k of ["draw_triangles","placements","meshes"])used[k]+=index.pages[id][k];
+  return {selected,total:ids.length,indexed:ids.filter(id=>boxes[id]||spatial?.pages?.[id]).length,
+   structural_radius_m:64,nearby_structure_pages:nearby.length,
+   selected_structure_pages:nearby.filter(p=>p.selected).length,limits,used,pages};
  },
- budget(index,ordered){
+ budget(index,ordered,details=null,limits={pages:8,draw_triangles:24000000,placements:60000,meshes:384}){
   let triangles=0,placements=0,meshes=0;const result=[];
   for(const id of ordered){
-   const p=index.pages[id];
-   if(result.length>=8)break;
-   if(triangles+p.draw_triangles>24000000||placements+p.placements>60000||meshes+p.meshes>384)continue;
+   const p=index.pages[id],reasons=[];
+   if(result.length>=limits.pages)reasons.push("pages");
+   if(triangles+p.draw_triangles>limits.draw_triangles)reasons.push("draw_triangles");
+   if(placements+p.placements>limits.placements)reasons.push("placements");
+   if(meshes+p.meshes>limits.meshes)reasons.push("meshes");
+   if(details)details[id]={selected:!reasons.length,budget_reasons:reasons};
+   if(reasons.length)continue;
    result.push(id);triangles+=p.draw_triangles;placements+=p.placements;meshes+=p.meshes;
   }
   return result;
@@ -963,7 +983,7 @@ class Terrain3D {
    const d=await this.json("/local-probe?x="+pos[0]+"&y="+pos[1]+"&z="+pos[2]+"&radius="+radius+(facility?"&facility="+encodeURIComponent(facility):""));
    if(gen!==this.probeGeneration)return;
    d.viewer={auto_stream:auto,candidate_enabled:candidateEnabled,block_landscape_enabled:this.el("streamLandscapes").checked,block_landscape_nearby_pages:this.landscapeSelection?.nearby||0,environment_visible:this.el("environmentVisible").checked,facility,visibility_enabled:this.el("visibility3d").checked,
-     resident_page_ids:[...resident],planned_page_ids:[...planned],candidate_selection:this.candidateSelection||null,supplemental_selections:this.supplementalSelections||[],
+     resident_page_ids:[...resident],planned_page_ids:[...planned],facility_selection:auto&&facility?this.facilitySelection||null:null,candidate_selection:this.candidateSelection||null,supplemental_selections:this.supplementalSelections||[],
      terrain_sample_axis:this.meshes.get(d.tile.join(","))?.axis||null,walking:!!this.walk};
    for(const p of d.page_candidates)p.viewer_status=!auto?"manual_mode_unknown":resident.has(p.id)?"resident":planned.has(p.id)?"planned_not_resident":(p.block_landscape?!this.el("streamLandscapes").checked:p.candidate&&!candidateEnabled)&&!facility?"candidate_disabled":"not_selected_by_stream_plan";
    d.viewer_column=column;
@@ -999,7 +1019,14 @@ class Terrain3D {
     lines.push("","Selected isolated facility: "+f.label,
       f.total_pages+" total pages · "+f.exact_duplicate_groups+" exact duplicate groups · "+f.redundant_exact_placements+" redundant exact placements",
       "Interior pages (including omitted pages):");
-    for(const p of f.pages)lines.push(p.viewer_status+" | "+p.label+" | "+p.id+" | "+(p.distance_m===null?"bounds unavailable":p.distance_m.toFixed(2)+" m")+(p.column_bounds_overlap?" | column bounds overlap":""));
+    const plan=d.viewer.facility_selection,byId=new Map((plan?.pages||[]).map(p=>[p.id,p]));
+    if(plan)lines.push("Nearby structural pages selected: "+plan.selected_structure_pages+"/"+plan.nearby_structure_pages+" within "+plan.structural_radius_m+" m",
+      "Budget used: "+JSON.stringify(plan.used)+" / "+JSON.stringify(plan.limits));
+    for(const p of f.pages){
+     const entry=byId.get(p.id);
+     lines.push(p.viewer_status+" | "+p.label+" | "+p.id+" | "+(p.distance_m===null?"bounds unavailable":p.distance_m.toFixed(2)+" m")+(p.column_bounds_overlap?" | column bounds overlap":"")+
+      (entry?.priority_structure?" | priority structure":"")+(entry?.budget_reasons.length?" | budget: "+entry.budget_reasons.join(", "):""));
+    }
     lines.push("Nearest exact duplicate examples:");
     for(const e of f.duplicate_examples)lines.push(e.occurrences+" copies | "+e.mesh_reference+" | "+e.distance_to_pivot_m.toFixed(2)+" m | "+e.references.map(r=>r.page_id+" "+r.viewer_status).join(", "));
     lines.push(f.caveat);
@@ -1093,7 +1120,7 @@ class Terrain3D {
   const f=this.facilitySelection;
   if(f){
    const resident=f.selected.filter(id=>this.streamGroups.has(id)).length;
-   this.el("facilityStatus").textContent="Isolated facility · "+resident+"/"+f.selected.length+" selected pages resident · "+(f.total-f.selected.length)+" of "+f.total+" omitted by budget · "+(f.indexed===f.total?"local XYZ streaming":f.indexed+" pages indexed; remaining order fixed")+" · activation unverified";
+   this.el("facilityStatus").textContent="Isolated facility · "+resident+"/"+f.selected.length+" selected pages resident · "+(f.total-f.selected.length)+" of "+f.total+" omitted by budget · "+(f.indexed===f.total?"local XYZ streaming":f.indexed+" pages indexed; remaining order fixed")+" · nearby structure "+f.selected_structure_pages+"/"+f.nearby_structure_pages+" selected · activation unverified";
   }
   const c=this.candidateSelection;
   const residentCandidates=c?c.selected.filter(id=>this.streamGroups.has(id)).length:0;
