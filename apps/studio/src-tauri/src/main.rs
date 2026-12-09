@@ -295,7 +295,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![load_settings, save_settings, scan_workspace, model_hub, hardware::hardware_snapshot, hardware::hardware_cached, dependencies::dependencies_cached, dependencies::dependencies_snapshot, dependencies::configure_dependency, dependencies::install_python_package, dependencies::runtime_releases, workspace::initialize_workspace, dependencies::browse_dependency, dependencies::browse_install_location, dependencies::save_install_location, inference::inference_snapshot, inference::inference_preference, inference::save_inference_preference, compute::compute_snapshot, project_view::project_thumbnail, project_view::choose_project_preview, project_view::open_world_viewer, project_view::stop_world_viewer])
         .build(tauri::generate_context!())
         .expect("Unable to start AI3D Studio")
-        .run(|_,event|{if matches!(event,tauri::RunEvent::Exit){project_view::stop();}});
+        .run(|_,event|{if matches!(event,tauri::RunEvent::Exit){project_view::stop_on_exit();}});
 }
 
 #[cfg(test)]
