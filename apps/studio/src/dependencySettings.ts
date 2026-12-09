@@ -1,14 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
 type Package={name:string;version:string|null};
-type Entry={id:string;name:string;category:string;purpose:string;path:string|null;version:string|null;status:string;evidence:string;packages:Package[];official_source:string|null};
+type Entry={id:string;name:string;category:string;purpose:string;path:string|null;version:string|null;status:string;evidence:string;packages:Package[];official_source:string|null;configured_path?:string|null};
 export type DependencyProfile={schema:string;repository:string;captured_at_unix_ms:number;entries:Entry[];warnings:string[]};
+type Device={vendor:string;dedicated_bytes:number|null};
+type Asset={name:string;url:string;bytes:number;digest:string|null;os:string;architecture:string;backend:string;platform_match:boolean};
+type Release={repo:string;tag:string;os:string;architecture:string;assets:Asset[];note:string;error?:string};
+type Scope="production"|"characters"|"architecture"|"worlds"|"llm"|"development";
 let profile:DependencyProfile|null=null, busy=false, error="", freshness="saved", rootKey="";
+let scope:Scope="production", filter="all", release:Release|null=null, releaseId="", releaseBusy=false, releaseError="";
+const expanded=new Set<string>();
+const collapsed=new Set<string>();
+const configurable=new Set(["python","blender","llama","sd","hunyuan","paint","hub","dotnet"]);
 const esc=(v:unknown)=>String(v??"Unknown").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
 export function getDependencyProfile(){return profile?{snapshot:profile,freshness}:null;}
 export async function openDependencies(repository:string,redraw:()=>void,force=false){
   if(busy)return;
   if(rootKey===repository&&profile&&!force)return;
-  if(rootKey!==repository){rootKey=repository;profile=null;}
+  if(rootKey!==repository){rootKey=repository;profile=null;release=null;}
   busy=true;error="";freshness="saved";redraw();
   try{
     if(!profile&&!force){try{profile=await invoke<DependencyProfile|null>("dependencies_cached");redraw();}catch{/* regenerate malformed or obsolete cache */}}
@@ -16,17 +24,74 @@ export async function openDependencies(repository:string,redraw:()=>void,force=f
   }catch(e){error=String(e);}finally{busy=false;redraw();}
 }
 const good=(s:string)=>["Version detected","Packages detected","Source present","Present"].includes(s);
-function entry(d:Entry){
-  return '<div class="dependency-entry"><div class="hub-row"><div><strong>'+esc(d.name)+'</strong><small>'+esc(d.purpose)+'</small>'+(d.version?'<small>Reported: '+esc(d.version)+'</small>':'')+'</div><span class="'+(good(d.status)?'found':'muted')+'">'+esc(d.status)+'</span></div><details class="hardware-details"><summary>Installation details'+(d.packages.length?' · '+d.packages.length+' packages':'')+'</summary><p class="path">'+esc(d.path||"No path detected")+'</p><p>'+esc(d.evidence)+'</p>'+d.packages.map(p=>'<div class="setting-line"><span>'+esc(p.name)+'</span><span class="'+(p.version?'path':'muted')+'">'+esc(p.version||"Not found")+'</span></div>').join("")+(d.official_source?'<p class="muted">Official installation or download source (copy into your browser):</p><p class="path dependency-url">'+esc(d.official_source)+'</p>':'')+'</details></div>';
+const build=new Set(["git","node","npm","rustc","cargo","cmake","ninja","gcc","g++","make","webkit","msvc"]);
+const requirements:Record<Scope,string[]>={
+  production:["python","hub","blender","sd","hunyuan","paint","dotnet","cue4parse","eqg"],
+  characters:["python","blender","sd","hunyuan","paint"],
+  architecture:["python","blender"],
+  worlds:["python","dotnet","cue4parse","eqg"],
+  llm:["llama"],
+  development:[...build],
+};
+function relevance(d:Entry,gpus:Device[],known:boolean):{label:string;required:boolean}{
+  if(d.id==="git-lfs"||d.id==="wine"||d.id==="vulkan")return {label:"Optional",required:false};
+  const vendors=new Set(gpus.map(g=>g.vendor));
+  const vendor=({cuda:"NVIDIA",nvml:"NVIDIA",hip:"AMD",sycl:"Intel"} as Record<string,string>)[d.id];
+  if(vendor){
+    if(known&&!vendors.has(vendor))return {label:"Not applicable · no "+vendor+" adapter detected",required:false};
+    if(d.id==="nvml")return {label:"Optional telemetry",required:false};
+    return {label:"Optional compiler · source builds only",required:false};
+  }
+  if(build.has(d.id)&&scope!=="development")return {label:"Development only",required:false};
+  if(d.id==="systemd-run")return {label:"Existing Linux launcher",required:scope==="characters"};
+  if(requirements[scope].includes(d.id))return {label:scope==="production"?"Used by a production workflow":"Workflow dependency",required:true};
+  return {label:"Outside selected workflow",required:false};
 }
-export function renderDependencies(compute=false){
+function needsReview(d:Entry,gpus:Device[],known:boolean){return relevance(d,gpus,known).required&&!good(d.status);}
+function entry(d:Entry,gpus:Device[],known:boolean){
+  const r=relevance(d,gpus,known);
+  const state=good(d.status)?"found":r.required?"dependency-warning":"muted";
+  return '<div class="dependency-entry"><div class="hub-row"><div><strong>'+esc(d.name)+'</strong><small>'+esc(r.label)+' · '+esc(d.purpose)+'</small>'+(d.version?'<small>Reported: '+esc(d.version)+'</small>':'')+'</div><span class="'+state+'">'+esc(d.status)+'</span></div><details class="hardware-details"><summary>Installation details'+(d.packages.length?' · '+d.packages.length+' packages':'')+'</summary><p class="path">'+esc(d.path||"No path detected")+'</p><p>'+esc(d.evidence)+'</p>'+d.packages.map(p=>'<div class="setting-line"><span>'+esc(p.name)+'</span><span class="'+(p.version?'path':'muted')+'">'+esc(p.version||"Not found")+'</span></div>').join("")+
+    (configurable.has(d.id)?'<form class="hub-form dependency-config" data-dependency-form="'+esc(d.id)+'"><label>Executable override (blank = automatic)<input name="path" value="'+esc(d.configured_path||"")+'" placeholder="Absolute executable path"></label><button type="submit" '+(busy?"disabled":"")+'>Save and rescan</button><small>Trusted local executable only. Overrides configure discovery, not existing CLI pipeline execution.</small></form>':'')+
+    (["llama","sd"].includes(d.id)?'<button data-dependency-release="'+esc(d.id)+'" '+(releaseBusy?"disabled":"")+'>Find prebuilt releases</button>':'')+
+    (d.official_source?'<p class="muted">Official installation or download source:</p><p class="path dependency-url">'+esc(d.official_source)+'</p>':'')+'</details></div>';
+}
+function releasePanel(gpus:Device[]){
+  if(!releaseId)return "";
+  const vendors=new Set(gpus.map(g=>g.vendor));
+  const affinity=(a:Asset)=>a.backend==="CUDA"?vendors.has("NVIDIA"):a.backend==="HIP"?vendors.has("AMD"):a.backend==="SYCL"?vendors.has("Intel"):a.backend==="CPU"?true:a.backend==="Vulkan"?gpus.length>0:false;
+  return '<section class="panel"><div class="section-head"><h2>Prebuilt release candidates · '+esc(releaseId==="llama"?"llama.cpp":"stable-diffusion.cpp")+'</h2><button data-dependency-close="true">Close</button></div>'+
+    (releaseBusy?'<p>Querying official upstream release…</p>':'')+(releaseError?'<p role="alert" class="notice error">'+esc(releaseError)+'</p>':'')+
+    (release?'<p>'+esc(release.tag)+' · '+esc(release.os)+' / '+esc(release.architecture)+'</p><p class="muted">'+esc(release.note)+'</p>'+
+      (release.assets.length?[...release.assets].sort((a,b)=>Number(b.platform_match&&affinity(b))-Number(a.platform_match&&affinity(a))).map(a=>'<div class="hub-row"><div><strong>'+esc(a.name)+'</strong><small>'+esc(a.backend)+' · '+(a.bytes/1e6).toFixed(1)+' MB · '+(a.platform_match?"Platform filename match":"Platform uncertain")+(affinity(a)?" · Hardware candidate":"")+'</small><small>'+esc(a.digest||"No publisher digest in metadata")+'</small><details><summary>Official download URL</summary><p class="path dependency-url">'+esc(a.url)+'</p></details></div></div>').join(""):'<p>No matching archive candidates in this release. Check the upstream release page.</p>'):'')+'</section>';
+}
+export async function findRuntimeRelease(id:string,redraw:()=>void){
+  if(releaseBusy)return;releaseId=id;release=null;releaseBusy=true;releaseError="";redraw();
+  try{const v=await invoke<Release>("runtime_releases",{id});if(v.error)throw Error(v.error);release=v;}
+  catch(e){releaseError=String(e);}finally{releaseBusy=false;redraw();}
+}
+export function closeRuntimeRelease(redraw:()=>void){releaseId="";release=null;redraw();}
+export function setDependencyFilter(value:string,redraw:()=>void){filter=value;collapsed.clear();expanded.clear();redraw();}
+export function setDependencyScope(value:string,redraw:()=>void){if(value in requirements){scope=value as Scope;collapsed.clear();expanded.clear();redraw();}}
+export function recordDependencyToggle(category:string,open:boolean){if(open){expanded.add(category);collapsed.delete(category);}else{collapsed.add(category);expanded.delete(category);}}
+export async function configureDependency(form:HTMLFormElement,repository:string,redraw:()=>void){
+  if(busy)return;
+  try{await invoke("configure_dependency",{id:form.dataset.dependencyForm,path:String(new FormData(form).get("path")||"")});await openDependencies(repository,redraw,true);}
+  catch(e){error=String(e);redraw();}
+}
+export function renderDependencies(compute=false,gpus:Device[]=[],known=false){
   const entries=profile?.entries.filter(d=>compute?d.category==="Compute backends":d.category!=="Compute backends")||[];
-  const categories=[...new Set(entries.map(d=>d.category))];
-  return '<div class="section-head"><h2>'+(compute?"Compute backends":"Installed software")+'</h2><button data-action="refresh-dependencies" '+(busy?"disabled":"")+'>'+(busy?"Scanning…":"Scan dependencies")+'</button></div><p class="muted">'+(compute?"Driver tools and compiler evidence, not GPU execution tests.":"Discover installed software without modifying your system. Build tools are optional unless compiling from source.")+'</p>'+
+  const visible=entries.filter(d=>filter==="all"||(filter==="review"?needsReview(d,gpus,known):!good(d.status)));
+  const categories=[...new Set(visible.map(d=>d.category))];
+  const review=entries.filter(d=>needsReview(d,gpus,known)).length;
+  return '<div class="section-head"><h2>'+(compute?"Compute backends":"Installed software")+'</h2><button data-action="refresh-dependencies" '+(busy?"disabled":"")+'>'+(busy?"Scanning…":"Scan dependencies")+'</button></div><p class="muted">'+(compute?"Compiler and driver utility evidence only. No GPU execution tests.":"Build tools are optional unless building from source. Select a workflow to see relevant dependencies.")+'</p>'+
     (busy?'<p role="status" class="notice">Inspecting installed runtimes and package metadata…</p>':'')+(error?'<p role="alert" class="notice error">'+esc(error)+'</p>':'')+
     (profile?'<p class="muted">'+(freshness==="current"?"Last scanned":"Saved inventory · not refreshed")+' · '+esc(new Date(profile.captured_at_unix_ms).toLocaleString())+'</p>':'')+
     (profile?.warnings||[]).map(w=>'<div class="notice">'+esc(w)+'</div>').join("")+
-    (entries.length?'<div class="hardware-metrics"><div class="hardware-metric"><small>Entries</small><strong>'+entries.length+'</strong></div><div class="hardware-metric"><small>Version / metadata / source detected</small><strong>'+entries.filter(d=>good(d.status)).length+'</strong></div><div class="hardware-metric"><small>Needs review</small><strong>'+entries.filter(d=>!good(d.status)).length+'</strong></div></div>':'')+
-    categories.map(c=>'<section class="panel"><h2>'+esc(c)+'</h2>'+entries.filter(d=>d.category===c).map(entry).join("")+'</section>').join("")+
-    (!compute?'<section class="panel"><h2>Prebuilt runtimes</h2><p>Prefer official platform-specific binary packages when available. Download sources are listed in installation details. Automatic release selection, checksum verification, extraction, registration and installer execution are not yet connected.</p></section>':'');
+    (entries.length?'<div class="hardware-metrics"><div class="hardware-metric"><small>Entries</small><strong>'+entries.length+'</strong></div><div class="hardware-metric"><small>Detected · not functionally tested</small><strong>'+entries.filter(d=>good(d.status)).length+'</strong></div><div class="hardware-metric"><small>Workflow needs review</small><strong>'+review+'</strong></div></div>':'')+
+    '<div class="dependency-toolbar"><label>Workflow<select id="dependency-scope">'+[["production","All production workflows"],["characters","Characters"],["architecture","Architecture"],["worlds","World interchange / EQG"],["llm","Local LLM / VLM"],["development","Studio source development"]].map(([v,l])=>'<option value="'+v+'"'+(scope===v?" selected":"")+'>'+l+'</option>').join("")+'</select></label><label>Show<select id="dependency-filter">'+[["all","All dependencies"],["review","Workflow needs review"],["unverified","Missing / unverified"]].map(([v,l])=>'<option value="'+v+'"'+(filter===v?" selected":"")+'>'+l+'</option>').join("")+'</select></label></div>'+
+    (!compute?releasePanel(gpus):'')+
+    categories.map(c=>{const rows=visible.filter(d=>d.category===c);const count=rows.filter(d=>needsReview(d,gpus,known)).length;return '<details class="panel dependency-category" data-dependency-category="'+esc(c)+'" '+(expanded.has(c)||(!collapsed.has(c)&&count>0)?"open":"")+'><summary><strong>'+esc(c)+'</strong><small>'+rows.length+' entries · '+count+' need review</small></summary>'+rows.map(d=>entry(d,gpus,known)).join("")+'</details>';}).join("")+
+    (profile&&!visible.length?'<div class="empty">No entries match this filter.</div>':'')+
+    (!compute?'<p class="muted">Prebuilt release discovery lists official archive candidates. Automatic installation, checksum verification and runtime activation are not connected.</p>':'');
 }
