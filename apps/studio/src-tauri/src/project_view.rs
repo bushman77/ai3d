@@ -5,6 +5,7 @@ use std::{fs,io::{BufRead,BufReader,Cursor,Read},path::{Path,PathBuf},process::{
 use tauri::Manager;
 use base64::Engine;
 
+static PREVIEW_LOCK:Mutex<()>=Mutex::new(());
 const PREVIEWS:&[&str]=&["studio-preview.jpg","preview.png","preview.jpg","thumbnail.png","thumbnail.jpg","screenshot.png","screenshot.jpg","01_reference.png","previews/front.png","previews/preview.png"];
 fn project_dir(root:&Path,project:&str)->Result<PathBuf,String>{
     let out=root.join("outputs").canonicalize().map_err(|e|e.to_string())?;
@@ -20,6 +21,7 @@ pub fn preview_exists(project:&Path)->bool{
     PREVIEWS.iter().any(|name|contained_file(project,&project.join(name)).is_some())
 }
 fn thumbnail(path:&Path)->Result<Vec<u8>,String>{
+    let _guard=PREVIEW_LOCK.lock().map_err(|_|"Preview decoder lock unavailable")?;
     let mut bytes=vec![];
     fs::File::open(path).map_err(|e|e.to_string())?.take(32*1024*1024+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
     if bytes.len()>32*1024*1024{return Err("Preview image exceeds 32 MiB.".into());}
@@ -115,6 +117,7 @@ fn stop_session(session:&mut Option<Session>){
     if let Some(mut s)=session.take(){let _=s.child.kill();let _=s.child.wait();}
 }
 pub fn stop(){if let Ok(mut slot)=SESSION.lock(){stop_session(&mut slot);}}
+pub fn stop_on_exit(){if let Ok(mut slot)=SESSION.try_lock(){stop_session(&mut slot);}}
 #[derive(Serialize)]
 pub struct Viewer{project:String,url:String}
 #[tauri::command]
@@ -149,11 +152,16 @@ pub async fn open_world_viewer(app:tauri::AppHandle,project:String,authorized:bo
         let (tx,rx)=mpsc::sync_channel(1);
         thread::spawn(move||{
             let mut reader=BufReader::new(stdout);
-            let mut line=String::new();
-            let port=match reader.read_line(&mut line){
-                Ok(n) if n<=256=>line.trim().strip_prefix("AI3D_STUDIO_READY ").and_then(|v|v.parse::<u16>().ok()).filter(|p|*p>=1024),
-                _=>None,
-            };
+            let mut port=None;
+            for _ in 0..32{
+                let mut line=String::new();
+                match (&mut reader).take(4096).read_line(&mut line){
+                    Ok(n) if n>0=>{
+                        if let Some(p)=line.trim().strip_prefix("AI3D_STUDIO_READY ").and_then(|v|v.parse::<u16>().ok()).filter(|p|*p>=1024){port=Some(p);break;}
+                    }
+                    _=>break,
+                }
+            }
             let _=tx.send(port);
             let _=std::io::copy(&mut reader,&mut std::io::sink());
         });
