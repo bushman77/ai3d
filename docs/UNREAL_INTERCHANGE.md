@@ -924,3 +924,7 @@ Ctrl+left drag retains map orbit. Ctrl+right drag enters a persistent perspectiv
 ## EQ-018G: open Ecolab exploration preview
 
 Supplemental pages explicitly named `BlockedEcolab` are excluded by default from automatic selection, rendering and walking collision. They remain in the immutable page library and can be enabled via Include blocked Ecolab variants. This is an open-station inspection preference, not a resolved source activation rule. It does not remove tarps, add missing geometry or establish which station variant is active in the original world. Restart the viewer and hard refresh; no regeneration needed.
+
+## EQ-019C: mounted map inventory
+
+`index-mounted-maps <authorized-paks> <EGame> <new-index.txt> --authorized` writes only actual mounted `.umap` paths, without loading map exports or extracting geometry. Use this index with `inspect-assemblies` for nested definitions rather than a biome-only list. Counts reflect mounted entries only, not inaccessible containers or runtime activation. Keep the generated inventory local. `test-mounted-map-index` verifies filtering and path normalization.

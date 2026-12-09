@@ -31,6 +31,10 @@ try
         return AssemblyInstanceInspector.RunBatch(args);
     if (args.Length > 0 && args[0] == "inspect-assembly-instances")
         return AssemblyInstanceInspector.Run(args);
+    if (args.Length > 0 && args[0] == "index-mounted-maps")
+        return MountedMapIndex.Run(args);
+    if (args.Length == 1 && args[0] == "test-mounted-map-index")
+        return MountedMapIndex.SelfTest();
     if (args.Length > 0 && args[0] == "inspect-assemblies")
         return AssemblyInspector.RunBatch(args);
     if (args.Length > 0 && args[0] == "inspect-assembly")
