@@ -9,7 +9,7 @@ type Role = typeof roles[number][0];
 type FileProbe = {path:string; present:boolean; bytes:number|null};
 type Recipe = {id:string;name:string;role:Role;backend:string;repo:string;files:FileProbe[];note:string};
 type Model = {id:string;name:string;role:Role|null;source:string;path?:string;endpoint?:string;model?:string;file?:FileProbe;repo?:string;revision?:string;projector?:string};
-type Inventory = {catalogue:Recipe[];models:Model[];assignments:Partial<Record<Role,string>>;hub_available:boolean};
+type Inventory = {catalogue:Recipe[];catalogue_warning?:string|null;models:Model[];assignments:Partial<Record<Role,string>>;hub_available:boolean};
 type Result = {repo:string;task:string;downloads:number};
 type Repository = {repo:string;revision:string;license:string;gated:boolean;files:{name:string;bytes:number}[];truncated:boolean};
 type Tab = "overview"|"browse"|"library"|"assignments";
@@ -38,7 +38,7 @@ function modelRow(m:Model){
     (m.source==="huggingface"&&/\.(gguf|safetensors)$/i.test(m.path||"")?'<form data-hub-form="declare" class="hub-inline"><input type="hidden" name="id" value="'+esc(m.id)+'"><select name="role" aria-label="Declared capability">'+roleOptions(m.role||undefined)+'</select><button'+disabled()+'>Set role</button></form>':'')+'</div>';
 }
 function overview(){
-  return '<h2>Existing pipeline models</h2><p class="muted">Detected from config/default.json. Existing custom CLI profiles may use different paths. File presence is not an inference compatibility test.</p><div class="hub-catalogue">'+(data?.catalogue||[]).map(r=>{
+  return '<h2>Existing pipeline models</h2><p class="muted">Detected from config/default.json. Existing custom CLI profiles may use different paths. File presence is not an inference compatibility test.</p>'+(data?.catalogue_warning?'<p class="notice" role="status">'+esc(data.catalogue_warning)+'</p>':"")+'<div class="hub-catalogue">'+(data?.catalogue||[]).map(r=>{
     const count=r.files.filter(f=>f.present).length;
     return '<section class="panel hub-recipe"><div class="hub-row"><div><strong>'+esc(r.name)+'</strong><small>'+esc(roleName(r.role))+' · '+esc(r.backend)+'</small></div><span class="'+(r.files.length&&count===r.files.length?'found':'muted')+'">'+(r.files.length?count+'/'+r.files.length+' files found':'Runtime-managed')+'</span></div><p>'+esc(r.note)+'</p><details><summary>Local file evidence</summary>'+r.files.map(f=>'<div class="hub-file"><span class="path">'+esc(f.path)+'</span><small>'+ (f.present?size(f.bytes):'Not found')+'</small></div>').join("")+'</details><button data-hub="inspect" data-repo="'+esc(r.repo)+'"'+disabled()+'>Browse repository</button></section>';
   }).join("")+'</div>';
