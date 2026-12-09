@@ -325,6 +325,15 @@ const TerrainEnvironment={
   return d;
  },
  // Original procedural rock: asymmetrical, stratified rings with a wider cap.
+ bakePlacement(m,p){
+  const positions=[];
+  for(let i=0;i<m.positions.length;i+=3){
+   const v=m.positions.slice(i,i+3).map((x,k)=>x*p.scale[k]);
+   const r=WalkCollision.rotate(p.rotation_xyzw,v);
+   positions.push(...r.map((x,k)=>x+p.position_m[k]));
+  }
+  return {mesh:{...m,positions},placement:{mesh:m.id,position_m:[0,0,0],scale:[1,1,1],rotation_xyzw:[0,0,0,1]}};
+ },
  fixtureMesh(){
   const positions=[],indices=[],n=16;
   const rings=[[0,.72],[.04,.87],[.14,.76],[.29,.63],[.40,.69],[.54,.53],[.67,.58],[.76,.77],[.82,1.02],[.90,.94],[.97,.62],[1,.30]];
@@ -744,6 +753,10 @@ class Terrain3D {
   this.el("streamLandscapes").onchange=()=>{this.scheduleStream(true);this.draw();};
   this.el("probeLocal").onclick=()=>this.probeLocal();
   this.el("probeFloor").onclick=()=>this.probeLocal(true);
+  this.el("isolateLoad").onclick=()=>this.loadIsolatedInstance();
+  this.el("isolateMode").onchange=()=>this.draw();
+  this.el("isolateDown").onclick=()=>{this.exitWalk();this.setFreeLook(true);this.pitch=Math.PI/2;this.draw();};
+  this.el("isolateClear").onclick=()=>{this.clearIsolatedInstance();this.draw();};
   this.el("probeFloorView").onclick=()=>{
    const audit=this.lastProbe?.facility_floor_audit,hit=audit?.floor_candidates?.[0];
    if(!hit||audit.facility_id!==this.el("facilitySelect").value)return;
@@ -1461,6 +1474,7 @@ class Terrain3D {
    const index=await this.json("/world-pages");
    if(!index){this.loadEnvironment(true);return;}
    this.worldPages=index;
+   this.el("isolateControls").hidden=false;
    this.el("landscapeControls").hidden=!Object.values(index.pages).some(p=>p.block_landscape);
    if(this.info.local_probe){this.spatial=await this.json("/page-spatial");this.el("probeControls").hidden=false;}
    if(index.facilities?.length){
@@ -1470,7 +1484,7 @@ class Terrain3D {
      const o=document.createElement("option");o.value=g.id;o.textContent=g.label+" · "+g.page_ids.length+" pages";o.disabled=!g.page_ids.length;select.append(o);
     }
     const focus=()=>{
-     this.exitWalk();const g=index.facilities.find(g=>g.id===select.value);
+     this.clearIsolatedInstance();this.exitWalk();const g=index.facilities.find(g=>g.id===select.value);
      if(!g){this.el("facilityStatus").textContent="Normal world streaming";this.scheduleStream(true);return;}
      this.setFreeLook(false);this.center=g.root_position_m.slice();this.pan=[0,0];this.zoom=Math.max(.02,Math.min(4096,this.extent/600));
      this.el("freePivot").checked=true;this.el("autoStream").checked=true;this.el("environmentVisible").checked=true;
@@ -1590,14 +1604,39 @@ class Terrain3D {
   this.zoom=TerrainCamera.fitZoom(lo,hi,this.extent,this.cv.clientHeight/Math.max(1,this.cv.clientWidth),ex);
   this.draw();
  }
- drawEnvironment(){
-  const groups=this.el("autoStream").checked?[...this.streamGroups.values()].flatMap(e=>e.groups):this.environmentGroups;
-  if(!this.el("environmentVisible").checked||!groups.length)return;
+ clearIsolatedInstance(){
+  this.isolateGeneration=(this.isolateGeneration||0)+1;
+  if(this.isolatedInstance){this.disposeGroups(this.isolatedInstance.gpu);this.disposeGroups(this.isolatedInstance.cpu);}
+  this.isolatedInstance=null;this.el("isolateStatus").textContent="Isolation off";
+ }
+ async loadIsolatedInstance(){
+  this.clearIsolatedInstance();const gen=this.isolateGeneration;
+  const pid=this.el("isolatePage").value.trim(),i=this.el("isolateIndex").valueAsNumber;
+  const facility=this.worldPages?.facilities?.find(g=>g.id===this.el("facilitySelect").value);
+  if(!facility?.page_ids.includes(pid)||!Number.isInteger(i)||i<0){this.el("isolateStatus").textContent="Select a facility and enter its page ID and zero-based placement index";return;}
+  this.el("isolateStatus").textContent="Loading exact placement…";
+  let gpu=[],cpu=[];
+  try{
+   const d=await this.json("/world-page?id="+encodeURIComponent(pid));
+   if(gen!==this.isolateGeneration||this.lost)return;
+   TerrainEnvironment.validate(d);const p=d.placements[i],m=d.meshes.find(m=>m.id===p?.mesh);
+   if(!p||!m)throw Error("Placement not found");
+   const b=TerrainEnvironment.bakePlacement(m,p),base={schema:d.schema,coordinate_space:d.coordinate_space};
+   gpu=this.uploadEnvironment({...base,meshes:[m],placements:[p]});
+   cpu=this.uploadEnvironment({...base,meshes:[b.mesh],placements:[b.placement]});
+   const resident=this.streamGroups.get(pid)?.groups.find(g=>g.meshId===m.id);
+   this.exitWalk();this.isolatedInstance={gpu,cpu,pid,meshId:m.id,facility:facility.id,index:i,residentAtLoad:!!resident,hiddenAtLoad:this.hiddenMeshGroups.has(pid+"/"+m.id)};
+   this.el("isolateMode").value="gpu";this.draw();
+  }catch(e){this.disposeGroups(gpu);this.disposeGroups(cpu);this.isolatedInstance=null;this.el("isolateStatus").textContent=String(e);}
+ }
+ drawEnvironment(override=null){
+  const groups=override||(this.el("autoStream").checked?[...this.streamGroups.values()].flatMap(e=>e.groups):this.environmentGroups);
+  if((!override&&!this.el("environmentVisible").checked)||!groups.length)return;
   const gl=this.gl,u=this.uniform;
   gl.uniform1i(u.environmentMode,1);gl.uniform1i(u.lineMode,2);gl.uniform1f(u.zOffset,0);
   for(const g of groups){
-   if(!this.meshGroupVisible(g))continue;
-   gl.uniform3fv(u.tint,g.color);
+   if(!override&&!this.meshGroupVisible(g))continue;
+   gl.uniform3fv(u.tint,override?[1,.35,.08]:g.color);
    gl.bindBuffer(gl.ARRAY_BUFFER,g.vbo);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
    gl.bindBuffer(gl.ARRAY_BUFFER,g.instances);
    for(const [loc,size,offset] of [[1,3,0],[2,3,12],[3,4,24]]){
@@ -1671,6 +1710,15 @@ class Terrain3D {
   gl.uniform3fv(u.center,this.center);gl.uniform2f(u.rotation,this.yaw,this.pitch);gl.uniform2fv(u.pan,this.pan);gl.uniform2f(u.viewport,w,h);
   gl.uniform1f(u.zoom,this.zoom);gl.uniform1f(u.extent,this.extent);gl.uniform1f(u.exaggeration,this.walk||this.freeLook?1:Number(this.el("height3d").value));gl.uniform2f(u.heights,this.info.min_m,this.info.max_m);
   gl.uniform1i(u.environmentMode,0);gl.uniform1i(u.lineMode,0);gl.enableVertexAttribArray(0);
+  const iso=this.isolatedInstance,mode=this.el("isolateMode").value;
+  const isolated=iso&&iso.facility===this.el("facilitySelect").value&&mode!=="normal";
+  if(isolated){
+   this.drawEnvironment(iso[mode]);
+   const pixel=new Uint8Array(4);gl.readPixels(Math.floor(w/2),Math.floor(h/2),1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+   const err=gl.getError();
+   this.el("isolateStatus").textContent=iso.pid+" #"+iso.index+" "+iso.meshId+" | "+mode+" | resident at load "+iso.residentAtLoad+" | hidden at load "+iso.hiddenAtLoad+" | center RGBA "+[...pixel].join(",")+" | GL error "+err;
+   return;
+  }
   if(this.el("terrainVisible").checked)for(const m of this.meshes.values()){
    gl.uniform1f(u.zOffset,m.offset||0);
    gl.bindBuffer(gl.ARRAY_BUFFER,m.vbo);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);const masked=this.el("visibility3d").checked&&m.maskIbo;
