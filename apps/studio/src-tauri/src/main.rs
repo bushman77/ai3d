@@ -4,10 +4,40 @@ use tauri::Manager;
 mod hardware;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+struct Performance {
+    ram_budget_gib: Option<f64>,
+    vram_budget_gib: Option<f64>,
+    allow_cpu_offload: bool,
+    minimum_free_gib: f64,
+}
+impl Default for Performance {
+    fn default() -> Self {
+        Self { ram_budget_gib: None, vram_budget_gib: None, allow_cpu_offload: true, minimum_free_gib: 2.0 }
+    }
+}
+impl Performance {
+    fn validate(&self) -> Result<(), String> {
+        for (name,value) in [("RAM",self.ram_budget_gib),("VRAM",self.vram_budget_gib)] {
+            if let Some(v)=value {
+                if !v.is_finite() || !(0.25..=65536.0).contains(&v) {
+                    return Err(format!("{name} budget must be between 0.25 and 65536 GiB, or automatic."));
+                }
+            }
+        }
+        if !self.minimum_free_gib.is_finite() || !(0.0..=65536.0).contains(&self.minimum_free_gib) {
+            return Err("Storage reserve must be between 0 and 65536 GiB.".into());
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Settings {
     repository: String,
     #[serde(default)]
     last_project: Option<String>,
+    #[serde(default)]
+    performance: Performance,
 }
 #[derive(Debug, Serialize)]
 struct Project {
@@ -37,7 +67,7 @@ fn default_settings() -> Settings {
     let cwd = env::current_dir().unwrap_or_default();
     let root = cwd.ancestors().find(|p| p.join("ai3d/cli.py").is_file())
         .map(Path::to_path_buf).unwrap_or_else(|| home.join("ai3d"));
-    Settings { repository: root.to_string_lossy().into_owned(), last_project: None }
+    Settings { repository: root.to_string_lossy().into_owned(), last_project: None, performance: Performance::default() }
 }
 fn checked_root(value: &str) -> Result<PathBuf, String> {
     let root = Path::new(value).canonicalize().map_err(|e| format!("Repository: {e}"))?;
@@ -59,6 +89,7 @@ fn load_settings(app: tauri::AppHandle) -> Result<Settings, String> {
 }
 #[tauri::command]
 fn save_settings(app: tauri::AppHandle, mut settings: Settings) -> Result<Settings, String> {
+    settings.performance.validate()?;
     settings.repository = checked_root(&settings.repository)?.to_string_lossy().into_owned();
     let path = settings_path(&app)?;
     let parent = path.parent().ok_or("Missing settings directory")?;
@@ -191,7 +222,12 @@ async fn scan_workspace(repository: String) -> Result<Inventory, String> {
 // Serialize registry changes and downloads; never expose an arbitrary command runner.
 static MODEL_HUB_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[tauri::command]
-async fn model_hub(repository: String, request: serde_json::Value) -> Result<serde_json::Value, String> {
+async fn model_hub(app: tauri::AppHandle, repository: String, mut request: serde_json::Value) -> Result<serde_json::Value, String> {
+    if request.get("action").and_then(|v|v.as_str()) == Some("download") {
+        let settings=load_settings(app)?;
+        settings.performance.validate()?;
+        request["minimum_free_gib"] = serde_json::json!(settings.performance.minimum_free_gib);
+    }
     tauri::async_runtime::spawn_blocking(move || {
         use std::{io::Write, process::{Command, Stdio}};
         let _guard = MODEL_HUB_LOCK.try_lock().map_err(|_| "Another Model Hub operation is running.")?;
