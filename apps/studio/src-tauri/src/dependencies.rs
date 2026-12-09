@@ -161,8 +161,30 @@ fn run_probe(id:&str,path:&str,args:&[&str])->Result<String,String>{
         let mut actual=vec![cli];actual.extend_from_slice(args);
         return run(node.to_str().ok_or("Invalid Node.js path")?,&actual,6);
     }
-    let _=id;
-    run(path,args,6)
+    if ["rustc","cargo"].contains(&id){
+        // Rustup proxies need the installation's state directories, not
+        // merely the executable location. Refresh persisted Windows values
+        // for these child processes only; do not modify the user's environment.
+        #[allow(unused_mut)] // Windows adds persisted state directories.
+        let mut variables=vec![("RUSTUP_AUTO_INSTALL".to_owned(),"0".to_owned())];
+        #[cfg(windows)]{
+            let values=registry_environment();
+            for key in ["CARGO_HOME","RUSTUP_HOME"]{
+                if let Some(value)=values.get(key){
+                    let expanded=expand_env(value,&values);
+                    if Path::new(&expanded).is_absolute(){
+                        variables.push((key.to_owned(),expanded));
+                    }
+                }
+            }
+        }
+        let home=home();
+        let directory=home.is_dir().then_some(home.as_path());
+        return crate::hardware::run_capture(path,args,15,&variables,directory)
+            .map(|(stdout,stderr)|if stdout.trim().is_empty(){stderr}else{stdout});
+    }
+    crate::hardware::run_capture(path,args,6,&[],None)
+        .map(|(stdout,stderr)|if stdout.trim().is_empty(){stderr}else{stdout})
 }
 fn system_candidates(id:&str,overrides:&Overrides)->Vec<PathBuf>{
     #[allow(unused_mut)]
