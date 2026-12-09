@@ -111,3 +111,57 @@ complete inference backend. Multi-file recipe installation, user-defined cache
 location, complete model validation, live inference, credential storage,
 runtime scheduling and execution bindings for assignments are later milestones.
 The SDK and Rust/TypeScript builds require local verification.
+
+## UI-003 — System intelligence, first integration
+
+Settings now has General, Hardware, Performance and Storage sections.
+Open Hardware or Storage to collect a snapshot; Refresh hardware repeats
+the read-only probes. No model is loaded by hardware discovery.
+
+- Common system RAM, available RAM, swap, CPU, OS and mounted filesystem
+  capacity use sysinfo. These are snapshots, not reserved resources.
+- Linux GPU identity comes from PCI sysfs; pciutils/lspci supplies optional
+  descriptive names. NVIDIA memory and driver data are joined by PCI address
+  using nvidia-smi. AMD VRAM-region values use kernel sysfs where exposed.
+  Linux block device inventory uses lsblk (util-linux).
+- Windows GPU identity and dedicated/shared memory use DXGI; CIM supplies
+  driver versions where PCI vendor/device matching is unambiguous, and
+  physical disk information. nvidia-smi may enrich unambiguous NVIDIA
+  adapters. DXGI shared memory is not dedicated VRAM. Windows DXGI LUIDs
+  are snapshot identifiers, not permanent hardware identities.
+- Drive manufacturer/model/interface are reported as supplied by the OS.
+  Virtual disks may appear; unknown values stay unknown. Physical device
+  capacities are separate from mounted filesystem free capacity.
+- CUDA, ROCm/HIP, Vulkan, SYCL and CPU inference capability are explicitly
+  untested. Manufacturer identity alone does not prove support.
+- Existing app settings migrate with default resource preferences. RAM/VRAM
+  budgets and CPU offloading are saved planning preferences, not scheduler
+  enforcement. The default minimum free-space reserve is 2 GiB.
+- New Model Hub downloads check free space on the actual Hugging Face cache
+  filesystem, with a full-file estimate plus configured reserve. Exact cached
+  files can be reused without a fresh space requirement. This check is
+  conservative for partial files; it cannot guarantee that concurrent disk
+  usage or SDK temporary storage will never exhaust capacity.
+
+Linux verification:
+
+    cd ~/ai3d
+    python3 -m unittest discover -s tests -p test_studio_model_hub.py -v
+    cd apps/studio
+    npm run build
+    cargo test --manifest-path src-tauri/Cargo.toml
+    npm run tauri -- dev
+
+Windows verification requires a native Windows development machine, the
+Tauri 2 prerequisites (including MSVC and WebView2), Rust, Node and Python.
+Run the same npm and cargo commands in apps/studio. For the Python tests
+run python -m unittest discover -s tests -p test_studio_model_hub.py -v
+from the repository root.
+
+Compare Hardware and Storage with the OS/vendor utilities, including
+multi-GPU and integrated-only systems. Save preferences, restart, and
+verify persistence. Windows detection has not been native-tested.
+
+Next: capability execution probes, a per-model hardware compatibility
+estimator and hardware-aware Hugging Face recommendations. These are not
+yet implemented; UI-003 does not infer model fit from a file size alone.
