@@ -1,0 +1,102 @@
+import { invoke } from "@tauri-apps/api/core";
+
+const roles = [
+  ["reasoning","Reasoning / LLM"], ["vision","Vision / VLM"], ["image","Image generation"],
+  ["image_edit","Image editing"], ["geometry","3D generation"], ["texture","Texture generation"],
+  ["embedding","Embeddings"]
+] as const;
+type Role = typeof roles[number][0];
+type FileProbe = {path:string; present:boolean; bytes:number|null};
+type Recipe = {id:string;name:string;role:Role;backend:string;repo:string;files:FileProbe[];note:string};
+type Model = {id:string;name:string;role:Role|null;source:string;path?:string;endpoint?:string;model?:string;file?:FileProbe;repo?:string;revision?:string;projector?:string};
+type Inventory = {catalogue:Recipe[];models:Model[];assignments:Partial<Record<Role,string>>;hub_available:boolean};
+type Result = {repo:string;task:string;downloads:number};
+type Repository = {repo:string;revision:string;license:string;gated:boolean;files:{name:string;bytes:number}[];truncated:boolean};
+type Tab = "overview"|"browse"|"library"|"assignments";
+
+let root="", tab:Tab="overview", data:Inventory|null=null, results:Result[]=[];
+let current:Repository|null=null, selectedFile="", term="", busy="", error="", notice="";
+let loaded=false, registerSource="server";
+const esc=(v:unknown)=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
+const size=(n:number|null)=>n===null?"Unknown size":n>=1e9?(n/1e9).toFixed(2)+" GB":n>=1e6?(n/1e6).toFixed(1)+" MB":(n/1e3).toFixed(1)+" KB";
+const roleOptions=(selected?:string)=>roles.map(([r,l])=>'<option value="'+r+'"'+(r===selected?' selected':'')+'>'+l+'</option>').join("");
+const roleName=(r:Role|null)=>roles.find(x=>x[0]===r)?.[1]||"Not assigned a capability";
+const request=<T>(args:Record<string,unknown>)=>invoke<T>("model_hub",{repository:root,request:args});
+const disabled=()=>busy?" disabled":"";
+async function operation(label:string, fn:()=>Promise<void>, redraw:()=>void) {
+  if(busy)return;
+  busy=label;error="";notice="";redraw();
+  try{await fn();}catch(e){error=String(e);}finally{busy="";redraw();}
+}
+async function refresh(){data=await request<Inventory>({action:"inventory"});loaded=true;}
+export function openModelHub(repository:string,redraw:()=>void){
+  if(root!==repository){if(busy)return;root=repository;data=null;results=[];current=null;loaded=false;error="";notice="";}
+  if(!loaded&&!busy)void operation("Checking local models…",refresh,redraw);
+}
+function modelRow(m:Model){
+  return '<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+esc(roleName(m.role))+' · '+esc(m.source)+(m.file?' · '+(m.file.present?'File found':'File missing'):'')+'</small><span class="path">'+esc(m.path||m.endpoint||"")+'</span>'+(m.model?'<small>'+esc(m.model)+'</small>':'')+(m.revision?'<small>Revision '+esc(m.revision.slice(0,12))+'</small>':'')+'</div>'+
+    (m.source==="huggingface"&&/\.(gguf|safetensors)$/i.test(m.path||"")?'<form data-hub-form="declare" class="hub-inline"><input type="hidden" name="id" value="'+esc(m.id)+'"><select name="role" aria-label="Declared capability">'+roleOptions(m.role||undefined)+'</select><button'+disabled()+'>Set role</button></form>':'')+'</div>';
+}
+function overview(){
+  return '<h2>Existing pipeline models</h2><p class="muted">Detected from config/default.json. Existing custom CLI profiles may use different paths. File presence is not an inference compatibility test.</p><div class="hub-catalogue">'+(data?.catalogue||[]).map(r=>{
+    const count=r.files.filter(f=>f.present).length;
+    return '<section class="panel hub-recipe"><div class="hub-row"><div><strong>'+esc(r.name)+'</strong><small>'+esc(roleName(r.role))+' · '+esc(r.backend)+'</small></div><span class="'+(r.files.length&&count===r.files.length?'found':'muted')+'">'+(r.files.length?count+'/'+r.files.length+' files found':'Runtime-managed')+'</span></div><p>'+esc(r.note)+'</p><details><summary>Local file evidence</summary>'+r.files.map(f=>'<div class="hub-file"><span class="path">'+esc(f.path)+'</span><small>'+ (f.present?size(f.bytes):'Not found')+'</small></div>').join("")+'</details><button data-hub="inspect" data-repo="'+esc(r.repo)+'"'+disabled()+'>Browse repository</button></section>';
+  }).join("")+'</div>';
+}
+function browse(){
+  const info=current;
+  const file=info?.files.find(f=>f.name===selectedFile);
+  return '<form data-hub-form="search" class="actions"><input name="query" aria-label="Search Hugging Face" placeholder="Search models, e.g. Qwen GGUF" value="'+esc(term)+'" required><button class="primary"'+disabled()+'>Search Hugging Face</button></form>'+
+    '<form data-hub-form="inspect" class="actions"><input name="repo" aria-label="Model repository ID" placeholder="owner/model-name" required><button'+disabled()+'>Open repository</button></form>'+
+    (results.length?'<section class="panel"><h2>Search results</h2>'+results.map(r=>'<div class="hub-row"><div><strong>'+esc(r.repo)+'</strong><small>'+esc(r.task||"Unspecified task")+' · '+r.downloads.toLocaleString()+' downloads</small></div><button data-hub="inspect" data-repo="'+esc(r.repo)+'"'+disabled()+'>Inspect</button></div>').join("")+'</section>':'')+
+    (info?'<section class="panel"><h2>'+esc(info.repo)+'</h2><p>Revision <code>'+esc(info.revision)+'</code></p><p>Declared license: '+esc(info.license)+(info.gated?' · Access gated; authorize via Hugging Face first.':'')+'</p><p class="muted">Choose an individual file. Downloaded weights are not automatically runnable models. Companion files and compatible runtimes may be required. Review the repository model card and license before use.</p>'+
+    '<label for="hub-file-select">File ('+info.files.length+(info.truncated?'+':'')+' listed)</label><select id="hub-file-select" class="hub-select"'+disabled()+'><option value="">Select a weight or configuration file</option>'+info.files.map(f=>'<option value="'+esc(f.name)+'"'+(f.name===selectedFile?' selected':'')+'>'+esc(f.name)+' · '+size(f.bytes)+'</option>').join("")+'</select>'+
+    (file?'<div class="hub-confirm"><p><strong>'+size(file.bytes)+'</strong> · Hugging Face cache · exact revision</p><label><input type="checkbox" id="hub-confirm"> I reviewed the license and want to download this file.</label><button class="primary" data-hub="download"'+disabled()+'>Download selected file</button></div>':'')+'</section>':'');
+}
+function library(){
+  return '<h2>Registered models</h2><section class="panel">'+(data?.models.length?data.models.map(modelRow).join(""):'<p>No models registered yet. Download a file or register an existing local model or inference server.</p>')+'</section>'+
+    '<section class="panel"><h2>Register existing model</h2><form data-hub-form="register" class="hub-form"><label>Source<select id="hub-source" name="source"><option value="server"'+(registerSource==="server"?' selected':'')+'>OpenAI-compatible server</option><option value="local"'+(registerSource==="local"?' selected':'')+'>Local model weights</option></select></label><label>Display name<input name="name" required placeholder="My local model"></label>'+
+    '<label>Capability<select name="role">'+roleOptions()+'</select></label>'+
+    (registerSource==="server"?'<label>API base URL<input name="endpoint" required placeholder="http://127.0.0.1:8080/v1"></label><label>Model ID<input name="model" required placeholder="Server model identifier"></label>':'<label>Absolute weight path<input name="path" required placeholder="/home/user/models/model.gguf"></label><label>Backend<input name="backend" placeholder="llama.cpp"></label><label>Vision projector (optional)<input name="projector" placeholder="/home/user/models/mmproj.gguf"></label>')+
+    '<p class="muted">Capability is user-declared. Credentials, connections and inference testing are not part of this milestone.</p><button class="primary"'+disabled()+'>Register model</button></form></section>';
+}
+function assignments(){
+  return '<h2>Default model assignments</h2><p class="muted">Choose a registered model for each role. These preferences are saved locally; pipeline execution is not connected yet.</p><section class="panel">'+roles.map(([r,l])=>'<form class="hub-row hub-inline" data-hub-form="assign"><strong>'+l+'</strong><input type="hidden" name="role" value="'+r+'"><select name="id" aria-label="'+l+'"><option value="">Unassigned</option>'+ (data?.models||[]).filter(m=>m.role===r).map(m=>'<option value="'+esc(m.id)+'"'+(data?.assignments[r]===m.id?' selected':'')+'>'+esc(m.name)+'</option>').join("")+'</select><button'+disabled()+'>Save</button></form>').join("")+'</section>';
+}
+export function renderModelHub(){
+  return '<h1>Model Hub</h1><p class="lead">Discover, manage and assign AI models. Local-first, powered by Hugging Face.</p>'+
+    '<div class="hub-tabs">'+([["overview","Pipeline models"],["browse","Discover"],["library","My models"],["assignments","Assignments"]] as [Tab,string][]).map(([t,l])=>'<button data-hub="tab" data-tab="'+t+'" class="'+(tab===t?'active':'')+'">'+l+'</button>').join("")+'<button data-hub="refresh"'+disabled()+'>Refresh</button></div>'+
+    (busy?'<div class="notice" role="status">'+esc(busy)+'</div>':'')+(error?'<div class="notice error" role="alert">'+esc(error)+'</div>':'')+(notice?'<div class="notice">'+esc(notice)+'</div>':'')+
+    (data&&!data.hub_available?'<div class="notice">Hugging Face support is not installed in the selected Python environment. See apps/studio/README.md for setup. Local discovery and registration still work.</div>':'')+
+    (!data?'<p class="muted">Model inventory not loaded.</p>':tab==="overview"?overview():tab==="browse"?browse():tab==="library"?library():assignments());
+}
+async function inspectRepo(repo:string){tab="browse";current=null;selectedFile="";current=await request<Repository>({action:"inspect",repo});}
+export async function handleHubClick(target:HTMLElement,redraw:()=>void){
+  const action=target.dataset.hub;
+  if(action==="tab"){tab=target.dataset.tab as Tab;redraw();return;}
+  if(busy)return;
+  if(action==="refresh")await operation("Checking local models…",refresh,redraw);
+  if(action==="inspect")await operation("Inspecting repository…",()=>inspectRepo(target.dataset.repo||""),redraw);
+  if(action==="download"){
+    const info=current,file=info?.files.find(f=>f.name===selectedFile);
+    if(!info||!file||!document.querySelector<HTMLInputElement>("#hub-confirm")?.checked){error="Confirm the selected download first.";redraw();return;}
+    await operation("Downloading "+file.name+" · "+size(file.bytes)+" (progress reporting not yet connected)…",async()=>{
+      await request({action:"download",repo:info.repo,revision:info.revision,filename:file.name,bytes:file.bytes,confirmed:true});
+      await refresh();tab="library";notice="File downloaded and registered. Assign a capability before using it.";
+    },redraw);
+  }
+}
+export function handleHubChange(target:HTMLInputElement|HTMLSelectElement,redraw:()=>void){
+  if(target.id==="hub-file-select"){selectedFile=target.value;redraw();}
+  if(target.id==="hub-source"){registerSource=target.value;redraw();}
+}
+export async function handleHubForm(form:HTMLFormElement,redraw:()=>void){
+  const action=form.dataset.hubForm;
+  if(!action||busy)return;
+  const fields=Object.fromEntries(new FormData(form));
+  if(action==="search"){term=String(fields.query||"");await operation("Searching Hugging Face…",async()=>{results=await request<Result[]>({action:"search",query:term});if(!results.length)notice="No matching models.";},redraw);}
+  else if(action==="inspect")await operation("Inspecting repository…",()=>inspectRepo(String(fields.repo||"")),redraw);
+  else await operation("Saving local model registry…",async()=>{
+    await request({action,...fields});await refresh();notice="Model registry saved.";
+  },redraw);
+}
