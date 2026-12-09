@@ -10,6 +10,7 @@ type Scope="production"|"characters"|"architecture"|"worlds"|"llm"|"development"
 let profile:DependencyProfile|null=null, busy=false, error="", freshness="saved", rootKey="";
 let repairTarget="",repairNotice="",repairConfirm:{id:string;name:string;path:string}|null=null;
 const openEntries=new Set<string>();
+const formIssues=new Map<string,{path:string;message:string}>();
 let scope:Scope="production", filter="all", release:Release|null=null, releaseId="", releaseBusy=false, releaseError="";
 const expanded=new Set<string>();
 const collapsed=new Set<string>();
@@ -18,8 +19,8 @@ const esc=(v:unknown)=>String(v??"Unknown").replace(/[&<>"']/g,c=>({"&":"&amp;",
 export function getDependencyProfile(){return profile?{snapshot:profile,freshness}:null;}
 export async function openDependencies(repository:string,redraw:()=>void,force=false){
   if(busy)return;
-  if(rootKey===repository&&profile&&!force)return;
-  if(rootKey!==repository){rootKey=repository;profile=null;release=null;repairConfirm=null;repairNotice="";openEntries.clear();}
+  if(rootKey===repository&&profile&&!force){if(error){error="";redraw();}return;}
+  if(rootKey!==repository){rootKey=repository;profile=null;release=null;repairConfirm=null;repairNotice="";openEntries.clear();formIssues.clear();}
   busy=true;error="";freshness="saved";redraw();
   try{
     if(!profile&&!force){try{profile=await invoke<DependencyProfile|null>("dependencies_cached");redraw();}catch{/* regenerate malformed or obsolete cache */}}
@@ -52,10 +53,11 @@ function relevance(d:Entry,gpus:Device[],known:boolean):{label:string;required:b
   return {label:"Outside selected workflow",required:false};
 }
 function needsReview(d:Entry,gpus:Device[],known:boolean){return relevance(d,gpus,known).required&&!good(d.status);}
+function formIssue(key:string){const issue=formIssues.get(key);return issue?'<p role="alert" class="notice error">'+esc(issue.message)+'</p>':"";}
 function installForm(id:string){
   const prefs=profile?.install_locations;
-  const value=id==="default"?prefs?.default_root||"":prefs?.component_dirs?.[id]||"";
-  return '<form class="hub-form dependency-config" data-install-location="'+esc(id)+'"><label>'+(id==="default"?"Default managed runtime directory":"Preferred installation directory (optional)")+'<input name="path" value="'+esc(value)+'" placeholder="'+esc(id==="default"?"Absolute directory":(prefs?.default_root||"Default managed runtime directory")+" / "+id)+'"></label><button type="button" data-install-browse="true" '+(busy?"disabled":"")+'>Browse folder…</button><button type="submit" '+(busy?"disabled":"")+'>Save location</button><small>'+(id==="default"?"Blank resets to the application data directory.":"Blank inherits the default location. Does not move an existing installation.")+'</small></form>';
+  const value=formIssues.get("install:"+id)?.path??(id==="default"?prefs?.default_root||"":prefs?.component_dirs?.[id]||"");
+  return '<form class="hub-form dependency-config" data-install-location="'+esc(id)+'"><label>'+(id==="default"?"Default managed runtime directory":"Preferred installation directory (optional)")+'<input name="path" value="'+esc(value)+'" placeholder="'+esc(id==="default"?"Absolute directory":(prefs?.default_root||"Default managed runtime directory")+" / "+id)+'"></label><button type="button" data-install-browse="true" '+(busy?"disabled":"")+'>Browse folder…</button><button type="submit" '+(busy?"disabled":"")+'>Save location</button><small>'+(id==="default"?"Blank resets to the application data directory.":"Blank inherits the default location. Does not move an existing installation.")+'</small>'+formIssue("install:"+id)+'</form>';
 }
 function packageRow(d:Entry,p:Package){
   return '<div class="setting-line"><span>'+esc(p.name)+'</span>'+
@@ -93,7 +95,7 @@ function entry(d:Entry,gpus:Device[],known:boolean){
   const r=relevance(d,gpus,known);
   const state=good(d.status)?"found":r.required?"dependency-warning":"muted";
   return '<div class="dependency-entry"><div class="hub-row"><div><strong>'+esc(d.name)+'</strong><small>'+esc(r.label)+' · '+esc(d.purpose)+'</small>'+(d.version?'<small>Reported: '+esc(d.version)+'</small>':'')+'</div><span class="'+state+'">'+esc(d.status)+'</span></div><details class="hardware-details" data-dependency-entry="'+esc(d.id)+'" '+(openEntries.has(d.id)?"open":"")+'><summary>Installation details'+(d.packages.length?' · '+d.packages.length+' packages':'')+'</summary><p class="path">'+esc(d.path||"No path detected")+'</p><p>'+esc(d.evidence)+'</p>'+d.packages.map(p=>packageRow(d,p)).join("")+
-    ((d.configurable||configurable.has(d.id))?'<form class="hub-form dependency-config" data-dependency-form="'+esc(d.id)+'"><label>Executable override (blank = automatic)<input name="path" value="'+esc(d.configured_path||"")+'" placeholder="Absolute executable path"></label><button type="button" data-dependency-browse="'+esc(d.id)+'" '+(busy?"disabled":"")+'>Browse…</button><button type="submit" '+(busy?"disabled":"")+'>Save and rescan</button><small>Trusted local executable only. Overrides configure discovery, not existing CLI pipeline execution.</small></form>':'')+
+    ((d.configurable||configurable.has(d.id))?'<form class="hub-form dependency-config" data-dependency-form="'+esc(d.id)+'"><label>Executable override (blank = automatic)<input name="path" value="'+esc(formIssues.get("executable:"+d.id)?.path??d.configured_path??"")+'" placeholder="'+(["rustc","cargo"].includes(d.id)?"Executable or installation/bin directory":"Absolute executable path")+'"></label><button type="button" data-dependency-browse="'+esc(d.id)+'" '+(busy?"disabled":"")+'>Browse…</button><button type="submit" '+(busy?"disabled":"")+'>Save and rescan</button><small>Trusted local executable only. Overrides configure discovery, not existing CLI pipeline execution.</small>'+formIssue("executable:"+d.id)+'</form>':'')+
     ((d.configurable||configurable.has(d.id))?installForm(d.id):"")+
     (["llama","sd"].includes(d.id)?'<button data-dependency-release="'+esc(d.id)+'" '+(releaseBusy?"disabled":"")+'>Find prebuilt releases</button>':'')+
     (d.official_source?'<p class="muted">Official installation or download source:</p><p class="path dependency-url">'+esc(d.official_source)+'</p>':'')+'</details></div>';
@@ -118,13 +120,17 @@ export function setDependencyScope(value:string,redraw:()=>void){if(value in req
 export function recordDependencyToggle(category:string,open:boolean){if(open){expanded.add(category);collapsed.delete(category);}else{collapsed.add(category);expanded.delete(category);}}
 export async function configureDependency(form:HTMLFormElement,repository:string,redraw:()=>void){
   if(busy)return;
-  try{await invoke("configure_dependency",{id:form.dataset.dependencyForm,path:String(new FormData(form).get("path")||"")});await openDependencies(repository,redraw,true);}
-  catch(e){error=String(e);redraw();}
+  const id=form.dataset.dependencyForm||"",path=String(new FormData(form).get("path")||""),key="executable:"+id;
+  formIssues.delete(key);error="";openEntries.add(id);
+  try{await invoke("configure_dependency",{id,path});await openDependencies(repository,redraw,true);}
+  catch(e){formIssues.set(key,{path,message:String(e)});redraw();}
 }
 export async function saveInstallLocation(form:HTMLFormElement,repository:string,redraw:()=>void){
   if(busy)return;
-  try{await invoke("save_install_location",{id:form.dataset.installLocation,path:String(new FormData(form).get("path")||"")});await openDependencies(repository,redraw,true);}
-  catch(e){error=String(e);redraw();}
+  const id=form.dataset.installLocation||"",path=String(new FormData(form).get("path")||""),key="install:"+id;
+  formIssues.delete(key);error="";openEntries.add(id);
+  try{await invoke("save_install_location",{id,path});await openDependencies(repository,redraw,true);}
+  catch(e){formIssues.set(key,{path,message:String(e)});redraw();}
 }
 export function renderDependencies(compute=false,gpus:Device[]=[],known=false){
   const entries=profile?.entries.filter(d=>compute?d.category==="Compute backends":d.category!=="Compute backends")||[];
