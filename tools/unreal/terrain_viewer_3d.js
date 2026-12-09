@@ -380,6 +380,43 @@ if(typeof module!=="undefined")module.exports=Object.assign(TerrainCamera,{norma
 // Root-cell paging is an approximation, not geometry-frustum culling.
 // Hard caps apply to resident pages, including candidate previews.
 const TerrainStream={
+ destinations(index,entries=[]){
+  const facilities=new Map((index.facilities||[]).map(g=>[g.id,g]));
+  const seen=new Set(),result=[];
+  for(const r of entries){
+   if(r.category!=="facility"){result.push(r);continue;}
+   const g=facilities.get(r.facility_id);
+   if(g){
+    seen.add(g.id);
+    result.push({...r,label:g.label,facility_id:g.id,page_ids:g.page_ids.slice(),position_m:r.position_m||g.root_position_m,root_position_m:g.root_position_m});
+   }else result.push({...r,page_ids:[]});
+  }
+  for(const g of facilities.values())if(!seen.has(g.id)){
+   result.push({id:"facility:"+g.id,category:"facility",label:g.label,facility_id:g.id,
+    definition:g.definition,position_m:g.root_position_m,root_position_m:g.root_position_m,
+    page_ids:g.page_ids.slice(),evidence:"registered facility root; entrance and activation unverified"});
+  }
+  return result;
+ },
+ nearbyNested(index,spatial,focus,previous=null){
+  if(!spatial?.facility_pages)return {facility:null,reason:"no spatial index",candidates:[]};
+  const distance=b=>Math.hypot(...focus.map((v,i)=>Math.max(b.lo[i]-v,0,v-b.hi[i])));
+  const candidates=(index.facilities||[]).filter(g=>g.nested_interior&&g.page_ids.length).map(g=>{
+   let near=Infinity;
+   for(const id of g.page_ids){
+    const b=spatial.facility_pages[id];if(!b)continue;
+    for(const r of b.regions?.length?b.regions:[b])near=Math.min(near,distance(r));
+   }
+   return {id:g.id,near};
+  }).filter(r=>r.near<=32).sort((a,b)=>a.near-b.near||a.id.localeCompare(b.id));
+  const entry=candidates.filter(r=>r.near<=12);
+  // Bounds are evidence of nearby geometry, not evidence of native variant activation.
+  // Never automatically combine competing nested candidates.
+  if(entry.length>1)return {facility:null,reason:"ambiguous nearby interiors; choose a destination",candidates};
+  const retained=candidates.find(r=>r.id===previous);
+  const chosen=entry[0]||retained;
+  return {facility:chosen?index.facilities.find(g=>g.id===chosen.id):null,reason:chosen?"nearby candidate":"no nearby interior",candidates};
+ },
  isBlockedStation(p){return !!p?.supplemental&&/(?:^|_)BlockedEcolab(?:_|$)/i.test((p.label||"").replace(/^Additional: /,""));},
  plan(index,focus,span,tileSize,includeCandidates){
   if(span>tileSize*5)return index.overview?[index.overview]:[];
@@ -782,6 +819,7 @@ class Terrain3D {
   this.el("fixture3d").onclick=()=>{this.stopStream();this.makeFixture();};
   this.el("autoStream").onchange=()=>{if(this.el("autoStream").checked){this.environmentGeneration++;this.clearEnvironment();this.el("environmentVisible").checked=true;this.scheduleStream(true);}else{this.stopStream();if(this.worldPages)this.chooseWorldCell();}};
   this.el("streamCandidates").onchange=()=>this.scheduleStream(true);
+  this.el("autoNested").onchange=()=>this.scheduleStream(true);
   this.el("facilityStable").onchange=()=>this.scheduleStream(true);
   this.el("streamBlockedStations").onchange=()=>{this.scheduleStream(true);this.draw();};
   this.el("streamLandscapes").onchange=()=>{this.scheduleStream(true);this.draw();};
@@ -1071,7 +1109,7 @@ class Terrain3D {
    const d=await this.json("/local-probe?x="+pos[0]+"&y="+pos[1]+"&z="+pos[2]+"&radius="+radius+(facility?"&facility="+encodeURIComponent(facility):"")+(floorAudit?"&floor=1":""));
    if(gen!==this.probeGeneration)return;
    d.viewer={auto_stream:auto,candidate_enabled:candidateEnabled,block_landscape_enabled:this.el("streamLandscapes").checked,block_landscape_nearby_pages:this.landscapeSelection?.nearby||0,environment_visible:this.el("environmentVisible").checked,facility,visibility_enabled:this.el("visibility3d").checked,
-     resident_page_ids:[...resident],planned_page_ids:[...planned],facility_selection:facilitySelection,candidate_selection:this.candidateSelection||null,supplemental_selections:this.supplementalSelections||[],
+     resident_page_ids:[...resident],planned_page_ids:[...planned],facility_selection:facilitySelection,auto_nested_selection:this.autoNestedSelection||null,candidate_selection:this.candidateSelection||null,supplemental_selections:this.supplementalSelections||[],
      terrain_sample_axis:this.meshes.get(d.tile.join(","))?.axis||null,walking:!!this.walk};
    for(const p of d.page_candidates)p.viewer_status=!auto?"manual_mode_unknown":resident.has(p.id)?"resident":planned.has(p.id)?"planned_not_resident":(p.block_landscape?!this.el("streamLandscapes").checked:p.candidate&&!candidateEnabled)&&!facility?"candidate_disabled":"not_selected_by_stream_plan";
    d.viewer_column=column;
@@ -1165,6 +1203,7 @@ class Terrain3D {
   if(this.walk)focus=this.walk.feet;
   else if(this.freeLook)focus=this.center;
   if(facility){
+   this.autoNestedSelection=null;this.autoNestedId=null;
    this.landscapeSelection={selected:[],nearby:0};this.candidateSelection=null;this.supplementalSelections=[];
    this.facilitySelection=TerrainStream.facilityPlan(this.worldPages,this.spatial,facility,focus,{whole:this.el("facilityStable").checked,resident:[...this.streamGroups.keys()]});
    return this.facilitySelection.selected;
@@ -1175,13 +1214,16 @@ class Terrain3D {
   const separateCandidates=!!this.spatial&&span<=this.tileSize*5&&this.el("streamCandidates").checked;
   this.candidateSelection=separateCandidates?TerrainStream.candidateSelection(this.worldPages,this.spatial,focus,radius):null;
   this.supplementalSelections=separateCandidates?["assembly","vegetation"].map(k=>TerrainStream.candidateSelection(this.worldPages,this.spatial,focus,radius,k,this.el("streamBlockedStations").checked)):[];
+  const autoNested=separateCandidates&&this.el("autoNested").checked?TerrainStream.nearbyNested(this.worldPages,this.spatial,focus,this.autoNestedId):{facility:null,reason:"disabled or distant view",candidates:[]};
+  this.autoNestedId=autoNested.facility?.id||null;
+  this.autoNestedSelection={...autoNested,plan:autoNested.facility?TerrainStream.facilityPlan(this.worldPages,this.spatial,autoNested.facility,focus,{resident:[...this.streamGroups.keys()]}):null};
   const sharedCandidates=this.el("streamCandidates").checked&&!separateCandidates;
   const ordinary=this.spatial&&this.el("spatialStream").checked&&span<=this.tileSize*5?
    TerrainStream.spatialPlan(this.worldPages,this.spatial,focus,radius,sharedCandidates):
    TerrainStream.plan(this.worldPages,focus,span,this.tileSize,sharedCandidates);
   this.landscapeSelection=this.el("streamLandscapes").checked&&span<=this.tileSize*5?
    TerrainStream.landscapeSelection(this.worldPages,this.spatial,focus,radius):{selected:[],nearby:0};
-  return [...this.landscapeSelection.selected,...(this.candidateSelection?.selected||[]),...ordinary,...this.supplementalSelections.flatMap(c=>c.selected)].filter(id=>this.el("streamBlockedStations").checked||!TerrainStream.isBlockedStation(this.worldPages.pages[id]));
+  return [...new Set([...(this.autoNestedSelection?.plan?.selected||[]),...this.landscapeSelection.selected,...(this.candidateSelection?.selected||[]),...ordinary,...this.supplementalSelections.flatMap(c=>c.selected)])].filter(id=>this.el("streamBlockedStations").checked||!TerrainStream.isBlockedStation(this.worldPages.pages[id]));
  }
  scheduleStream(force=false){
   if(!this.worldPages||this.lost||!this.el("autoStream").checked)return;
@@ -1228,6 +1270,8 @@ class Terrain3D {
    const residentStructure=f.pages.filter(p=>p.priority_structure&&this.streamGroups.has(p.id)).length;
    this.el("facilityStatus").textContent="Isolated facility · "+resident+"/"+f.selected.length+" selected pages resident · "+(f.total-f.selected.length)+" of "+f.total+" omitted by budget · "+(f.indexed===f.total?"local XYZ streaming":f.indexed+" pages indexed; remaining order fixed")+" · nearby structure "+residentStructure+"/"+f.nearby_structure_pages+" resident; "+f.selected_structure_pages+" selected · "+(f.whole_facility?.active?"whole facility pinned":f.whole_facility?.requested?"whole facility exceeds "+f.whole_facility.budget_reasons.join(", ")+" cap; local streaming":"local streaming")+" · native terrain "+(f.terrain?.selected.filter(id=>this.streamGroups.has(id)).length||0)+"/"+(f.terrain?.total||0)+" pages resident · activation unverified";
   }
+  const nested=this.autoNestedSelection;
+  this.el("autoNestedStatus").textContent=f?"Explicit facility destination":nested?.facility?nested.facility.label+" · "+nested.plan.selected.filter(id=>this.streamGroups.has(id)).length+"/"+nested.plan.selected.length+" nearby interior pages resident · provisional":nested?.reason||"";
   const c=this.candidateSelection;
   const residentCandidates=c?c.selected.filter(id=>this.streamGroups.has(id)).length:0;
   this.el("candidateStatus").textContent=!this.el("streamCandidates").checked?"Facility/underground candidates off":c?
@@ -1552,7 +1596,7 @@ class Terrain3D {
     };
     select.onchange=focus;this.el("facilityFocus").onclick=focus;
    }
-   if(this.info.poi_index){try{await this.initPoiLocator();}catch(e){this.el("poiControls").hidden=false;this.el("poiStatus").textContent=String(e);}}
+   try{await this.initPoiLocator();}catch(e){this.el("poiControls").hidden=false;this.el("poiStatus").textContent=String(e);}
    const controls=this.el("worldPageControls"),cell=this.el("worldCell");
    controls.hidden=false;cell.replaceChildren();
    const add=(value,label)=>{const o=document.createElement("option");o.value=value;o.textContent=label;cell.append(o);};
@@ -1574,7 +1618,8 @@ class Terrain3D {
   }catch(e){this.el("environmentStatus").textContent=String(e);}
  }
  async initPoiLocator(){
-  const data=await this.json("/world-pois");this.el("poiControls").hidden=false;
+  let entries=[];if(this.info.poi_index){try{entries=(await this.json("/world-pois")).entries||[];}catch(e){console.warn("POI index unavailable",e);}}
+  const data={entries:TerrainStream.destinations(this.worldPages,entries)};this.el("poiControls").hidden=false;
   const select=this.el("poiSelect"),filter=this.el("poiFilter"),kind=this.el("poiKind"),status=this.el("poiStatus");
   const refresh=()=>{
    const term=filter.value.trim().toLowerCase();
@@ -1583,34 +1628,39 @@ class Terrain3D {
    const center=this.walk?.feet||this.center;
    if(center)rows.sort((a,b)=>Math.hypot(a.position_m[0]-center[0],a.position_m[1]-center[1])-Math.hypot(b.position_m[0]-center[0],b.position_m[1]-center[1]));
    select.replaceChildren();
-   for(const r of rows.slice(0,250)){
-    const o=document.createElement("option");o.value=r.id;o.textContent=r.label+" · "+r.position_m.map(v=>v.toFixed(0)).join(", ");select.append(o);
+   const visible=kind.value==="facility"?rows:rows.slice(0,250);
+   for(const r of visible){
+    const o=document.createElement("option");o.value=r.id;o.textContent=r.label+" · "+(r.category==="facility"?(r.page_ids?.length?r.page_ids.length+" interior pages · ":"location only · "):"")+r.position_m.map(v=>v.toFixed(0)).join(", ");select.append(o);
    }
    this.el("poiGo").disabled=!rows.length;
    updateInspect();
-   status.textContent=rows.length+" located candidates"+(rows.length>250?" · filter to narrow":"")+" · activation unverified";
+   status.textContent=rows.length+" located destinations"+(rows.length>visible.length?" · filter to narrow":"")+" · activation unverified";
   };
   const selected=()=>data.entries.find(p=>p.id===select.value);
-  const updateInspect=()=>{this.el("poiInspect").disabled=!selected()?.facility_id||!selected()?.page_ids?.length;};
+  const updateInspect=()=>{this.el("poiInspect").disabled=selected()?.category!=="facility";};
   select.onchange=updateInspect;
-  this.el("poiInspect").onclick=()=>{
-   const r=selected();if(!r?.facility_id||!r.page_ids?.length)return;
-   const f=this.el("facilitySelect");f.value=r.facility_id;
-   if(f.value!==r.facility_id)return;
-   this.el("facilityFocus").click();
-   this.center=r.position_m.slice();this.pan=[0,0];this.scheduleStream(true);this.draw();
-   status.textContent=r.label+" · isolated facility geometry · activation unverified";
-  };
-  filter.oninput=refresh;kind.onchange=refresh;
-  this.el("poiGo").onclick=()=>{
-   const r=data.entries.find(p=>p.id===select.value);if(!r?.position_m)return;
-   this.exitWalk();this.el("facilitySelect").value="";
-   this.setFreeLook(false);this.center=r.position_m.slice();this.pan=[0,0];this.zoom=Math.max(.02,Math.min(4096,this.extent/300));
+  const goWorld=r=>{
+   if(!r?.position_m)return;
+   this.clearIsolatedInstance();this.exitWalk();this.el("facilitySelect").value="";
+   this.setFreeLook(false);this.center=(r.root_position_m||r.position_m).slice();this.pan=[0,0];this.zoom=Math.max(.02,Math.min(4096,this.extent/300));
    this.el("freePivot").checked=true;this.el("environmentVisible").checked=true;this.el("autoStream").checked=true;
    this.environmentGeneration++;this.clearEnvironment();
-   status.textContent=r.label+" · "+r.evidence+" · "+r.position_m.map(v=>v.toFixed(2)).join(", ");
+   status.textContent=r.label+" · world location · "+(r.page_ids?.length?"interior available":"interior geometry not indexed");
    this.scheduleStream(true);this.draw();
   };
+  this.el("poiInspect").onclick=()=>goWorld(selected());
+  this.el("poiGo").onclick=()=>{
+   const r=selected();if(!r?.position_m)return;
+   const g=this.worldPages.facilities?.find(g=>g.id===r.facility_id&&g.page_ids.length);
+   if(!g){goWorld(r);return;}
+   const f=this.el("facilitySelect");f.value=g.id;
+   if(f.value!==g.id){goWorld(r);return;}
+   this.el("facilityFocus").click();
+   this.center=r.position_m.slice();this.pan=[0,0];this.setFreeLook(true);
+   this.scheduleStream(true);this.draw();
+   status.textContent=r.label+" · interior destination · "+g.page_ids.length+" indexed pages · entrance and activation unverified";
+  };
+  filter.oninput=refresh;kind.onchange=refresh;
   refresh();
  }
  chooseWorldCell(){
