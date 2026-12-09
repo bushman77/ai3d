@@ -570,3 +570,22 @@ Full textured automatic screenshot capture, full interactive viewers for
 non-world categories and arbitrary world viewer profile discovery remain
 separate milestones. Run Studio tests and install the rebuilt .deb or
 Windows installer to validate the real local project library.
+
+## UI-008C — Rust/Cargo execution diagnostics
+
+A detected executable that returns an error stays Present, unverified.
+The shared native probe runner now drains stdout and stderr separately,
+includes bounded stderr in failure evidence, and applies its timeout to
+output collection too. Successful machine-readable stdout stays separate.
+Version probes may use stderr when stdout is empty.
+
+Rust and Cargo probes on Windows use persisted absolute CARGO_HOME and
+RUSTUP_HOME values when present, only in the child process. They run from
+the user's home directory when available (inventory of the default
+toolchain, not a project-specific build). RUSTUP_AUTO_INSTALL=0 disables
+automatic installation for supported Rustup versions. No registry edits,
+toolchain selection or installation are performed. Existing environment
+values are retained when no valid persisted override exists.
+If a Rustup proxy still fails, inspect its actual diagnostic, or compare
+rustup show, rustc --version and cargo --version in a new PowerShell.
+This does not assert that a discovered compiler can build Studio.
