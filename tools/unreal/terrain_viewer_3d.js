@@ -476,8 +476,32 @@ const WalkCollision={
   for(const [m,r] of candidates){
    const inv=[-r.q[0],-r.q[1],-r.q[2],r.q[3]],a=this.rotate(inv,this.sub(o,r.t)).map((v,i)=>v/r.s[i]),b=this.rotate(inv,d).map((v,i)=>v/r.s[i]);
    const h=this.meshRay(m,a,b,best?best.t:max,n=>{const v=this.rotate(r.q,n.map((x,i)=>x/r.s[i])),l=Math.hypot(...v);return v.map(x=>x/l);},accept);
-   if(h)best={...h,source:"mesh"};
+   if(h)best={...h,source:m.source||"mesh"};
   }return best;
+ },
+ // Vertical surface selection spans the complete local landscape column.
+ // Ordinary props, roof meshes and cave interiors are not spawn surfaces.
+ surfaceRay(meshes,groups,xy,masked){
+  const candidates=[];let top=-Infinity,bottom=Infinity;
+  for(const m of meshes){
+   const n=m.axis.length,p=m.xyz,off=m.offset||0;
+   if(xy[0]<p[0]||xy[0]>p[(n-1)*3]||xy[1]<p[1]||xy[1]>p[(n-1)*n*3+1])continue;
+   top=Math.max(top,m.maxZ+off);bottom=Math.min(bottom,m.minZ+off);
+  }
+  for(const g of groups){
+   const m=g.collider;if(!m||m.source!=="block landscape")continue;
+   for(const r of m.instances){
+    if(Math.abs(r.c[0]-xy[0])>r.radius||Math.abs(r.c[1]-xy[1])>r.radius)continue;
+    candidates.push([m,r]);top=Math.max(top,r.c[2]+r.radius);bottom=Math.min(bottom,r.c[2]-r.radius);
+   }
+  }
+  if(!Number.isFinite(top)||!Number.isFinite(bottom))return null;
+  top+=1;const o=[xy[0],xy[1],top],dir=[0,0,-1],max=top-bottom+1;
+  const accept=n=>Math.abs(n[2])>1e-6;
+  const a=this.terrainRay(meshes,o,dir,max,masked,accept);
+  const b=this.envRay(candidates,o,dir,a?a.t:max,accept);
+  const h=b||a;
+  return h?{...h,z:top-h.t}:null;
  },
  terrainRay(meshes,o,d,max,masked,accept){
   let best=null;
@@ -585,7 +609,7 @@ class Terrain3D {
   this.el("walkStart").onclick=()=>this.startWalk(false);
   this.el("walkSurface").onclick=()=>this.startWalk(true);
   this.el("walkStop").onclick=()=>this.exitWalk();
-  this.el("walkRespawn").onclick=()=>{if(this.walk){this.walk.feet=this.walk.spawn.slice();this.walk.vz=0;this.walk.grounded=false;this.walk.fell=false;this.walk.falls=0;}};
+  this.el("walkRespawn").onclick=()=>{if(this.walk){const w=this.walk;w.feet=w.spawn.slice();w.vz=0;w.grounded=false;w.fell=false;w.falls=0;w.acc=0;w.surfacePending=w.surface;w.surfaceError=null;this.scheduleStream(true);}};
   document.addEventListener("keydown",e=>{if(this.walk&&document.pointerLockElement===this.cv&&["KeyW","KeyA","KeyS","KeyD","ShiftLeft","ShiftRight"].includes(e.code)){e.preventDefault();this.walkKeys.add(e.code);}});
   document.addEventListener("keyup",e=>this.walkKeys.delete(e.code));
   document.addEventListener("pointerlockchange",()=>this.walkKeys.clear());
@@ -676,7 +700,24 @@ class Terrain3D {
   this.initWorldPages();
  }
  status(s){this.el("status3d").textContent=s;}
- walkGroups(){return this.el("environmentVisible").checked&&this.el("walkMeshes").checked?(this.el("autoStream").checked?[...this.streamGroups.values()].flatMap(e=>e.groups):this.environmentGroups):[];}
+ walkGroups(){
+  if(!this.el("environmentVisible").checked)return [];
+  const groups=this.el("autoStream").checked?[...this.streamGroups.entries()].filter(([id])=>!this.worldPages?.pages[id]?.block_landscape||this.el("streamLandscapes").checked).flatMap(([,e])=>e.groups):this.environmentGroups;
+  return groups.filter(g=>g.collider?.source==="block landscape"||this.el("walkMeshes").checked);
+ }
+ resolveSurface(w,ids){
+  // Only use the requested resident pages, not stale pages from the previous view.
+  const groups=this.el("environmentVisible").checked&&this.el("streamLandscapes").checked&&this.el("autoStream").checked?
+   ids.filter(id=>this.worldPages?.pages[id]?.block_landscape).flatMap(id=>this.streamGroups.get(id)?.groups||[]):[];
+  const meshes=this.el("terrainVisible").checked?[...this.meshes.values()]:[];
+  const hit=WalkCollision.surfaceRay(meshes,groups,w.feet,this.el("visibility3d").checked);
+  w.surfacePending=false;
+  if(!hit||Math.abs(hit.n[2])<.55){
+   w.surfaceError=hit?"Top terrain too steep — exit and choose another surface":"No visible terrain below this location — exit or use Walk from pivot";
+   return;
+  }
+  w.feet[2]=hit.z+.005;w.spawn=w.feet.slice();w.vz=0;w.grounded=true;w.source=hit.source;w.acc=0;
+ }
  walkRay(candidates,o,d,max,accept){
   const a=this.el("terrainVisible").checked?WalkCollision.terrainRay(this.meshes.values(),o,d,max,this.el("visibility3d").checked,accept):null;
   const b=WalkCollision.envRay(candidates,o,d,a?a.t:max,accept);
@@ -687,13 +728,12 @@ class Terrain3D {
   const c=this.camera(),ray=TerrainCamera.ray([0,0],c);
   let feet=this.center.slice();
   if(Math.abs(ray.direction[2])>.05)feet=TerrainCamera.point(ray,(this.center[2]-ray.origin[2])/ray.direction[2]);
-  if(surface){
-   const top=this.info.max_m+500;
-   const hit=WalkCollision.terrainRay(this.meshes.values(),[feet[0],feet[1],top],[0,0,-1],top-this.info.min_m+500,this.el("visibility3d").checked,n=>Math.abs(n[2])>.5);
-   if(!hit){this.el("walkStatus").textContent="No visible terrain below the view centre. Use Walk from pivot at an interior floor.";return;}
-   feet[2]=top-hit.t+.03;
-  }else feet[2]+=.08;
-  this.walk={feet,spawn:feet.slice(),vz:0,grounded:false,fell:false,falls:0,contacts:0,source:"none",last:performance.now(),acc:0};
+  if(surface&&this.worldPages&&this.el("facilitySelect").value){this.el("walkStatus").textContent="Exit isolated facility preview before walking on the world surface.";return;}
+  if(surface&&this.worldPages&&this.el("streamLandscapes").checked&&(!this.el("autoStream").checked||!this.spatial||!this.el("environmentVisible").checked)){
+   this.el("walkStatus").textContent="Enable automatic streaming, local bounds index and environmental geometry for block landscape surface walking.";return;
+  }
+  if(!surface)feet[2]+=.08;
+  this.walk={feet,spawn:feet.slice(),surface,surfacePending:surface,surfaceError:null,vz:0,grounded:false,fell:false,falls:0,contacts:0,source:"none",last:performance.now(),acc:0};
   this.pan=[0,0];this.pitch=0;this.el("freePivot").checked=true;
   this.el("walkStart").disabled=this.el("walkSurface").disabled=true;
   this.el("walkStop").disabled=this.el("walkRespawn").disabled=false;
@@ -706,12 +746,14 @@ class Terrain3D {
    if(this.walk!==state||this.lost)return;
    const dt=Math.min(.05,Math.max(0,(now-state.last)/1000));state.last=now;
    // Freeze while required pages are in flight, not on an invented floor.
-   const ready=!this.loading&&(!this.el("autoStream").checked||!this.worldPages||this.streamPlan().every(id=>this.streamGroups.has(id)));
-   if(ready&&!state.fell&&document.pointerLockElement===this.cv){
+   const ids=this.el("autoStream").checked&&this.worldPages?this.streamPlan():[];
+   const ready=!this.loading&&ids.every(id=>this.streamGroups.has(id));
+   if(ready&&state.surfacePending)this.resolveSurface(state,ids);
+   if(ready&&!state.surfaceError&&!state.surfacePending&&!state.fell&&document.pointerLockElement===this.cv){
     state.acc+=dt;while(state.acc>=1/60){this.walkStep(1/60);state.acc-=1/60;if(state.fell)break;}
    }else state.acc=0;
    this.center=[state.feet[0],state.feet[1],state.feet[2]+1.7];
-   this.el("walkStatus").textContent=(state.fell?"FALL DETECTED — respawn":!ready?"Waiting for streamed geometry":document.pointerLockElement!==this.cv?"Paused — click view to resume":state.grounded?"Grounded: "+state.source:"Airborne")+" · XYZ "+state.feet.map(v=>v.toFixed(2)).join(", ")+" · wall contacts "+state.contacts+" · falls "+state.falls;
+   this.el("walkStatus").textContent=(state.surfaceError?state.surfaceError:state.fell?"FALL DETECTED — respawn":!ready?(state.surfacePending?"Waiting for surface landscape pages":"Waiting for streamed geometry"):document.pointerLockElement!==this.cv?"Paused — click view to resume":state.grounded?"Grounded: "+state.source:"Airborne")+" · XYZ "+state.feet.map(v=>v.toFixed(2)).join(", ")+" · wall contacts "+state.contacts+" · falls "+state.falls;
    this.draw();requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
@@ -837,7 +879,7 @@ class Terrain3D {
    try{
     const data=await this.json("/world-page?id="+encodeURIComponent(id));
     if(gen!==this.streamEpoch||this.lost||!this.el("autoStream").checked)return;
-    const groups=this.uploadEnvironment(data);
+    const groups=this.uploadEnvironment(data,this.worldPages.pages[id]?.block_landscape?"block landscape":"mesh");
     this.streamGroups.set(id,{groups,placements:data.placements.length});
     this.landscapeStatus(ids);this.draw();
    }catch(e){if(gen!==this.streamEpoch)return;failures++;this.el("streamStatus").textContent=String(e);}
@@ -1080,7 +1122,7 @@ class Terrain3D {
   const gl=this.gl;for(const g of this.environmentGroups){gl.deleteBuffer(g.vbo);gl.deleteBuffer(g.ibo);gl.deleteBuffer(g.instances);}
   this.environmentGroups=[];this.environmentLabel="";this.environmentFocus=null;
  }
- uploadEnvironment(data){
+ uploadEnvironment(data,source="mesh"){
   TerrainEnvironment.validate(data);
   const gl=this.gl,by=new Map(),groups=[];
   for(const p of data.placements){if(!by.has(p.mesh))by.set(p.mesh,[]);by.get(p.mesh).push(p);}
@@ -1090,7 +1132,7 @@ class Terrain3D {
    gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(m.positions),gl.STATIC_DRAW);
    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(m.indices),gl.STATIC_DRAW);
    gl.bindBuffer(gl.ARRAY_BUFFER,instances);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(placements.flatMap(p=>[...p.position_m,...p.scale,...p.rotation_xyzw])),gl.STATIC_DRAW);
-   groups.push({vbo,ibo,instances,count:m.indices.length,placements:placements.length,color:m.color,collider:WalkCollision.prepare(m,placements)});
+   groups.push({vbo,ibo,instances,count:m.indices.length,placements:placements.length,color:m.color,collider:Object.assign(WalkCollision.prepare(m,placements),{source})});
   }
   return groups;
  }

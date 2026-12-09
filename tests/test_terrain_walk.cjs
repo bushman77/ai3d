@@ -18,3 +18,17 @@ test("translated scaled instance ray preserves world distance",()=>{
  const near=C.nearby([{collider:m}],[5.5,6.5,-8],4);
  assert.equal(C.envRay(near,[5.5,6.5,-8],[0,0,-1],3,()=>true).t,2);
 });
+
+test("surface spawn chooses upper block terrain, not props or base terrain",()=>{
+ const base={axis:[0,1],xyz:new Float32Array([0,0,-174,1,0,-174,0,1,-174,1,1,-174]),minZ:-174,maxZ:-174};
+ const group=(z,source)=>({collider:Object.assign(C.prepare({positions:[0,0,0,1,0,0,0,1,0,1,1,0],indices:[0,1,2,1,3,2]},[{position_m:[0,0,z],scale:[1,1,1],rotation_xyzw:[0,0,0,1]}]),{source})});
+ const upper=group(25,"block landscape"),roof=group(45,"mesh");
+ const hit=C.surfaceRay([base],[upper,roof],[.25,.25],true);
+ assert.equal(hit.z,25);assert.equal(hit.source,"block landscape");
+ assert.equal(C.surfaceRay([base],[roof],[.25,.25],true).z,-174);
+ assert.equal(C.surfaceRay([base],[upper],[4,4],true),null);
+ base.hiddenQuads=[1];
+ assert.equal(C.surfaceRay([base],[],[.25,.25],true),null);
+ assert.equal(C.surfaceRay([base],[upper],[.25,.25],true).z,25);
+ assert.equal(C.surfaceRay([base],[group(-200,"block landscape")],[.25,.25],false).z,-174);
+});
