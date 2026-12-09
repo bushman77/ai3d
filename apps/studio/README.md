@@ -501,3 +501,40 @@ The saved environment query and native Windows build require verification.
 Run the test menu and rebuild the installers. Verify the Model Hub on
 the existing workspace without a clone, fresh PATH discovery on Windows,
 and correction of an invalid executable override.
+
+## UI-008A — Visual project launcher
+
+Projects, Home and category pages load real PNG/JPEG previews on demand
+for visible cards. The native decoder bounds image size and resizes
+previews to at most 640x360. Existing preview.png, preview.jpg,
+thumbnail.png, thumbnail.jpg, screenshot.png, screenshot.jpg,
+01_reference.png and selected previews/ files are recognized. Choose
+screenshot / Change preview in the selected project saves a small
+studio-preview.jpg beside the output without changing source assets.
+Missing or invalid previews retain category art; no synthetic thumbnails
+are presented as actual project screenshots.
+
+Select a world project and choose Open world viewer. The first built-in
+profile is the existing outputs/unreal/world019u_pages and its exact
+expanded008c atlas, audit, metadata, visibility, spatial, scene and POI
+inputs. All referenced files must exist locally. Other world libraries
+need an explicit studio-viewer.json in that project directory, with
+workspace-relative manifest and audit keys, and optional metadata,
+visibility, spatial_index, scene_index and poi_index keys. The spatial
+and scene indices must be supplied together. No arbitrary commands or
+automatic matching of unrelated world indices is accepted.
+
+Studio invokes the existing terrain_viewer.py with the configured Python
+interpreter, using an installer-owned copy when available. It binds only
+127.0.0.1 with an OS-selected port and launches the default browser
+after the readiness handshake. Only one Studio-owned session is retained;
+Stop viewer or Studio shutdown terminates it. The original CLI viewer
+remains supported. Confirm permission to inspect the local data when
+launching. Logs are in the app local data logs/world-viewer.log file.
+
+Capture preview in the terrain viewer saves a real PNG screenshot of the
+current canvas. Select that downloaded image using Choose screenshot in
+Studio. Refresh inventory to discover other externally created previews.
+The first pass opens the existing browser viewer, not an embedded Tauri
+viewport. Automatically generating previews for all output types and
+launching architecture/character/EQG viewers are future milestones.
