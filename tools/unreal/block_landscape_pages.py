@@ -69,7 +69,7 @@ def build(samples_path,visibility_path,registration_path,world_dir,output,step,a
     require(bool(selected),"no primary landscape candidates")
     coverage=coverage_inventory(r,selected,all_primary)
     packages={p["package"] for p in selected}
-    for k in packages:require(encode(template(levels[k],masks))==encode(planned[k]),"registration template changed: "+k)
+    for k in packages:require(encode(template(levels[k],masks,r.get("root_relative_offsets")))==encode(planned[k]),"registration template changed: "+k)
     index=load(world_dir/"index.json")
     require(index["schema"]=="ai3d.world-preview-pages.v1","invalid page library")
     require(not any(p.get("block_landscape") for p in index["pages"].values()),"use original world pages, not a previous landscape preview")
