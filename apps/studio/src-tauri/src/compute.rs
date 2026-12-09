@@ -116,7 +116,7 @@ pub fn child_main(){
     if let Ok(json)=serde_json::to_string(&result){println!("{json}");}
 }
 #[tauri::command]
-pub async fn compute_snapshot()->Result<Vec<serde_json::Value>,String>{
+pub async fn compute_snapshot(app:tauri::AppHandle)->Result<Vec<serde_json::Value>,String>{
     tauri::async_runtime::spawn_blocking(move||{
         let exe=env::current_exe().map_err(|e|e.to_string())?;
         let exe=exe.to_str().ok_or("Invalid Studio executable path")?;
@@ -132,6 +132,27 @@ pub async fn compute_snapshot()->Result<Vec<serde_json::Value>,String>{
             rows.push(value);
         }
         rows.push(serde_json::to_value(sycl()).map_err(|e|e.to_string())?);
+        // Probe the actual selected llama.cpp distribution independently of
+        // the generic system runtime. Prebuilt DLLs can be package-local.
+        let llama=(||->Result<Report,String>{
+            let root=crate::checked_root(&crate::load_settings(app.clone())?.repository)?;
+            let overrides=crate::dependencies::read_overrides(&app,&root)?;
+            let path=if let Some(p)=overrides.get("llama"){
+                std::path::Path::new(p).is_file().then(||p.clone())
+            }else{locate(&["llama-server"],&crate::dependencies::llama_candidates(&root))};
+            let Some(path)=path else{return Ok(report("llama.cpp package","Not tested",vec![],"No llama-server executable detected.".into()));};
+            let output=run(&path,&["--list-devices"],15)?;
+            let mut after=false;
+            let mut devices=vec![];
+            for line in output.lines(){
+                let line=line.trim();
+                if line.starts_with("Available devices:"){after=true;continue;}
+                if after&&!line.is_empty()&&devices.len()<64{devices.push(line.chars().take(512).collect());}
+            }
+            Ok(report("llama.cpp package",if devices.is_empty(){"Utility responded; devices unverified"}else{"Devices enumerated"},devices,
+                format!("Executable: {path}. --list-devices output (stdout): {}",output.chars().take(1600).collect::<String>())))
+        })().unwrap_or_else(|e|report("llama.cpp package","Probe failed",vec![],e));
+        rows.push(serde_json::to_value(llama).map_err(|e|e.to_string())?);
         rows.push(serde_json::json!({"backend":"CPU","status":"Available","devices":[],"evidence":"Native Studio process runs on this CPU; inference instruction-set compatibility not tested."}));
         Ok(rows)
     }).await.map_err(|e|e.to_string())?
