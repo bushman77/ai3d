@@ -3,7 +3,7 @@ use super::{checked_root, load_settings, locate};
 use crate::hardware::run;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{env, fs, io::Read, path::{Path, PathBuf}};
+use std::{collections::BTreeMap, env, fs, io::Read, path::{Path, PathBuf}};
 use tauri::Manager;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -23,6 +23,8 @@ struct Dependency {
     evidence: String,
     packages: Vec<Package>,
     official_source: Option<String>,
+    #[serde(default)]
+    configured_path: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DependencyProfile {
@@ -35,10 +37,19 @@ pub struct DependencyProfile {
 fn item(id:&str,name:&str,category:&str,purpose:&str,source:Option<&str>)->Dependency{
     Dependency{id:id.into(),name:name.into(),category:category.into(),purpose:purpose.into(),
         path:None,version:None,status:"Not detected".into(),evidence:"No matching installation found in known locations or PATH.".into(),
-        packages:vec![],official_source:source.map(str::to_owned)}
+        packages:vec![],official_source:source.map(str::to_owned),configured_path:None}
 }
-fn probe(mut d:Dependency,names:&[&str],paths:&[PathBuf],args:&[&str])->Dependency{
-    d.path=locate(names,paths);
+type Overrides=BTreeMap<String,String>;
+const CONFIGURABLE:&[&str]=&["python","blender","llama","sd","hunyuan","paint","hub","dotnet"];
+fn resolve_executable(d:&mut Dependency,names:&[&str],paths:&[PathBuf],overrides:&Overrides){
+    if let Some(p)=overrides.get(&d.id){
+        d.configured_path=Some(p.clone());
+        if Path::new(p).is_absolute()&&Path::new(p).is_file(){d.path=Some(p.clone());}
+        else{d.status="Configured path missing".into();d.evidence="Configured executable unavailable; no silent fallback.".into();}
+    }else{d.path=locate(names,paths);}
+}
+fn probe(mut d:Dependency,names:&[&str],paths:&[PathBuf],args:&[&str],overrides:&Overrides)->Dependency{
+    resolve_executable(&mut d,names,paths,overrides);
     if let Some(path)=&d.path {
         match run(path,args,6){
             Ok(v)=>{
@@ -75,8 +86,8 @@ for name in sys.argv[1:]:
     out.append({"name": name, "version": version})
 print(json.dumps({"python": sys.version.split()[0], "packages": out}))
 "#;
-fn inspect_python(mut d:Dependency,paths:&[PathBuf],names:&[&str],packages:&[&str])->Dependency{
-    d.path=locate(names,paths);
+fn inspect_python(mut d:Dependency,paths:&[PathBuf],names:&[&str],packages:&[&str],overrides:&Overrides)->Dependency{
+    resolve_executable(&mut d,names,paths,overrides);
     if let Some(path)=&d.path{
         let mut args=vec!["-I","-c",PACKAGE_SCRIPT];
         args.extend_from_slice(packages);
@@ -106,7 +117,7 @@ fn source_file(mut d:Dependency,path:PathBuf)->Dependency{
     }
     d
 }
-fn collect(root:&Path)->DependencyProfile{
+fn collect(root:&Path,overrides:&Overrides)->DependencyProfile{
     let mut warnings=vec![];
     let config=match fs::read(root.join("config/default.json")).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok()){
         Some(v)=>v,None=>{warnings.push("Default pipeline config unavailable; using conventional paths.".into());Value::Null}
@@ -123,22 +134,22 @@ fn collect(root:&Path)->DependencyProfile{
         ("ninja","Ninja","Native source builds",vec!["ninja"],vec!["--version"],"https://ninja-build.org/"),
     ];
     for (id,name,purpose,names,args,url) in systems {
-        entries.push(probe(item(id,name,"System tools",purpose,Some(url)),&names,&[],&args));
+        entries.push(probe(item(id,name,"System tools",purpose,Some(url)),&names,&[],&args,overrides));
     }
-    entries.push(inspect_python(item("python","System Python","System tools","Python orchestration; pip metadata is checked",Some("https://www.python.org/downloads/")),&[],&["python3","python"],&["pip"]));
+    entries.push(inspect_python(item("python","System Python","System tools","Python orchestration; pip metadata is checked",Some("https://www.python.org/downloads/")),&[],&["python3","python"],&["pip"],overrides));
     #[cfg(target_os="linux")]
     {
         for (id,name,args) in [("gcc","GCC",vec!["--version"]),("g++","G++",vec!["--version"]),
             ("make","Make",vec!["--version"]),("systemd-run","systemd-run",vec!["--version"])] {
-            entries.push(probe(item(id,name,"System tools","Linux build tools or existing launcher",None),&[id],&[],&args));
+            entries.push(probe(item(id,name,"System tools","Linux build tools or existing launcher",None),&[id],&[],&args,overrides));
         }
-        let mut d=probe(item("webkit","WebKitGTK 4.1","System tools","Tauri Linux development headers",None),&["pkg-config"],&[],&["--modversion","webkit2gtk-4.1"]);
+        let mut d=probe(item("webkit","WebKitGTK 4.1","System tools","Tauri Linux development headers",None),&["pkg-config"],&[],&["--modversion","webkit2gtk-4.1"],overrides);
         if d.status!="Version detected"{d.status="Not verified".into();}
         entries.push(d);
     }
     #[cfg(windows)]
     {
-        entries.push(probe(item("msvc","MSVC compiler","System tools","Source builds; may require a Developer Command Prompt",Some("https://visualstudio.microsoft.com/visual-cpp-build-tools/")),&["cl"],&[],&["/Bv"]));
+        entries.push(probe(item("msvc","MSVC compiler","System tools","Source builds; may require a Developer Command Prompt",Some("https://visualstudio.microsoft.com/visual-cpp-build-tools/")),&["cl"],&[],&["/Bv"],overrides));
         let mut d=item("webview2","WebView2","System tools","Tauri Windows runtime",Some("https://developer.microsoft.com/microsoft-edge/webview2/"));
         d.status="Not tested".into();d.evidence="Running the Studio window provides indirect evidence; installed runtime version not queried.".into();entries.push(d);
     }
@@ -148,40 +159,80 @@ fn collect(root:&Path)->DependencyProfile{
         ("vulkan","Vulkan tools","Optional diagnostic utility",vec!["vulkaninfo"],vec!["--summary"],Some("https://vulkan.lunarg.com/")),
         ("hip","HIP compiler","AMD source builds where supported",vec!["hipcc"],vec!["--version"],Some("https://rocm.docs.amd.com/")),
         ("sycl","Intel oneAPI compiler","Optional Intel source builds",vec!["icpx"],vec!["--version"],Some("https://www.intel.com/content/www/us/en/developer/tools/oneapi/toolkits.html")),
-    ]{entries.push(probe(item(id,name,"Compute backends",purpose,url),&names,&[],&args));}
+    ]{entries.push(probe(item(id,name,"Compute backends",purpose,url),&names,&[],&args,overrides));}
 
     let mut llama=local_exe(&root.join("llama.cpp/build/bin"),"llama-server");
     llama.extend(local_exe(&root.join("runtimes/llama.cpp"),"llama-server"));
     llama.extend(local_exe(&home().join("llama.cpp/build/bin"),"llama-server"));
-    entries.push(probe(item("llama","llama.cpp","AI engines","Local LLM/VLM server (planned inference integration)",Some("https://github.com/ggml-org/llama.cpp/releases")),&["llama-server"],&llama,&["--version"]));
+    entries.push(probe(item("llama","llama.cpp","AI engines","Local LLM/VLM server (planned inference integration)",Some("https://github.com/ggml-org/llama.cpp/releases")),&["llama-server"],&llama,&["--version"],overrides));
     let mut sd=vec![configured(root,&config,"sd_cli","stable-diffusion.cpp/build/bin/sd-cli")];
     sd.extend(local_exe(&root.join("stable-diffusion.cpp/build/bin"),"sd-cli"));
     sd.extend(local_exe(&root.join("runtimes/stable-diffusion.cpp"),"sd-cli"));
-    entries.push(probe(item("sd","stable-diffusion.cpp","AI engines","Image generation and editing",Some("https://github.com/leejet/stable-diffusion.cpp/releases")),&["sd-cli"],&sd,&["--version"]));
+    entries.push(probe(item("sd","stable-diffusion.cpp","AI engines","Image generation and editing",Some("https://github.com/leejet/stable-diffusion.cpp/releases")),&["sd-cli"],&sd,&["--version"],overrides));
     let h=configured(root,&config,"hunyuan","Hunyuan3D-2");
     let p=configured(root,&config,"aigamekit","AiGameKit").join("Paint3D");
     entries.push(inspect_python(item("hunyuan","Hunyuan3D environment","Python environments","Shape generation and background removal",Some("https://github.com/Tencent-Hunyuan/Hunyuan3D-2")),&python_paths(&h.join(".venv")),&[],
-        &["torch","torchvision","diffusers","transformers","accelerate","safetensors","einops","omegaconf","Pillow","rembg","onnxruntime","numpy","trimesh"]));
+        &["torch","torchvision","diffusers","transformers","accelerate","safetensors","einops","omegaconf","Pillow","rembg","onnxruntime","numpy","trimesh"],overrides));
     entries.push(inspect_python(item("paint","Paint3D environment","Python environments","Texture generation",Some("https://github.com/maikramer/AiGameKit")),&python_paths(&p.join(".venv")),&[],
-        &["torch","torchvision","nvdiffrast","xatlas","pymeshlab","omegaconf","paint3d","aigamekit-shared"]));
-    entries.push(inspect_python(item("hub","Model Hub environment","Python environments","Hugging Face discovery and downloads",Some("https://huggingface.co/docs/huggingface_hub/installation")),&python_paths(&root.join("apps/studio/.model-hub-venv")),&["python3","python"],&["huggingface_hub"]));
+        &["torch","torchvision","nvdiffrast","xatlas","pymeshlab","omegaconf","paint3d","aigamekit-shared"],overrides));
+    entries.push(inspect_python(item("hub","Model Hub environment","Python environments","Hugging Face discovery and downloads",Some("https://huggingface.co/docs/huggingface_hub/installation")),&python_paths(&root.join("apps/studio/.model-hub-venv")),&["python3","python"],&["huggingface_hub"],overrides));
     let mut blender=vec![home().join("opt/blender-4.5.17-linux-x64/blender")];
     let configured_blender=config["paths"]["blender"].as_str().unwrap_or("blender");
     if configured_blender!="blender"{blender.insert(0,configured(root,&config,"blender","blender"));}
     if let Some(p)=env::var_os("ProgramFiles"){
         blender.push(PathBuf::from(p).join("Blender Foundation/Blender 4.5/blender.exe"));
     }
-    entries.push(probe(item("blender","Blender","Asset processing","Mesh operations, glTF, rigging and baking",Some("https://www.blender.org/releases/4-5/")),&["blender"],&blender,&["--version"]));
-    entries.push(probe(item("dotnet",".NET SDK","Game interchange","Unreal interchange targets net10.0",Some("https://dotnet.microsoft.com/en-us/download/dotnet/10.0")),&["dotnet"],&[],&["--list-sdks"]));
+    entries.push(probe(item("blender","Blender","Asset processing","Mesh operations, glTF, rigging and baking",Some("https://www.blender.org/releases/4-5/")),&["blender"],&blender,&["--version"],overrides));
+    entries.push(probe(item("dotnet",".NET SDK","Game interchange","Unreal interchange targets net10.0",Some("https://dotnet.microsoft.com/en-us/download/dotnet/10.0")),&["dotnet"],&[],&["--list-sdks"],overrides));
     entries.push(source_file(item("cue4parse","CUE4Parse project","Game interchange","Unreal interchange package reference; restore/build not checked",None),root.join("tools/unreal/UnrealInterchange.csproj")));
     entries.push(source_file(item("eqg","Native EQG writer","Game interchange","EQG export compiler source",None),root.join("ai3d/export/eqemu/native.py")));
     #[cfg(target_os="linux")]
-    entries.push(probe(item("wine","Wine","Game interchange","Optional EQGZI compatibility",Some("https://www.winehq.org/")),&["wine"],&[],&["--version"]));
+    entries.push(probe(item("wine","Wine","Game interchange","Optional EQGZI compatibility",Some("https://www.winehq.org/")),&["wine"],&[],&["--version"],overrides));
     DependencyProfile{schema:"ai3d.dependencies.v1".into(),repository:root.to_string_lossy().into_owned(),
         captured_at_unix_ms:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
         entries,warnings}
 }
 static LOCK:std::sync::Mutex<()>=std::sync::Mutex::new(());
+#[derive(Default,Serialize,Deserialize)]
+struct RuntimePaths { repository:String, paths:Overrides }
+fn override_path(app:&tauri::AppHandle)->Result<PathBuf,String>{
+    Ok(app.path().app_config_dir().map_err(|e|e.to_string())?.join("runtime_paths.json"))
+}
+fn read_overrides(app:&tauri::AppHandle,root:&Path)->Result<Overrides,String>{
+    let path=override_path(app)?;
+    match fs::read(path){
+        Ok(b)=>{
+            if b.len()>65536{return Err("Runtime paths file too large".into());}
+            let config:RuntimePaths=serde_json::from_slice(&b).map_err(|e|e.to_string())?;
+            if Path::new(&config.repository)!=root{return Ok(Overrides::new());}
+            Ok(config.paths)
+        },
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(Overrides::new()),
+        Err(e)=>Err(e.to_string()),
+    }
+}
+#[tauri::command]
+pub fn configure_dependency(app:tauri::AppHandle,id:String,path:String)->Result<(),String>{
+    let _guard=LOCK.try_lock().map_err(|_|"Wait for dependency scan to finish")?;
+    if !CONFIGURABLE.contains(&id.as_str()){return Err("This dependency does not support custom paths".into());}
+    let root=checked_root(&load_settings(app.clone())?.repository)?;
+    let mut paths=read_overrides(&app,&root)?;
+    let path=path.trim();
+    if path.is_empty(){paths.remove(&id);}
+    else{
+        if path.len()>4096||!Path::new(path).is_absolute()||!Path::new(path).is_file(){
+            return Err("Enter an existing absolute executable path, or leave blank to reset.".into());
+        }
+        // Retain the original venv interpreter path; canonicalizing its symlink
+        // could resolve to the system interpreter and lose virtualenv semantics.
+        paths.insert(id,path.into());
+    }
+    let dest=override_path(&app)?;
+    fs::create_dir_all(dest.parent().ok_or("No config directory")?).map_err(|e|e.to_string())?;
+    let tmp=dest.with_extension("json.tmp");
+    fs::write(&tmp,serde_json::to_vec_pretty(&RuntimePaths{repository:root.to_string_lossy().into_owned(),paths}).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    fs::rename(&tmp,dest).map_err(|e|e.to_string())
+}
 fn cache_path(app:&tauri::AppHandle)->Result<PathBuf,String>{
     Ok(app.path().app_config_dir().map_err(|e|e.to_string())?.join("dependencies.json"))
 }
@@ -209,7 +260,8 @@ pub async fn dependencies_snapshot(app:tauri::AppHandle)->Result<DependencyProfi
     let root=checked_root(&load_settings(app.clone())?.repository)?;
     tauri::async_runtime::spawn_blocking(move||{
         let _guard=LOCK.try_lock().map_err(|_|"Dependency scan already running")?;
-        let mut profile=collect(&root);
+        let overrides=read_overrides(&app,&root)?;
+        let mut profile=collect(&root,&overrides);
         if let Err(e)=cache_path(&app).and_then(|p|save(&p,&profile)){profile.warnings.push(format!("Could not save dependency inventory: {e}"));}
         Ok(profile)
     }).await.map_err(|e|e.to_string())?
@@ -218,7 +270,7 @@ pub async fn dependencies_snapshot(app:tauri::AppHandle)->Result<DependencyProfi
 mod tests{
     use super::*;
     #[test] fn missing_path_is_not_verified(){
-        let d=probe(item("test","Test","System tools","test",None),&[],&[],&["--version"]);
+        let d=probe(item("test","Test","System tools","test",None),&[],&[],&["--version"],&Overrides::new());
         assert_eq!(d.status,"Not detected");assert!(d.version.is_none());
     }
     #[test] fn config_resolves_relative_paths(){
