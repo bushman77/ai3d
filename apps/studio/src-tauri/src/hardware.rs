@@ -191,6 +191,14 @@ fn linux_gpus(warnings:&mut Vec<String>)->Vec<Gpu>{
     }
     out.sort_by(|a,b|a.id.cmp(&b.id));out
 }
+// lsblk reports zram and legacy RAM disks as TYPE=disk. They are volatile
+// memory, not model storage. Keep actual virtual-machine disks and USB drives.
+#[cfg(any(target_os="linux",test))]
+fn ram_block_device(name:&str)->bool{
+    let name=name.rsplit('/').next().unwrap_or(name);
+    ["zram","ram"].iter().any(|prefix|name.strip_prefix(*prefix)
+        .is_some_and(|suffix|!suffix.is_empty() && suffix.bytes().all(|b|b.is_ascii_digit())))
+}
 #[cfg(target_os="linux")]
 fn linux_drives(warnings:&mut Vec<String>)->Vec<Drive>{
     let result=run("lsblk",&["--json","--bytes","--nodeps","--output","NAME,PATH,TYPE,VENDOR,MODEL,SIZE,TRAN"],5)
@@ -198,6 +206,8 @@ fn linux_drives(warnings:&mut Vec<String>)->Vec<Drive>{
     let value=match result{Ok(v)=>v,Err(e)=>{warnings.push(format!("Block-device inventory: {e}"));return vec![];}};
     value["blockdevices"].as_array().into_iter().flatten()
         .filter(|d|d["type"].as_str()==Some("disk"))
+        .filter(|d|!["name","path"].iter().any(|key|
+            d[*key].as_str().is_some_and(ram_block_device)))
         .map(|d|Drive{id:field(d,"path").or_else(||field(d,"name")).unwrap_or_default(),
             manufacturer:field(d,"vendor"),model:field(d,"model"),transport:field(d,"tran"),
             capacity_bytes:number(&d["size"]),source:"lsblk block device"}).collect()
@@ -362,6 +372,14 @@ mod tests {
         fs::write(&path,b"{}").unwrap();
         assert!(read_snapshot(&path).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[test] fn ram_disks_are_not_storage_drives(){
+        for name in ["zram0","/dev/zram12","ram0","/dev/ram15"] {
+            assert!(ram_block_device(name),"{name}");
+        }
+        for name in ["nvme0n1","/dev/sda","vda","mmcblk0","ram","zram-backup"] {
+            assert!(!ram_block_device(name),"{name}");
+        }
     }
     #[test] fn memory_units_and_unknown(){
         assert_eq!(mib("6144"),Some(6*1024*1024*1024));
