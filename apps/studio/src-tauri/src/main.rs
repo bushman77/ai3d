@@ -169,7 +169,7 @@ fn runtimes(root: &Path) -> Vec<Runtime> {
         ("NVIDIA utilities", vec!["nvidia-smi"], vec![], "GPU utility (not a CUDA compatibility test)"),
         ("stable-diffusion.cpp", vec!["sd-cli"], vec![root.join("stable-diffusion.cpp/build/bin/sd-cli")], "Image generation"),
         ("Hunyuan3D", vec![], vec![root.join("Hunyuan3D-2/.venv/bin/python")], "Separate Python environment"),
-        ("Paint3D", vec![], vec![root.join("AiGameKit/.venv/bin/python")], "Separate Python environment"),
+        ("Paint3D", vec![], vec![root.join("AiGameKit/Paint3D/.venv/bin/python")], "Separate Python environment"),
         (".NET", vec!["dotnet"], vec![], "Unreal interchange"),
         ("Native EQG writer", vec![], vec![root.join("ai3d/export/eqemu/native.py")], "Compiler source"),
         ("Wine", vec!["wine"], vec![], "Optional EQGZI compatibility"),
@@ -187,9 +187,39 @@ async fn scan_workspace(repository: String) -> Result<Inventory, String> {
     }).await.map_err(|e| e.to_string())?
 }
 
+// Serialize registry changes and downloads; never expose an arbitrary command runner.
+static MODEL_HUB_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+#[tauri::command]
+async fn model_hub(repository: String, request: serde_json::Value) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::{io::Write, process::{Command, Stdio}};
+        let _guard = MODEL_HUB_LOCK.try_lock().map_err(|_| "Another Model Hub operation is running.")?;
+        let root = checked_root(&repository)?;
+        let venv = root.join("apps/studio/.model-hub-venv");
+        let python = locate(&["python3", "python"], &[venv.join("bin/python"), venv.join("Scripts/python.exe")])
+            .ok_or("Python not detected")?;
+        let input = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
+        if input.len() > 65536 { return Err("Model Hub request too large".into()); }
+        let mut child = Command::new(python)
+            .args(["-m", "ai3d.studio_model_hub"]).current_dir(root)
+            .env_remove("PYTHONPATH").env("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+            .spawn().map_err(|e| format!("Model Hub: {e}"))?;
+        let written = child.stdin.take().ok_or("Model Hub stdin unavailable")
+            .and_then(|mut stdin| stdin.write_all(&input).map_err(|_| "Model Hub input failed"));
+        if let Err(e) = written { let _ = child.kill(); let _ = child.wait(); return Err(e.into()); }
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(stderr.chars().take(1800).collect());
+        }
+        serde_json::from_slice(&output.stdout).map_err(|e| format!("Invalid Model Hub result: {e}"))
+    }).await.map_err(|e| e.to_string())?
+}
+
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![load_settings, save_settings, scan_workspace])
+        .invoke_handler(tauri::generate_handler![load_settings, save_settings, scan_workspace, model_hub])
         .run(tauri::generate_context!())
         .expect("Unable to start AI3D Studio");
 }
