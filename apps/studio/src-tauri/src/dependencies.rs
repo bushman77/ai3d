@@ -10,6 +10,8 @@ use tauri::Manager;
 struct Package {
     name: String,
     version: Option<String>,
+    #[serde(default)]
+    installable: bool,
 }
 #[derive(Debug, Serialize, Deserialize)]
 struct Dependency {
@@ -207,6 +209,14 @@ for name in sys.argv[1:]:
     out.append({"name": name, "version": version})
 print(json.dumps({"python": sys.version.split()[0], "packages": out}))
 "#;
+fn repairable(id:&str,package:&str)->bool{
+    match id{
+        "paint"=>["pymeshlab","xatlas","omegaconf"].contains(&package),
+        "hunyuan"=>["diffusers","transformers","accelerate","safetensors","einops","omegaconf","Pillow","rembg","numpy","trimesh"].contains(&package),
+        "hub"=>package=="huggingface_hub",
+        _=>false,
+    }
+}
 fn inspect_python(mut d:Dependency,paths:&[PathBuf],names:&[&str],packages:&[&str],overrides:&Overrides)->Dependency{
     resolve_executable(&mut d,names,paths,overrides);
     if let Some(path)=&d.path{
@@ -216,7 +226,8 @@ fn inspect_python(mut d:Dependency,paths:&[PathBuf],names:&[&str],packages:&[&st
             Ok(v)=>{
                 d.version=v["python"].as_str().map(str::to_owned);
                 match serde_json::from_value::<Vec<Package>>(v["packages"].clone()){
-                    Ok(p)=>{
+                    Ok(mut p)=>{
+                        for package in &mut p {package.installable=package.version.is_none()&&repairable(&d.id,&package.name);}
                         d.packages=p;
                         let missing=d.packages.iter().filter(|p|p.version.is_none()).count();
                         d.status=if missing==0{"Packages detected"}else{"Incomplete inventory"}.into();
@@ -452,6 +463,30 @@ pub(crate) fn model_hub_python(app:&tauri::AppHandle,root:&Path)->Result<String,
     }
     locate(&["python3","python"],&candidates).ok_or("Python not detected. Configure an installed interpreter in Settings / Dependencies.".into())
 }
+#[tauri::command]
+pub async fn install_python_package(app:tauri::AppHandle,id:String,package:String,expected_path:String)->Result<Value,String>{
+    if !repairable(&id,&package){return Err("This package requires a dedicated installer or source/build setup.".into());}
+    let root=checked_root(&load_settings(app.clone())?.repository)?;
+    tauri::async_runtime::spawn_blocking(move||{
+        let _guard=LOCK.try_lock().map_err(|_|"Wait for the current dependency operation to finish")?;
+        let overrides=read_overrides(&app,&root)?;
+        // Re-detect instead of accepting an arbitrary executable from the UI.
+        let config=fs::read(root.join("config/default.json")).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);
+        let mut entry=item(&id,&id,"Python environments","Repair target",None);
+        match id.as_str(){
+            "paint"=>resolve_executable(&mut entry,&[],&python_paths(&configured(&root,&config,"aigamekit","AiGameKit").join("Paint3D/.venv")),&overrides),
+            "hunyuan"=>resolve_executable(&mut entry,&[],&python_paths(&configured(&root,&config,"hunyuan","Hunyuan3D-2").join(".venv")),&overrides),
+            "hub"=>resolve_executable(&mut entry,&["python3","python"],&python_paths(&root.join("apps/studio/.model-hub-venv")),&overrides),
+            _=>return Err("Unknown repair environment".into()),
+        }
+        let path=entry.path.ok_or("Target Python environment not detected")?;
+        if path!=expected_path{return Err("Target interpreter changed; rescan before installing.".into());}
+        let result=run(&path,&["-I","-X","utf8","-c",include_str!("package_repair.py"),&package],260)?;
+        let value:Value=serde_json::from_str(&result).map_err(|e|format!("Invalid package repair result: {e}"))?;
+        if let Some(error)=value["error"].as_str(){return Err(error.to_owned());}
+        Ok(value)
+    }).await.map_err(|e|e.to_string())?
+}
 fn cache_path(app:&tauri::AppHandle)->Result<PathBuf,String>{
     Ok(app.path().app_config_dir().map_err(|e|e.to_string())?.join("dependencies.json"))
 }
@@ -518,6 +553,13 @@ mod tests{
         assert_eq!(npm_node_cli(&cli),Some((base.join("node.exe"),cli)));
         assert!(!valid_executable("npm",&base.join("npm")));
         fs::remove_dir_all(base).unwrap();
+    }
+    #[test] fn repair_allowlist_excludes_gpu_frameworks_and_global_python(){
+        assert!(repairable("paint","pymeshlab"));
+        assert!(!repairable("paint","torch"));
+        assert!(!repairable("paint","nvdiffrrast"));
+        assert!(!repairable("python","pip"));
+        assert!(!repairable("paint","--upgrade"));
     }
     #[test] fn version_parser_skips_vulkan_banner(){
         let text="==========\nVULKANINFO\n==========\nVulkan Instance Version: 1.4.321\n";
