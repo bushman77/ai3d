@@ -30,3 +30,19 @@ test("landscape budget reports omitted nearby pages",()=>{
  const s=stream.landscapeSelection({pages},spatial,[5,5,0],50);
  assert.equal(s.nearby,20);assert.equal(s.selected.length,16);
 });
+
+test("deep facility pages stream together in independent budget",()=>{
+ const meta=(extra={})=>({draw_triangles:100,placements:10,meshes:1,...extra});
+ const index={pages:{rock:meta(),land:meta({candidate:true,block_landscape:true}),a:meta({candidate:true,facility_id:"f"}),b:meta({candidate:true,facility_id:"f"}),copy:meta({candidate:true,facility_id:"f"}),far:meta({candidate:true})}};
+ const box=(x,z)=>({lo:[x,0,z],hi:[x+10,10,z+10]});
+ const spatial={pages:{rock:box(0,0),land:box(0,0),a:box(0,-500),b:box(100,-500),far:box(1000,0)}};
+ const r=stream.candidateSelection(index,spatial,[5,5,0],50);
+ assert.deepEqual(Array.from(r.selected),["a","b"]);
+ assert.equal(r.nearby,2);assert.equal(r.completeGroups,1);
+});
+test("candidate pool reports budget omissions instead of hiding them",()=>{
+ const pages=Object.fromEntries(Array.from({length:15},(_,i)=>["p"+i,{candidate:true,draw_triangles:1,placements:1,meshes:1}]));
+ const spatial={pages:Object.fromEntries(Object.keys(pages).map(id=>[id,{lo:[0,0,-500],hi:[10,10,-400]}]))};
+ const r=stream.candidateSelection({pages},spatial,[5,5,0],50);
+ assert.equal(r.nearby,15);assert.equal(r.selected.length,12);assert.equal(r.completeGroups,12);
+});
