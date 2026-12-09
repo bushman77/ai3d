@@ -167,3 +167,6 @@ dt{color:#9caec4}dd{margin:0;overflow-wrap:anywhere}
 .project-art.has-preview small{z-index:1;background:#101820d9;border-radius:4px;padding:3px 6px;color:#eef4fc}
 .project-detail-preview{width:min(100%,480px);margin:14px 0;border:1px solid var(--line);border-radius:7px;overflow:hidden}
 .project-detail-preview .project-art{aspect-ratio:16/9}
+
+/* UI-008B: distinguish real saved screenshots from sampled previews. */
+.project-art .preview-state{position:absolute;right:6px;top:6px;font-size:10px;color:#dce6ef;background:#101820d9;padding:3px 5px;border-radius:4px;z-index:2;letter-spacing:0;line-height:1.2}
