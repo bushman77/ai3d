@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::{env, fs, path::{Path, PathBuf}};
 use tauri::Manager;
 mod hardware;
+mod dependencies;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -256,7 +257,7 @@ async fn model_hub(app: tauri::AppHandle, repository: String, mut request: serde
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![load_settings, save_settings, scan_workspace, model_hub, hardware::hardware_snapshot, hardware::hardware_cached])
+        .invoke_handler(tauri::generate_handler![load_settings, save_settings, scan_workspace, model_hub, hardware::hardware_snapshot, hardware::hardware_cached, dependencies::dependencies_cached, dependencies::dependencies_snapshot])
         .run(tauri::generate_context!())
         .expect("Unable to start AI3D Studio");
 }
