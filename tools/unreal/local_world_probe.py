@@ -135,6 +135,43 @@ def column_pages(index,xy):
     ids.update(index["bins"].get(f"{math.floor(xy[0]/BIN)},{math.floor(xy[1]/BIN)}",[]))
     return sorted(i for i in ids if all(index["pages"][i]["lo"][k]<=xy[k]<=index["pages"][i]["hi"][k] for k in (0,1)))
 
+def isolated_diagnostics(directory,index,spatial,facility,pos):
+    """Read only the selected facility; never alter its pages or activation."""
+    from .world_scene_pages import filename
+    g=next((g for g in index.get("facilities",[]) if g["id"]==facility),None)
+    require(g is not None,"Unknown facility")
+    boxes=spatial.get("facility_pages",{})
+    rows=[];placements=defaultdict(list)
+    for ident in g["page_ids"]:
+        filename(ident,r"c\d{4}p\d{4}")
+        meta=index["pages"][ident]
+        b=boxes.get(ident) or spatial["pages"].get(ident)
+        regions=b.get("regions",[b]) if b else []
+        rows.append(dict(id=ident,label=meta.get("label",ident),placements=meta["placements"],
+            distance_m=min((distance(r,pos) for r in regions),default=None),
+            column_bounds_overlap=any(all(r["lo"][k]<=pos[k]<=r["hi"][k] for k in (0,1)) for r in regions),
+            bounds_m={k:b[k] for k in ("lo","hi")} if b else None))
+        page=load(directory/"pages"/(ident+".json"))
+        require(len(page["placements"])==meta["placements"],"Page count mismatch")
+        for n,r in enumerate(page["placements"]):
+            q=tuple(r["rotation_xyzw"])
+            # q and -q encode the same rotation; otherwise exact equality only.
+            q=min(q,tuple(-v for v in q))
+            key=(r["mesh"],tuple(r["position_m"]),q,tuple(r["scale"]))
+            placements[key].append(dict(page_id=ident,placement_index=n))
+    duplicates=[(k,refs) for k,refs in placements.items() if len(refs)>1]
+    duplicates.sort(key=lambda item:math.dist(item[0][1],pos))
+    examples=[dict(mesh_id=k[0],mesh_reference=index["meshes"][k[0]]["mesh_path"],
+                  position_m=list(k[1]),distance_to_pivot_m=math.dist(k[1],pos),
+                  occurrences=len(refs),references=refs[:20])
+              for k,refs in duplicates[:30]]
+    rows.sort(key=lambda r:(r["distance_m"] is None,r["distance_m"] or 0,r["id"]))
+    return dict(id=facility,label=g["label"],pages=rows,total_pages=len(rows),
+                exact_duplicate_groups=len(duplicates),
+                redundant_exact_placements=sum(len(refs)-1 for k,refs in duplicates),
+                duplicate_examples=examples,
+                caveat="Bounds are conservative, not triangle intersections. Exact repeated transforms do not establish near-coplanar overlap or runtime activation.")
+
 class LocalProbe:
     def __init__(self,spatial,scene,pages,terrain,masks):
         self.spatial=load(Path(spatial));self.scene=load(Path(scene));self.pages=pages;self.terrain=terrain;self.masks=masks
@@ -147,7 +184,7 @@ class LocalProbe:
         self.candidates=load(p)["records"] if p.exists() else []
         self.by_page={i:r for r in self.candidates for i in r["page_ids"]}
         self.page_cells={i:[c["x"],c["y"]] for c in pages.index["cells"] for i in c["pages"]}
-    def probe(self,pos,radius):
+    def probe(self,pos,radius,facility=None):
         require(len(pos)==3 and all(math.isfinite(v) and abs(v)<=1e6 for v in pos) and 10<=radius<=2000,"Invalid probe position or radius")
         t=self.terrain;span=(t.n-1)*t.spacing
         k=(math.floor(pos[0]/span),math.floor(pos[1]/span))
@@ -190,12 +227,15 @@ class LocalProbe:
                     primary_candidate=p["primary_candidate"],
                     candidate_page_ids=[i for c in self.candidates if c["actor"]==r["actor"] and c["package"]==p["package"] for i in c["page_ids"]]) for p in deps]))
         roots.sort(key=lambda r:r["distance_xy_m"])
-        return dict(schema="ai3d.local-world-probe.v1",position_m=pos,radius_m=radius,terrain=surface,
+        result=dict(schema="ai3d.local-world-probe.v1",position_m=pos,radius_m=radius,terrain=surface,
                     tile=list(k),page_candidates=results,column_page_candidates=column,root_inventory=roots[:12],nearby_root_count=len(roots),
                     caveats=["Conservative page/instance bounds, not exact intersections or runtime activation.",
                     "Root inventory is proximity only; packages without pages may be missing, excluded or nonvisual.",
                     "Column candidates are conservative page bounds at this XY, including deeper pages; not proof of triangle intersection.",
                              "Native mask sample uses provisional orientation and threshold. No geometry modified."])
+        if facility:
+            result["isolated_facility"]=isolated_diagnostics(self.pages.directory,self.pages.index,self.spatial,facility,pos)
+        return result
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("pages",type=Path);p.add_argument("output",type=Path)

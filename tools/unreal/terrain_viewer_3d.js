@@ -960,7 +960,7 @@ class Terrain3D {
   const visibleGroups=this.el("environmentVisible").checked?(auto?[...this.streamGroups.values()].flatMap(e=>e.groups):this.environmentGroups):[];
   const column=WalkCollision.columnHits(this.el("terrainVisible").checked?[...this.meshes.values()]:[],visibleGroups.filter(g=>this.meshGroupVisible(g)),pos.slice(0,2),this.el("visibility3d").checked);
   try{
-   const d=await this.json("/local-probe?x="+pos[0]+"&y="+pos[1]+"&z="+pos[2]+"&radius="+radius);
+   const d=await this.json("/local-probe?x="+pos[0]+"&y="+pos[1]+"&z="+pos[2]+"&radius="+radius+(facility?"&facility="+encodeURIComponent(facility):""));
    if(gen!==this.probeGeneration)return;
    d.viewer={auto_stream:auto,candidate_enabled:candidateEnabled,block_landscape_enabled:this.el("streamLandscapes").checked,block_landscape_nearby_pages:this.landscapeSelection?.nearby||0,environment_visible:this.el("environmentVisible").checked,facility,visibility_enabled:this.el("visibility3d").checked,
      resident_page_ids:[...resident],planned_page_ids:[...planned],candidate_selection:this.candidateSelection||null,supplemental_selections:this.supplementalSelections||[],
@@ -980,6 +980,10 @@ class Terrain3D {
    this.el("probeHideMesh").disabled=!seen.size;
    const stateFor=p=>!auto?"manual_mode_unknown":resident.has(p.id)?"resident":planned.has(p.id)?"planned_not_resident":(p.block_landscape?!this.el("streamLandscapes").checked:p.candidate&&!candidateEnabled)&&!facility?"candidate_disabled":"not_selected_by_stream_plan";
    for(const p of d.column_page_candidates||[])p.viewer_status=stateFor(p);
+   if(d.isolated_facility){
+    for(const p of d.isolated_facility.pages)p.viewer_status=stateFor(p);
+    for(const ex of d.isolated_facility.duplicate_examples)for(const r of ex.references)r.viewer_status=stateFor({id:r.page_id});
+   }
    this.lastProbe=d;
    const s=d.terrain,counts={};for(const p of d.page_candidates)counts[p.viewer_status]=(counts[p.viewer_status]||0)+1;
    this.el("probeStatus").textContent=d.page_candidates.length+" nearby pages · "+(counts.resident||0)+" resident · tile "+d.tile.join(",")+" · "+(s?"native Z "+s.elevation_m.toFixed(2)+" m":"no native tile");
@@ -990,6 +994,16 @@ class Terrain3D {
    if(!column.hit_count)lines.push("No resident triangle hit at this XY.");
    lines.push("","Vertical column page bounds (including nonresident and deep pages):");
    for(const p of d.column_page_candidates||[])lines.push(p.viewer_status+" | "+p.label+" | Z "+p.bounds_m.lo[2].toFixed(1)+" to "+p.bounds_m.hi[2].toFixed(1)+" | "+(p.package||"primary page"));
+   if(d.isolated_facility){
+    const f=d.isolated_facility;
+    lines.push("","Selected isolated facility: "+f.label,
+      f.total_pages+" total pages · "+f.exact_duplicate_groups+" exact duplicate groups · "+f.redundant_exact_placements+" redundant exact placements",
+      "Interior pages (including omitted pages):");
+    for(const p of f.pages)lines.push(p.viewer_status+" | "+p.label+" | "+p.id+" | "+(p.distance_m===null?"bounds unavailable":p.distance_m.toFixed(2)+" m")+(p.column_bounds_overlap?" | column bounds overlap":""));
+    lines.push("Nearest exact duplicate examples:");
+    for(const e of f.duplicate_examples)lines.push(e.occurrences+" copies | "+e.mesh_reference+" | "+e.distance_to_pivot_m.toFixed(2)+" m | "+e.references.map(r=>r.page_id+" "+r.viewer_status).join(", "));
+    lines.push(f.caveat);
+   }
    lines.push("","Nearby block roots (proximity only):");
    for(const r of d.root_inventory){lines.push(r.definition+" · "+r.distance_xy_m.toFixed(1)+" m · "+r.primary_placements+" primary / "+r.other_placements+" other placements");for(const p of r.packages)if(p.placements||!p.local_report_available)lines.push("  "+p.roles.join(",")+" | "+p.status+" | "+p.placements+" | "+p.package);}
    lines.push("",...d.caveats);

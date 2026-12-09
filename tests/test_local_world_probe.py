@@ -17,3 +17,25 @@ class LocalProbeTests(unittest.TestCase):
         with patch("tools.unreal.local_world_probe.load",return_value={"schema":"ai3d.world-preview-pages.v1"}), patch("tools.unreal.local_world_probe.digest",return_value="actual"):
             with self.assertRaises(ValueError):
                 augment_facilities(Path("."),{"schema":"ai3d.local-page-spatial-index.v1","bin_m":128,"page_index_sha256":"wrong"})
+
+    def test_isolated_diagnostics_exact_duplicates_and_variant_isolation(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from tools.unreal.local_world_probe import isolated_diagnostics
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/"pages").mkdir()
+            a,b,c="c9800p0001","c9800p0002","c9800p0003"
+            row=dict(mesh="m00001",position_m=[1,2,3],rotation_xyzw=[0,0,0,1],scale=[1,1,1])
+            other=dict(row,rotation_xyzw=[0,0,0,-1])
+            for ident,r in [(a,row),(b,other),(c,row)]:
+                (root/"pages"/(ident+".json")).write_text(json.dumps({"placements":[r]}))
+            index=dict(facilities=[dict(id="f",label="test",page_ids=[a,b]),dict(id="other",label="other",page_ids=[c])],
+                       pages={i:dict(placements=1) for i in (a,b,c)},meshes={"m00001":{"mesh_path":"test"}})
+            box=dict(lo=[0,0,0],hi=[5,5,5])
+            result=isolated_diagnostics(root,index,{"pages":{},"facility_pages":{a:box,b:box,c:box}},"f",[1,2,4])
+            self.assertEqual(result["total_pages"],2)
+            self.assertEqual(result["exact_duplicate_groups"],1)
+            self.assertEqual(result["redundant_exact_placements"],1)
+            self.assertEqual({r["page_id"] for r in result["duplicate_examples"][0]["references"]},{a,b})
+            self.assertTrue(all(r["column_bounds_overlap"] for r in result["pages"]))

@@ -940,3 +940,7 @@ Supplemental pages explicitly named `BlockedEcolab` are excluded by default from
 ## EQ-019H: isolated facility-local streaming
 
 `python3 -m tools.unreal.local_world_probe WORLD NEW_SPATIAL.json --base-spatial EXISTING_SPATIAL.json --authorized` reuses a hash-matched world index and adds a separate `facility_pages` bounds table for nested geological previews. Without `--base-spatial`, builds both indexes. Normal world bins remain unchanged. Facility pages are ranked from the current camera pivot, free-look eye or walking feet using transformed instance AABBs grouped into 8 m centre cells; 2 m focus quantization reduces churn, and nearby architecture precedes dressing in the same distance band. Existing page/triangle/mesh limits and variant isolation remain. Other facilities use available world bounds or original order; missing bounds are reported. Restart viewer with the new spatial index. No page regeneration. This is page-level locality, not guaranteed full nearby collision coverage or runtime activation.
+
+## EQ-019I: isolated facility probe
+
+The local probe includes the selected facility ID and reports all its pages, conservative region distances, column overlap and exact repeated mesh/transform groups (quaternion sign normalized). The browser annotates resident/planned/omitted page states. No duplicate geometry is automatically removed; near-coplanar overlaps and actual triangle gaps require further investigation. No rebuild required; restart viewer.
