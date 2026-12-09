@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
+import { testCompute } from "./computeSettings";
 import { openInference, saveInference } from "./inferenceSettings";
 import { saveInstallLocation, openDependencies, setDependencyFilter, setDependencyScope, recordDependencyToggle, configureDependency, findRuntimeRelease, closeRuntimeRelease } from "./dependencySettings";
 import { openModelHub, renderModelHub, handleHubClick, handleHubChange, handleHubForm } from "./modelHub";
@@ -127,6 +128,7 @@ app.addEventListener("click",async event=>{
   const target=(event.target as Element).closest<HTMLElement>("button");if(!target)return;
   if(starting)return;
   if(target.dataset.action==="initialize-workspace"){await initializeWorkspace();return;}
+  if(target.dataset.action==="test-compute"){await testCompute(()=>{if(page==="Settings")render();});return;}
   if(target.dataset.action==="refresh-inference"){await openInference(settings.repository,()=>{if(page==="Settings")render();},true);return;}
   if(target.dataset.installBrowse){
     const input=target.closest("form")?.querySelector<HTMLInputElement>('input[name="path"]');
