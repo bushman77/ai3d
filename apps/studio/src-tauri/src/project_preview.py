@@ -127,6 +127,8 @@ def representative(root):
     files=[]
     seen=0
     for folder,dirs,names in os.walk(root,followlinks=False):
+        seen+=len(dirs)+1
+        require(seen<=4096,"Project directory scan budget exceeded")
         rel=Path(folder).relative_to(root)
         dirs[:]=sorted(d for d in dirs if not (Path(folder)/d).is_symlink()) if len(rel.parts)<4 else []
         for name in sorted(names):
