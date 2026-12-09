@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
 import { openModelHub, renderModelHub, handleHubClick, handleHubChange, handleHubForm } from "./modelHub";
-import { type Performance, defaultPerformance, openSystemSettings, refreshHardware, selectSettingsSection, renderSystemSettings, parsePerformance } from "./systemSettings";
+import { type Performance, defaultPerformance, initializeHardware, openSystemSettings, refreshHardware, selectSettingsSection, renderSystemSettings, parsePerformance } from "./systemSettings";
 
 type Settings = { repository: string; last_project: string | null; performance: Performance };
 type Project = { name: string; kind: string; detail: string; path: string; evidence: string; modified: number };
@@ -168,6 +168,6 @@ app.addEventListener("submit",async event=>{
 });
 render();
 (async()=>{
-  try {settings=await invoke<Settings>("load_settings");await scan();}
+  try {settings=await invoke<Settings>("load_settings");void initializeHardware(()=>{if(page==="Settings")render();});await scan();}
   catch(e){error=String(e)+" — start this application with npm run tauri -- dev.";page="Settings";render();}
 })();
