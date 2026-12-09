@@ -32,6 +32,6 @@
       "icons/icon.ico"
     ],
     "shortDescription": "AI3D Studio development environment",
-    "longDescription": "Local AI3D Studio desktop interface. An AI3D checkout and separate processing runtimes are required."
+    "longDescription": "Local AI3D Studio desktop interface. Includes the AI3D pipeline source when built with the installer manager. Separate processing runtimes are configured after installation."
   }
 }
