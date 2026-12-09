@@ -16,6 +16,21 @@ class ModelHubTests(unittest.TestCase):
             self.assertEqual(len(data["catalogue"]), 5)
             self.assertFalse(hub.registry_path(root).exists())
 
+    def test_inventory_without_workspace_helper_or_catalogue(self):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            helper = Path(hub.__file__).read_text(encoding="utf-8")
+            result = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", helper],
+                cwd=root, input=json.dumps({"action": "inventory"}), text=True,
+                capture_output=True, check=True, timeout=15)
+            data = json.loads(result.stdout)
+            self.assertEqual(data["catalogue"], [])
+            self.assertIn("Pipeline catalogue unavailable", data["catalogue_warning"])
+            self.assertEqual(data["models"], [])
+            self.assertFalse(hub.registry_path(root).exists())
+
     def test_local_and_server_registration_and_role_assignment(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
