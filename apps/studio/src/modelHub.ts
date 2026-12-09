@@ -7,7 +7,8 @@ const roles = [
 ] as const;
 type Role = typeof roles[number][0];
 type FileProbe = {path:string; present:boolean; bytes:number|null};
-type Recipe = {id:string;name:string;role:Role;backend:string;repo:string;files:FileProbe[];note:string};
+type Component = FileProbe & {component:string;label:string;suffix:string;default_path:string;overridden:boolean};
+type Recipe = {id:string;name:string;role:Role;backend:string;repo:string;files:Component[];note:string};
 type Model = {id:string;name:string;role:Role|null;source:string;path?:string;endpoint?:string;model?:string;file?:FileProbe;repo?:string;revision?:string;projector?:string};
 type Inventory = {catalogue:Recipe[];catalogue_warning?:string|null;models:Model[];assignments:Partial<Record<Role,string>>;hub_available:boolean};
 type Result = {repo:string;task:string;downloads:number};
@@ -37,10 +38,21 @@ function modelRow(m:Model){
   return '<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+esc(roleName(m.role))+' · '+esc(m.source)+(m.file?' · '+(m.file.present?'File found':'File missing'):'')+'</small><span class="path">'+esc(m.path||m.endpoint||"")+'</span>'+(m.model?'<small>'+esc(m.model)+'</small>':'')+(m.revision?'<small>Revision '+esc(m.revision.slice(0,12))+'</small>':'')+'</div>'+
     (m.source==="huggingface"&&/\.(gguf|safetensors)$/i.test(m.path||"")?'<form data-hub-form="declare" class="hub-inline"><input type="hidden" name="id" value="'+esc(m.id)+'"><select name="role" aria-label="Declared capability">'+roleOptions(m.role||undefined)+'</select><button'+disabled()+'>Set role</button></form>':'')+'</div>';
 }
+function componentRow(f:Component){
+  return '<div class="hub-file"><strong>'+esc(f.label)+'</strong><small>'+ (f.present?'File found · '+size(f.bytes):'File not found')+' · '+(f.overridden?'Manual override':'Configured default')+'</small>'+
+    '<span class="path">'+esc(f.path)+'</span>'+
+    (f.overridden?'<small>Default: <span class="path">'+esc(f.default_path)+'</span></small>':'')+
+    '<form data-hub-form="set_component_location" class="hub-form"><input type="hidden" name="component" value="'+esc(f.component)+'">'+
+    '<label>Model file location<input name="path" value="'+esc(f.path)+'" placeholder="Absolute '+esc(f.suffix)+' path" required'+disabled()+'></label>'+
+    '<div class="actions"><button type="button" data-hub="locate-component" data-component="'+esc(f.component)+'" data-suffix="'+esc(f.suffix)+'"'+disabled()+'>'+(f.present?"Change file…":"Locate file…")+'</button>'+
+    '<button type="submit"'+disabled()+'>Save path</button>'+
+    (f.overridden?'<button type="button" data-hub="reset-component" data-component="'+esc(f.component)+'"'+disabled()+'>Use default</button>':'')+
+    '</div></form></div>';
+}
 function overview(){
-  return '<h2>Existing pipeline models</h2><p class="muted">Detected from config/default.json. Existing custom CLI profiles may use different paths. File presence is not an inference compatibility test.</p>'+(data?.catalogue_warning?'<p class="notice" role="status">'+esc(data.catalogue_warning)+'</p>':"")+'<div class="hub-catalogue">'+(data?.catalogue||[]).map(r=>{
+  return '<h2>Existing pipeline models</h2><p class="muted">Default locations come from config/default.json. Locate existing weights on any drive or enter an absolute path. Overrides are saved for Studio’s pipeline inventory; current CLI profiles are unchanged. File presence does not verify model identity or compatibility.</p>'+(data?.catalogue_warning?'<p class="notice" role="status">'+esc(data.catalogue_warning)+'</p>':"")+'<div class="hub-catalogue">'+(data?.catalogue||[]).map(r=>{
     const count=r.files.filter(f=>f.present).length;
-    return '<section class="panel hub-recipe"><div class="hub-row"><div><strong>'+esc(r.name)+'</strong><small>'+esc(roleName(r.role))+' · '+esc(r.backend)+'</small></div><span class="'+(r.files.length&&count===r.files.length?'found':'muted')+'">'+(r.files.length?count+'/'+r.files.length+' files found':'Runtime-managed')+'</span></div><p>'+esc(r.note)+'</p><details><summary>Local file evidence</summary>'+r.files.map(f=>'<div class="hub-file"><span class="path">'+esc(f.path)+'</span><small>'+ (f.present?size(f.bytes):'Not found')+'</small></div>').join("")+'</details><button data-hub="inspect" data-repo="'+esc(r.repo)+'"'+disabled()+'>Browse repository</button></section>';
+    return '<section class="panel hub-recipe"><div class="hub-row"><div><strong>'+esc(r.name)+'</strong><small>'+esc(roleName(r.role))+' · '+esc(r.backend)+'</small></div><span class="'+(r.files.length&&count===r.files.length?'found':'muted')+'">'+(r.files.length?count+'/'+r.files.length+' files found':'Runtime-managed')+'</span></div><p>'+esc(r.note)+'</p><details'+(r.files.some(f=>!f.present||f.overridden)?' open':'')+'><summary>Model files and locations</summary>'+r.files.map(componentRow).join("")+'</details><button data-hub="inspect" data-repo="'+esc(r.repo)+'"'+disabled()+'>Browse repository</button></section>';
   }).join("")+'</div>';
 }
 function browse(){
@@ -76,6 +88,21 @@ export async function handleHubClick(target:HTMLElement,redraw:()=>void){
   if(action==="tab"){tab=target.dataset.tab as Tab;redraw();return;}
   if(busy)return;
   if(action==="refresh")await operation("Checking local models…",refresh,redraw);
+  if(action==="locate-component"){
+    const component=target.dataset.component||"",suffix=target.dataset.suffix||"";
+    await operation("Choose an existing model file…",async()=>{
+      const path=await invoke<string|null>("browse_model_weight",{suffix});
+      if(!path)return;
+      await request({action:"set_component_location",component,path});
+      await refresh();notice="Model location saved and inventory refreshed.";
+    },redraw);
+  }
+  if(action==="reset-component"){
+    await operation("Restoring default model location…",async()=>{
+      await request({action:"set_component_location",component:target.dataset.component||"",path:""});
+      await refresh();notice="Default model location restored.";
+    },redraw);
+  }
   if(action==="inspect")await operation("Inspecting repository…",()=>inspectRepo(target.dataset.repo||""),redraw);
   if(action==="download"){
     const info=current,file=info?.files.find(f=>f.name===selectedFile);
@@ -97,6 +124,6 @@ export async function handleHubForm(form:HTMLFormElement,redraw:()=>void){
   if(action==="search"){term=String(fields.query||"");await operation("Searching Hugging Face…",async()=>{results=await request<Result[]>({action:"search",query:term});if(!results.length)notice="No matching models.";},redraw);}
   else if(action==="inspect")await operation("Inspecting repository…",()=>inspectRepo(String(fields.repo||"")),redraw);
   else await operation("Saving local model registry…",async()=>{
-    await request({action,...fields});await refresh();notice="Model registry saved.";
+    await request({action,...fields});await refresh();notice=action==="set_component_location"?"Model location saved and inventory refreshed.":"Model registry saved.";
   },redraw);
 }
