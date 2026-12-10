@@ -150,10 +150,12 @@ pub async fn character_library_action(app:tauri::AppHandle,name:String,action:St
     }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
-pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String)->Result<(),String>{
+pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String,review_action:Option<String>)->Result<(),String>{
     tauri::async_runtime::spawn_blocking(move||{
         if !cfg!(target_os="linux"){return Err("Generation execution currently requires Linux systemd scopes. Windows job control is not yet enabled.".into());}
         if !["manual","guided","automatic"].contains(&mode.as_str()){return Err("Unknown generation mode".into());}
+        let review_action=review_action.unwrap_or_else(||"continue".into());
+        if !["continue","approve","front","left","back","right"].contains(&review_action.as_str()){return Err("Unknown review action".into());}
         validate_character_name(&name)?;
         let settings=load_settings(app.clone())?;
         settings.performance.validate()?;
@@ -165,6 +167,7 @@ pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String)->
         if !root.join("ai3d/studio_character_job.py").is_file()||!root.join("ai3d/studio_resources.py").is_file(){return Err("This workspace has an older pipeline. Select an updated AI3D checkout in Settings.".into());}
         if let Some(s)=read_state(&dir){
             if s["phase"]=="completed"{return Err("All stages completed.".into());}
+            if review_action!="continue"&&s["phase"]!="view_review"{return Err("No current turnaround review.".into());}
             if s["phase"]=="running"&&scope_active(s["unit"].as_str().unwrap_or("")){return Err("This character already has a running job.".into());}
         }else if ["01_reference.png","03_shape.glb","05_painted.glb","06_game.glb","07_rigged.glb"].iter().any(|p|dir.join(p).exists()){
             return Err("Existing generated assets have no Studio checkpoint; create a new design.".into());
@@ -199,7 +202,7 @@ pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String)->
         let memory=format!("MemoryMax={bootstrap}");
         let performance_json=serde_json::to_string(&settings.performance).map_err(|e|e.to_string())?;
         let child=Command::new("systemd-run").args(["--user","--scope","--unit",unit.as_str(),"-p",memory.as_str(),"-p","MemorySwapMax=0"])
-            .arg(python).args(["-u","-X","utf8","-m","ai3d.studio_character_job","--name",name.as_str(),"--mode",mode.as_str(),"--unit",unit.as_str(),"--runtimes",runtime_json.as_str(),"--performance",performance_json.as_str()])
+            .arg(python).args(["-u","-X","utf8","-m","ai3d.studio_character_job","--name",name.as_str(),"--mode",mode.as_str(),"--unit",unit.as_str(),"--runtimes",runtime_json.as_str(),"--performance",performance_json.as_str(),"--review-action",review_action.as_str()])
             .current_dir(&root).stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(err))
             .spawn().map_err(|e|format!("Cannot launch managed Linux generation scope: {e}"))?;
         *slot=Some(Active{child,root,name,unit,mode});Ok(())
@@ -285,7 +288,7 @@ fn preview(dir:&Path,state:&Value,image_name:Option<&str>)->Option<String>{
     None
 }
 #[tauri::command]
-pub async fn character_jobs_snapshot(app:tauri::AppHandle,name:Option<String>,image_name:Option<String>)->Result<Value,String>{
+pub async fn character_jobs_snapshot(app:tauri::AppHandle,name:Option<String>,image_name:Option<String>,review_key:Option<String>)->Result<Value,String>{
     tauri::async_runtime::spawn_blocking(move||{
         let root=checked_root(&load_settings(app)?.repository)?;
         let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
@@ -311,7 +314,7 @@ pub async fn character_jobs_snapshot(app:tauri::AppHandle,name:Option<String>,im
             }
         }
         jobs.sort_by_key(|s|std::cmp::Reverse(s["updated"].as_u64().unwrap_or(0)));
-        let (frame,log,images)=if let Some(name)=name{
+        let (frame,log,images,review)=if let Some(name)=name{
             validate_character_name(&name)?;
             read_character_design(&root,&name)?;
             let dir=home(&root,&name);
@@ -324,9 +327,22 @@ pub async fn character_jobs_snapshot(app:tauri::AppHandle,name:Option<String>,im
             }
             let requested=image_name.as_deref().filter(|n|images.iter().any(|v|v==n));
             let frame=if state.is_null(){None}else{preview(&dir,&state,requested).or_else(||if state["phase"]!="running"&&has("reference"){preview(&dir,&state,Some("01_reference.png"))}else{None})};
-            (frame,log_tail(&dir),images)
-        }else{(None,String::new(),vec![])};
-        Ok(json!({"jobs":jobs,"active":active,"owned":slot.as_ref().map(|a|a.name.clone()),"preview":frame,"images":images,"log":log,"warnings":warnings,"supported":cfg!(target_os="linux")}))
+            let review=if state["phase"]=="view_review"{
+                let stage=state["stage"].as_str().unwrap_or("");
+                let files=match stage{
+                    "views"=>vec!["01_reference.png","01_view_left.png","01_view_back.png","01_view_right.png"],
+                    "texture-views"=>vec!["01_hd_front.png","01_hd_left.png","01_hd_back.png","01_hd_right.png"],
+                    _=>vec![],
+                };
+                let key=format!("{}:{}:{}:{}",name,state["unit"],stage,state["updated"]);
+                let frames=if review_key.as_deref()==Some(key.as_str()){None}else{
+                    Some(files.iter().map(|f|json!({"file":f,"image":preview(&dir,&state,Some(f))})).collect::<Vec<_>>())
+                };
+                json!({"key":key,"stage":stage,"frames":frames})
+            }else{Value::Null};
+            (frame,log_tail(&dir),images,review)
+        }else{(None,String::new(),vec![],Value::Null)};
+        Ok(json!({"jobs":jobs,"active":active,"owned":slot.as_ref().map(|a|a.name.clone()),"preview":frame,"images":images,"review":review,"log":log,"warnings":warnings,"supported":cfg!(target_os="linux")}))
     }).await.map_err(|e|e.to_string())?
 }
 

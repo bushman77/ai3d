@@ -77,6 +77,8 @@ def arguments(argv: list[str] | None = None, *, prog: str | None = None) -> argp
     p.add_argument("--redo-view", action="append", choices=("front", *ANGLES), default=[],
                    help="Regenerate this view with a new random seed (repeatable); "
                         "use with --resume so the other views are kept")
+    p.add_argument("--redo-hd-view", action="append", choices=("front", *ANGLES), default=[],
+                   help="Regenerate only this HD texture view with a new seed; use --resume")
     p.add_argument("--shape-mesh", type=Path, help="Reuse an existing raw shape GLB")
     p.add_argument("--painted-mesh", type=Path, help="Reuse an existing painted GLB (skips to game)")
     p.add_argument("--config", type=Path, help="Profile merged over config/default.json")
@@ -414,18 +416,27 @@ def main(argv: list[str] | None = None, *, prog: str | None = None):
             if angle in views:
                 sources.append((angle, views[angle], cutouts.get(angle)))
     hd_w, hd_h = edit_dims(ref_dims if sources else None, TV["size"])
+    hd_seeds_file = home / "hd_view_seeds.json"
+    hd_seeds = json.loads(hd_seeds_file.read_text()) if hd_seeds_file.is_file() else {}
+    for kind in a.redo_hd_view:
+        if not TV["upscale"] or kind not in {k for k, _, _ in sources}:
+            raise RuntimeError("Cannot regenerate a missing or disabled HD view")
+        hd_seeds[kind] = secrets.randbelow(2**31)
+        print(f"[redo] HD {kind} view with seed {hd_seeds[kind]}")
+    if a.redo_hd_view and not a.dry_run:
+        hd_seeds_file.write_text(json.dumps(hd_seeds, indent=2) + "\n")
     for kind, image, cut in sources:
         if TV["upscale"]:
             hd = home / f"01_hd_{kind}.png"
             cmd = build_qwen_edit_command(
                 plan.sd_cli, reference=image, prompt=UPSCALE_PROMPT, output=hd,
-                size=TV["size"], steps=TV["steps"], cfg_scale=TV["cfg_scale"], seed=seed,
+                size=TV["size"], steps=TV["steps"], cfg_scale=TV["cfg_scale"], seed=hd_seeds.get(kind, seed),
                 vae_tiling=TV["vae_tiling"], width=hd_w, height=hd_h,
                 ram_limit=cfg["reference"]["ram_limit"],
                 swap_limit=cfg["reference"]["swap_limit"], **plan.edit)
             cmd = with_image_preview(cmd, hd, a.preview_mode, a.preview_interval)
             runner.run_cmd(f"texture-views-{kind}", [image, *plan.edit.values()], [hd],
-                           {"texture_views": TV, "seed": seed}, cmd, cwd=plan.sd_cli.parent)
+                           {"texture_views": TV, "seed": hd_seeds.get(kind, seed)}, cmd, cwd=plan.sd_cli.parent)
             hd_cut = home / f"02_hd_cutout_{kind}.png"
             cmd = [plan.hy_python, CUTOUT_SCRIPT, hd, hd_cut, "auto"]
             runner.run_cmd(f"texture-cutout-{kind}", [hd, plan.hy_python], [hd_cut], {}, cmd,

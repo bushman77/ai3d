@@ -13,6 +13,34 @@ from pipelines.image_to_3d import STAGES, main as generate
 CHECKPOINTS = {"reference", "views", "shape", "paint", "game", "rig", "report"}
 MODES = ("manual", "guided", "automatic")
 STATE = ".studio-job.json"
+VIEW_GATES = {"views": ("left", "back", "right"), "texture-views": ("front", "left", "back", "right")}
+REVIEW_ACTIONS = ("continue", "approve", "front", "left", "back", "right")
+
+def review_plan(completed, mode, old, action):
+    """Return stages, approvals, retry arguments, and any pending gate."""
+    stages = selected_stages(completed, mode)
+    approvals = [s for s in old.get("review_approved", []) if s in completed and s in VIEW_GATES]
+    boundary = completed[-1] if completed else None
+    gate = boundary if boundary in VIEW_GATES and boundary not in approvals else None
+    if action == "approve":
+        if not gate or old.get("phase") != "view_review":
+            raise ValueError("No current turnaround review to approve")
+        approvals.append(gate)
+        gate = None
+    elif action != "continue":
+        if not gate or old.get("phase") != "view_review" or action not in VIEW_GATES[gate]:
+            raise ValueError("Only a view in the current unapproved turnaround may be regenerated")
+        completed.pop()
+        return [gate], approvals, ["--redo-view" if gate == "views" else "--redo-hd-view", action], None
+    if gate:
+        return [], approvals, [], gate
+    # Every execution mode stops at a turnaround gate.
+    for i, stage in enumerate(stages):
+        if stage in VIEW_GATES:
+            stages = stages[:i+1]
+            break
+    return stages, approvals, [], None
+
 
 def selected_stages(completed, mode):
     if mode not in MODES or list(completed) != list(STAGES[:len(completed)]):
@@ -58,7 +86,7 @@ def pipeline_args(root, design, runtimes):
             setting(mapping[key], value)
     return args
 
-def run_job(root, name, mode, unit, runtimes, performance):
+def run_job(root, name, mode, unit, runtimes, performance, review_action="continue"):
     import fcntl
     from ai3d.output import run_directory
     home = run_directory(name, root / "outputs")
@@ -75,16 +103,19 @@ def run_job(root, name, mode, unit, runtimes, performance):
         design = json.loads((home / "character_design.json").read_text(encoding="utf-8"))
         old = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
         completed = list(old.get("completed", []))
-        stages = selected_stages(completed, mode)
-        if not stages:
+        stages, approvals, retry_args, gate = review_plan(completed, mode, old, review_action)
+        if not stages and not gate:
             raise RuntimeError("All stages already completed")
         if not old and any((home / file).exists() for file in
                            ("01_reference.png", "03_shape.glb", "05_painted.glb", "06_game.glb", "07_rigged.glb")):
             raise RuntimeError("Existing generated assets have no Studio checkpoint; use a new character design")
-        state = {"name": name, "mode": mode, "unit": unit, "completed": completed}
+        state = {"name": name, "mode": mode, "unit": unit, "completed": completed, "review_approved": approvals}
         def update(phase, stage, message):
             state.update(phase=phase, stage=stage, message=message, updated=int(time.time()))
             write_json(state_path, state)
+        if gate:
+            update("view_review", gate, "Inspect every final view for matching head/body orientation and identity. Approve or regenerate an incorrect view.")
+            return
         update("running", stages[0], "Preparing pipeline")
         try:
             args = pipeline_args(root, design, runtimes)
@@ -120,7 +151,7 @@ def run_job(root, name, mode, unit, runtimes, performance):
                     for path in home.glob(pattern):
                         path.unlink(missing_ok=True)
                 print("[STUDIO STAGE] " + stage, flush=True)
-                generate([*args, "--stop-after", stage])
+                generate([*args, *retry_args, "--stop-after", stage])
                 # The existing runner checks nonempty artifacts. Verify the
                 # fixed image outputs have PNG framing before recording success.
                 expected = {"reference": ["01_reference.png"],
@@ -138,6 +169,8 @@ def run_job(root, name, mode, unit, runtimes, performance):
                 update("running", stage, "Stage completed")
             if len(completed) == len(STAGES):
                 update("completed", completed[-1], "All pipeline stages completed")
+            elif completed[-1] in VIEW_GATES and completed[-1] not in approvals:
+                update("view_review", completed[-1], "Inspect every final view for matching head/body orientation and identity. Approve or regenerate an incorrect view.")
             elif mode == "guided" and completed[-1] in CHECKPOINTS:
                 update("awaiting_review", completed[-1], "Review output, then approve and continue")
             else:
@@ -159,8 +192,9 @@ def main():
     parser.add_argument("--unit", required=True)
     parser.add_argument("--runtimes", required=True)
     parser.add_argument("--performance", required=True)
+    parser.add_argument("--review-action", choices=REVIEW_ACTIONS, default="continue")
     a = parser.parse_args()
-    run_job(Path.cwd(), a.name, a.mode, a.unit, json.loads(a.runtimes), json.loads(a.performance))
+    run_job(Path.cwd(), a.name, a.mode, a.unit, json.loads(a.runtimes), json.loads(a.performance), a.review_action)
 
 if __name__ == "__main__":
     main()
