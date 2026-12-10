@@ -30,7 +30,7 @@ export function pipelinePanel(name:string,saved:boolean,dirty:boolean){
     resourceSummary(j)+
     '<div class="actions"><button type="button" class="primary" data-action="run-character-job" '+(!saved||dirty||pending||!loaded||lastName!==name||!!snap.active||!next||!snap.supported||running?'disabled':'')+'>'+esc(button)+'</button>'+
     (running?'<button type="button" data-action="cancel-character-job" '+(pending||snap.owned!==name?'disabled':'')+'>Cancel</button>':'')+
-    (completed.length?'<button type="button" data-action="inspect-character-assets">Inspect generated assets</button>':'')+'</div>'+
+    (completed.length?'<button type="button" data-action="inspect-character-assets">'+(j?.phase==="completed"?"Open 3D scene":"Inspect generated assets")+'</button>':'')+'</div>'+
     (!snap.supported?'<p class="muted">Windows execution is not enabled yet.</p>':'')+
     (running&&snap.owned!==name?'<p class="muted">This scope is owned by another Studio session; cancel it from that session or via systemctl.</p>':'')+
     (notice?'<p role="status">'+esc(notice)+'</p>':'')+
@@ -38,7 +38,7 @@ export function pipelinePanel(name:string,saved:boolean,dirty:boolean){
 }
 export function jobsPanel(){
   return '<h1>Job manager</h1><p class="lead">Real pipeline jobs in this workspace.</p>'+
-    (snap.jobs.length?snap.jobs.map(j=>'<section class="panel"><div class="section-head"><h2>'+esc(j.name)+'</h2><small>'+esc(j.phase)+'</small></div><p>'+esc(j.stage)+" · "+j.completed.length+' / 10 completed</p><p>'+esc(j.message)+'</p>'+resourceSummary(j)+'<div class="actions"><button data-open-character-job="'+esc(j.name)+'">Open character</button>'+
+    (snap.jobs.length?snap.jobs.map(j=>'<section class="panel"><div class="section-head"><h2>'+esc(j.name)+'</h2><small>'+esc(j.phase)+'</small></div><p>'+esc(j.stage)+" · "+j.completed.length+' / 10 completed</p><p>'+esc(j.message)+'</p>'+resourceSummary(j)+'<div class="actions"><button data-open-character-job="'+esc(j.name)+'">'+(j.phase==="completed"?"Open 3D scene":"Open character")+'</button>'+
     (j.phase==="running"&&snap.owned===j.name?'<button data-cancel-character-job="'+esc(j.name)+'">Cancel</button>':'')+'</div></section>').join(""):'<div class="empty">No generation jobs yet.</div>')+(notice?'<p role="status">'+esc(notice)+'</p>':'');
 }
 export function setJobMode(value:string){if(["manual","guided","automatic"].includes(value))mode=value;}

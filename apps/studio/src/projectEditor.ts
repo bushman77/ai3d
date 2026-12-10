@@ -3,7 +3,7 @@ import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 
-type Project={name:string;kind:string;detail:string;path:string;viewer_available:boolean};
+type Project={name:string;kind:string;detail:string;path:string;viewer_available:boolean;character_complete?:boolean};
 type Asset={path:string;kind:"mesh"|"image";bytes:number};
 type Viewer={project:string;url:string};
 let worldOperations:Promise<unknown>=Promise.resolve();
@@ -113,7 +113,7 @@ export function mountProjectEditor(root:HTMLElement,project:Project,onPreview:()
   let worldRequested=false,worldStarting=false;
   let assets:Asset[]=[];
   let clips:THREE.AnimationClip[]=[];
-  root.innerHTML='<div class="editor-toolbar"><button data-action="close-editor">‹ Back to projects</button>'+
+  root.innerHTML='<div class="editor-toolbar"><button data-action="close-editor">'+(project.kind==="Characters"?"‹ Back to Characters":"‹ Back to projects")+'</button>'+
     '<div class="editor-name"><strong></strong><small></small></div>'+
     '<select class="editor-assets" aria-label="Project asset" hidden></select>'+
     '<button class="editor-geometry" hidden>Geometry overview</button>'+
@@ -255,7 +255,13 @@ export function mountProjectEditor(root:HTMLElement,project:Project,onPreview:()
         if(!alive(token))return;
         if(assets.length){
           select.replaceChildren(...assets.map((asset,i)=>new Option(asset.path,String(i))));
-          select.hidden=false;void showAsset(0);
+          select.hidden=false;
+          const rig=project.kind==="Characters"?assets.findIndex(a=>a.kind==="mesh"&&a.path==="07_rigged.glb"):-1;
+          if(project.character_complete&&rig<0){
+            select.value="";fail("The completed character's rigged GLB is missing or exceeds the viewer's asset limits. Choose another available asset.",token);
+            return;
+          }
+          const index=rig>=0?rig:0;select.value=String(index);void showAsset(index);
         }else void showGeometry();
       }catch(e){fail(e,token);}
     })();

@@ -977,3 +977,14 @@ stages. The GPU figure is a one-adapter screening envelope, not a mapped
 CUDA device or enforced allocation limit. The worker reports the applied
 RAM/swap ceilings in the job record rather than modifying the quality
 profile or stage fingerprints.
+
+Completed Studio character jobs open in the embedded 3D project editor
+with the final 07_rigged.glb selected automatically. Completion is based
+on the full saved ten-stage checkpoint plus a nonempty final rig, not
+merely on the existence of a design file or partially generated mesh.
+The active character creation page transitions after completion; jobs
+finished while another page is open do not interrupt that page. Character
+library cards and Job Manager refresh discovery before routing, so drafts
+and unfinished managed jobs remain resumable. Inspect generated assets
+can still open partial outputs explicitly. Original designs and job logs
+remain on disk.

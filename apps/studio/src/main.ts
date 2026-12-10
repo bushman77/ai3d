@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
-import {pipelinePanel,jobsPanel,jobLocked,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView} from "./characterJobs";
+import {pipelinePanel,jobsPanel,jobFor,jobLocked,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView} from "./characterJobs";
 import {mountProjectEditor} from "./projectEditor";
 import { testCompute } from "./computeSettings";
 import { openInference, saveInference } from "./inferenceSettings";
@@ -9,7 +9,7 @@ import { openModelHub, renderModelHub, handleHubClick, handleHubChange, handleHu
 import { type Performance, defaultPerformance, type ImageGeneration, defaultImageGeneration, parseImageGeneration, initializeHardware, openSystemSettings, refreshHardware, selectSettingsSection, renderSystemSettings, parsePerformance } from "./systemSettings";
 
 type Settings = { repository: string; last_project: string | null; performance: Performance; image_generation: ImageGeneration };
-type Project = { name: string; kind: string; detail: string; path: string; evidence: string; modified: number; has_preview:boolean; has_design:boolean; viewer_available:boolean };
+type Project = { name: string; kind: string; detail: string; path: string; evidence: string; modified: number; has_preview:boolean; has_design:boolean; character_complete:boolean; viewer_available:boolean };
 type Runtime = { name: string; location: string | null; detail: string };
 type Inventory = { projects: Project[]; runtimes: Runtime[]; warnings: string[] };
 type Page = "Home" | "Projects" | "Characters" | "Architecture" | "Worlds" | "Asset library" | "Exports" | "Model Hub" | "Job manager" | "Settings";
@@ -36,6 +36,7 @@ type CharacterDesign={name:string;positive_prompt:string;negative_prompt:string;
 let characterDesign:CharacterDesign|null=null;
 let characterRepository="",characterSaved=false,characterDirty=false,characterEditorOpen=false;
 let characterSettingsFeedback="",returnToCharacterSettings=false;
+let navigationVersion=0,completionAttempted:CharacterDesign|null=null;
 type CharacterFilter="all"|"drafts"|"generated";
 let characterFilter:CharacterFilter="all";
 const isDraft=(p:Project)=>p.kind==="Characters"&&p.evidence==="character_design.json";
@@ -98,7 +99,7 @@ const webgl = (() => {
   } catch { return "WebGL2 unavailable"; }
 })();
 function leaveEditor(){unmountEditor?.();unmountEditor=null;selected=null;}
-function navigate(next: Page) { leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
+function navigate(next: Page) { navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
 const previewFailures=new Map<string,string>();
 function art(p:Project){
   if(isDraft(p))return '<span class="project-art draft-art"><span aria-hidden="true">▤</span><small>Draft</small><span class="preview-state">Not generated</span></span>';
@@ -169,7 +170,7 @@ function card(p: Project) {
   const date = p.modified ? new Date(p.modified*1000).toLocaleDateString() : "Unknown";
   return `<button class="project-card${isDraft(p)?" character-draft-card":""}" data-project="${escape(p.path)}">
     ${art(p)}
-    <span class="project-info"><strong>${escape(p.name)}</strong><span>${isDraft(p)?"Saved design · Open draft":escape(p.detail)}</span><small>${escape(date)}</small></span>
+    <span class="project-info"><strong>${escape(p.name)}</strong><span>${isDraft(p)?"Saved design · Open draft":p.character_complete?"Rigged character · Open 3D scene":p.has_design?escape(p.detail)+" · Open pipeline":escape(p.detail)}</span><small>${escape(date)}</small></span>
   </button>`;
 }
 function cards(rows: Project[],emptyMessage="No matching local projects. Check your repository path or generate an output with an existing pipeline.") {
@@ -239,12 +240,53 @@ function render() {
     const next=document.querySelector<HTMLInputElement>("#search");next?.focus();next?.setSelectionRange(pos,pos);
   };
 }
+function replaceInventory(next:Inventory){
+  inventory=next;
+  previewEpoch++;previewCache.clear();previewFailures.clear();
+  for(const job of previewQueue)previewPending.delete(job.path);previewQueue=[];
+}
+async function showProject(p:Project){
+  if(p.kind==="Characters"){page="Characters";characterFilter="all";search="";}
+  characterEditorOpen=false;returnToCharacterSettings=false;selected=p;error="";message="";render();
+  const repository=settings.repository;
+  try{
+    const saved=await invoke<Settings>("save_settings",{settings:{...settings,last_project:p.path}});
+    if(settings.repository===repository&&selected===p)settings=saved;
+  }catch(e){console.warn("Could not save recent project",e);}
+}
+// Refresh discovery before routing. A job can finish after the library was
+// last scanned. Keep an unfinished job resumable even if it has a rig file.
+async function openCharacter(name:string, intent:"route"|"inspect"|"completed"="route"){
+  if(busy||selected)return;
+  const repository=settings.repository,version=navigationVersion,origin=page;
+  const originalDesign=characterDesign;
+  if(intent==="route"&&characterDirty&&characterRepository===repository&&!window.confirm("Discard the unsaved character design?"))return;
+  const stillHere=()=>settings.repository===repository&&navigationVersion===version&&page===origin&&!selected
+      &&(intent==="route"||(characterEditorOpen&&characterDesign===originalDesign));
+  busy=true;error="";render();
+  try{
+    const next=await invoke<Inventory>("scan_workspace",{repository});
+    if(!stillHere())return;
+    replaceInventory(next);
+    const p=projects().find(p=>p.kind==="Characters"&&p.name===name);
+    if(!p)throw Error("Character is no longer present in this workspace.");
+    if(intent==="completed"&&!p.character_complete)throw Error("Generation completed, but the final rig or report checkpoint is missing. Inspect the available assets or check the job log.");
+    if(p.character_complete||!p.has_design&&p.evidence!=="character_design.json"||intent==="inspect"&&p.evidence!=="character_design.json"){
+      busy=false;void showProject(p);return;
+    }
+    if(intent==="inspect")throw Error("No generated assets are available yet.");
+    const draft=await invoke<CharacterDesign>("load_character_design",{repository,name});
+    if(!stillHere())return;
+    characterDesign=draft;characterRepository=repository;characterSaved=true;characterDirty=false;
+    characterEditorOpen=true;characterSettingsFeedback="";completionAttempted=null;page="Characters";error="";message="";
+  }catch(e){if(stillHere())error=String(e);}
+  finally{busy=false;render();}
+}
 async function scan() {
   if (busy||selected) return;
   busy=true;error="";message="";render();
   try {
-    inventory=await invoke<Inventory>("scan_workspace",{repository:settings.repository});
-    previewEpoch++;previewCache.clear();previewFailures.clear();for(const job of previewQueue)previewPending.delete(job.path);previewQueue=[];
+    replaceInventory(await invoke<Inventory>("scan_workspace",{repository:settings.repository}));
     selected=projects().find(p=>p.path===selected?.path)||null;
   } catch(e) { inventory=null;selected=null;error=String(e); }
   finally {busy=false;render();}
@@ -270,22 +312,10 @@ app.addEventListener("click",async event=>{
   if(target.dataset.action==="run-character-job"){if(characterDesign&&characterSaved&&!characterDirty&&!busy)await runJob(characterDesign.name,refreshJobPanels);return;}
   if(target.dataset.action==="cancel-character-job"){if(characterDesign)await cancelJob(characterDesign.name,refreshJobPanels);return;}
   if(target.dataset.cancelCharacterJob){await cancelJob(target.dataset.cancelCharacterJob,refreshJobPanels);return;}
-  if(target.dataset.openCharacterJob){
-    if(busy)return;
-    const repository=settings.repository;
-    try{
-      if(characterDirty&&characterRepository===repository&&!window.confirm("Discard the unsaved character design?"))return;
-      const draft=await invoke<CharacterDesign>("load_character_design",{repository,name:target.dataset.openCharacterJob});
-      if(settings.repository!==repository)return;
-      navigate("Characters");characterDesign=draft;characterRepository=repository;characterSaved=true;characterDirty=false;characterEditorOpen=true;characterSettingsFeedback="";render();
-    }catch(e){error=String(e);render();}
-    return;
-  }
+  if(target.dataset.openCharacterJob){await openCharacter(target.dataset.openCharacterJob);return;}
   if(target.dataset.action==="inspect-character-assets"){
-    if(!characterDesign||busy)return;
-    const name=characterDesign.name;await scan();
-    const p=projects().find(p=>p.kind==="Characters"&&p.name===name&&p.evidence!=="character_design.json");
-    if(p){characterEditorOpen=false;characterFilter="all";search="";selected=p;render();}else{error="No generated assets are available yet.";render();}return;
+    if(characterDesign&&!busy)await openCharacter(characterDesign.name,"inspect");
+    return;
   }
   if(target.dataset.action==="apply-generation-defaults"){
     if(characterDesign&&!busy&&!jobLocked(characterDesign.name)&&characterRepository===settings.repository){
@@ -353,22 +383,10 @@ app.addEventListener("click",async event=>{
   if(id){
     if(busy||selected)return;
     const p=projects().find(item=>item.path===id);if(!p)return;
-    if(p.has_design||p.evidence==="character_design.json"){
-      if(characterDirty&&characterRepository===settings.repository&&!window.confirm("Discard the unsaved character design?"))return;
-      const repository=settings.repository;
-      try{
-        const draft=await invoke<CharacterDesign>("load_character_design",{repository,name:p.name});
-        if(settings.repository!==repository)return;
-        characterDesign=draft;characterRepository=repository;characterSaved=true;characterDirty=false;characterEditorOpen=true;characterSettingsFeedback="";page="Characters";error="";message="";render();
-      }catch(e){error=String(e);render();}
-      return;
+    if(p.kind==="Characters"){
+      await openCharacter(p.name);return;
     }
-    selected=p;characterEditorOpen=false;error="";message="";render();
-    const repository=settings.repository;
-    try{
-      const saved=await invoke<Settings>("save_settings",{settings:{...settings,last_project:p.path}});
-      if(settings.repository===repository&&selected===p)settings=saved;
-    }catch(e){console.warn("Could not save recent project",e);}
+    await showProject(p);
     return;
   }
   switch(target.dataset.action){
@@ -455,6 +473,13 @@ function refreshJobPanels(){
   const panel=document.querySelector<HTMLElement>("#character-pipeline-panel");
   if(!panel||!characterDesign||characterRepository!==settings.repository)return;
   const name=characterDesign.name;
+  // Only hand off the character currently being viewed. Never interrupt a
+  // different workspace/page, or repeatedly retry a missing final asset.
+  if(!busy&&characterSaved&&!characterDirty&&characterEditorOpen&&page==="Characters"&&
+      jobFor(name)?.phase==="completed"&&completionAttempted!==characterDesign){
+    completionAttempted=characterDesign;
+    void openCharacter(name,"completed");return;
+  }
   const log=panel.querySelector<HTMLDetailsElement>("[data-job-log]");
   const wasOpen=log?.open||false,scroll=log?.querySelector("pre")?.scrollTop||0;
   const content=pipelinePanel(name,characterSaved,characterDirty);

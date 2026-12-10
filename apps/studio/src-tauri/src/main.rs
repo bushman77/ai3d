@@ -213,6 +213,7 @@ struct Project {
     modified: u64,
     has_preview: bool,
     has_design: bool,
+    character_complete: bool,
     viewer_available: bool,
 }
 #[derive(Serialize)]
@@ -315,7 +316,8 @@ fn add_project(projects: &mut Vec<Project>, path: &Path, kind: &'static str, det
     projects.push(Project {
         name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
         kind, detail, path: path.to_string_lossy().into_owned(), evidence: evidence.into(), modified,
-        has_preview: project_view::preview_exists(path), has_design: kind=="Characters" && path.join(DESIGN_FILE).is_file(), viewer_available:false,
+        has_preview: project_view::preview_exists(path), has_design: kind=="Characters" && path.join(DESIGN_FILE).is_file(),
+        character_complete:kind=="Characters" && character_jobs::character_complete(path), viewer_available:false,
     });
 }
 fn world_index(path: &Path) -> bool {
@@ -523,6 +525,27 @@ mod tests {
             draft.name=name.into();
             assert!(write_character_design(root, &draft, false).is_err());
         }
+    }
+    #[test]
+    fn character_completion_requires_full_checkpoint_and_rig(){
+        let tmp=tempfile::tempdir().unwrap();
+        let root=tmp.path();
+        let design=CharacterDesign{name:"pilot".into(),positive_prompt:"A pilot.".into(),negative_prompt:"".into(),generation:ImageGeneration::default()};
+        write_character_design(root,&design,false).unwrap();
+        let dir=root.join("outputs/pilot");
+        let complete=|root:&Path|discover(root).0.into_iter().find(|p|p.name=="pilot").unwrap().character_complete;
+        assert!(!complete(root));
+        fs::write(dir.join("07_rigged.glb"),b"glTF").unwrap();
+        assert!(!complete(root));
+        let mut state=serde_json::json!({"name":"pilot","phase":"running","stage":"report","completed":["reference","views","cutout","shape","paint-mesh","paint","texture-views","game","rig"]});
+        let save=|v:&serde_json::Value|fs::write(dir.join(".studio-job.json"),serde_json::to_vec(v).unwrap()).unwrap();
+        save(&state);assert!(!complete(root));
+        state["phase"]=serde_json::json!("failed");save(&state);assert!(!complete(root));
+        state["phase"]=serde_json::json!("completed");save(&state);assert!(!complete(root));
+        state["completed"].as_array_mut().unwrap().push(serde_json::json!("report"));
+        save(&state);assert!(complete(root));
+        fs::write(dir.join("07_rigged.glb"),b"").unwrap();assert!(!complete(root));
+        fs::remove_file(dir.join("07_rigged.glb")).unwrap();assert!(!complete(root));
     }
     #[test]
     fn performance_resource_policy_migrates_and_validates(){

@@ -15,6 +15,14 @@ fn read_state(dir:&Path)->Option<Value>{
     if !fs::symlink_metadata(&path).map(|m|m.is_file()&&m.len()<65536).unwrap_or(false){return None;}
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
+// A rig file may exist before the report finishes or after a failed export.
+pub(super) fn character_complete(dir:&Path)->bool{
+    let Some(s)=read_state(dir) else{return false;};
+    s["phase"]=="completed"&&s["stage"]=="report"
+        &&s["name"].as_str()==dir.file_name().and_then(|v|v.to_str())
+        &&s["completed"]==json!(["reference","views","cutout","shape","paint-mesh","paint","texture-views","game","rig","report"])
+        &&fs::symlink_metadata(dir.join("07_rigged.glb")).map(|m|m.is_file()&&m.len()>0).unwrap_or(false)
+}
 fn write_state(dir:&Path,state:&Value)->Result<(),String>{
     let mut tmp=tempfile::NamedTempFile::new_in(dir).map_err(|e|e.to_string())?;
     serde_json::to_writer_pretty(tmp.as_file_mut(),state).map_err(|e|e.to_string())?;
