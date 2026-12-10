@@ -192,13 +192,14 @@ def set_download_directory(root, req):
 
 def check_download_space(repo, name, revision, size, reserve_gib, destination=None):
     """Use the SDK's effective cache destination, not repository disk capacity."""
-    from huggingface_hub import constants, try_to_load_from_cache
+    from huggingface_hub import try_to_load_from_cache
     require(isinstance(reserve_gib, (int, float)) and not isinstance(reserve_gib, bool)
             and math.isfinite(reserve_gib) and 0 <= reserve_gib <= 65536,
             "Invalid minimum free storage reserve")
     destination = cache_destination(str(destination)) if destination is not None else cache_destination("")
     cached = try_to_load_from_cache(repo, name, revision=revision, cache_dir=str(destination))
-    if isinstance(cached, str) and file_status(Path(cached))["bytes"] == size:
+    if (isinstance(cached, str) and Path(cached).resolve().is_relative_to(destination)
+            and file_status(Path(cached))["bytes"] == size):
         return
     existing = destination
     while not existing.exists() and existing != existing.parent:
@@ -248,7 +249,8 @@ def download(root, request):
     require(path.is_file() and path.stat().st_size == match.size, "Downloaded file size mismatch")
     record = dict(id=existing["id"] if existing else uuid.uuid4().hex,
                   name=name, repo=repo, revision=rev, filename=name, path=str(path),
-                  source="huggingface", role=None, backend=None)
+                  source="huggingface", role=existing.get("role") if existing else None,
+                  backend=existing.get("backend") if existing else None)
     data = read_registry(root)
     data["models"] = [m for m in data["models"] if m["id"] != record["id"]] + [record]
     save_registry(root, data)
