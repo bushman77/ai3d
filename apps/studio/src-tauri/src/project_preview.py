@@ -21,6 +21,7 @@ def require(ok, message):
         raise ValueError(message)
 
 def local(root, path):
+    root = Path(root).resolve(strict=True)
     path = Path(path).resolve(strict=True)
     require(path.is_relative_to(root) and path.is_file(), "Asset outside project")
     return path
