@@ -988,3 +988,15 @@ library cards and Job Manager refresh discovery before routing, so drafts
 and unfinished managed jobs remain resumable. Inspect generated assets
 can still open partial outputs explicitly. Original designs and job logs
 remain on disk.
+
+Character library preview cards include a three-dot action menu. Delete
+removes the character from the visible library by moving its entire output
+directory into outputs/.studio/character-archive (not permanent deletion).
+Regenerate requires an existing saved character design, creates a unique
+name such as pilot_regen_2 with the same prompts and generation settings,
+and starts a new automatic pipeline when execution is supported. Original
+assets and checkpoints stay intact. Library mutations refuse active jobs
+and use the same Linux workspace flock as the generation worker. Legacy
+characters without saved designs can be archived but not regenerated.
+Archived projects can be recovered manually by moving their contained
+character directory back into outputs under its original unused name.

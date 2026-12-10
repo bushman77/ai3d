@@ -60,6 +60,95 @@ fn reap(slot:&mut Option<Active>){
     }
     *slot=None;
 }
+// All library operations take the same workspace flock as the Python worker.
+// Hold it until the move/copy finishes. Never mutate an active character.
+fn lock_library_workspace(root:&Path)->Result<(PathBuf,fs::File),String>{
+    let output=root.join("outputs");
+    let out=output.canonicalize().map_err(|e|e.to_string())?;
+    if out!=output||!out.starts_with(root){return Err("Linked output directories are not supported for library changes.".into());}
+    let studio=out.join(".studio");
+    fs::create_dir_all(&studio).map_err(|e|e.to_string())?;
+    if studio.canonicalize().map_err(|e|e.to_string())?!=studio{
+        return Err("Linked Studio metadata directory is not supported.".into());
+    }
+    let lock=studio.join("generation.lock");
+    let mut options=fs::OpenOptions::new();options.read(true).write(true).create(true);
+    #[cfg(target_os="linux")] {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    if fs::symlink_metadata(&lock).is_ok_and(|m|!m.is_file()){
+        return Err("Invalid generation lock file.".into());
+    }
+    let file=options.open(lock).map_err(|e|e.to_string())?;
+    #[cfg(target_os="linux")] {
+        use std::os::fd::AsRawFd;
+        // The worker holds an exclusive flock for its entire generation.
+        if unsafe{libc::flock(file.as_raw_fd(),libc::LOCK_EX|libc::LOCK_NB)}!=0{
+            return Err("A generation job owns this workspace. Finish or cancel it before changing the character library.".into());
+        }
+    }
+    Ok((out,file))
+}
+fn library_action(root:&Path,name:&str,action:&str)->Result<Value,String>{
+    validate_character_name(name)?;
+    if !matches!(action,"delete"|"regenerate"){return Err("Unknown character library action.".into());}
+    let (out,_lock)=lock_library_workspace(root)?;
+    let dir=out.join(name);
+    if !fs::symlink_metadata(&dir).map(|m|m.is_dir()).unwrap_or(false)
+        ||dir.canonicalize().map_err(|e|e.to_string())?!=dir{
+        return Err("Character must be an existing direct output directory, not a link.".into());
+    }
+    if ![super::DESIGN_FILE,"01_reference.png","03_shape.glb","05_painted.glb","06_game.glb","07_rigged.glb"].iter().any(|file|
+        fs::symlink_metadata(dir.join(file)).map(|m|m.is_file()).unwrap_or(false)){
+        return Err("This directory is not a recognized character project.".into());
+    }
+    if let Some(s)=read_state(&dir){
+        if s["phase"]=="running"{
+            return Err("This character has a running or interrupted job record. Resolve it in Job Manager before changing the library.".into());
+        }
+        if scope_active(s["unit"].as_str().unwrap_or("")){
+            return Err("The character generation scope is still active.".into());
+        }
+    }
+    if action=="regenerate"{
+        let mut design=read_character_design(root,name)?;
+        // Preserve the existing asset and checkpoints. A new version owns
+        // independent output files and a fresh pipeline from the reference.
+        for i in 2..=9999{
+            let suffix=format!("_regen_{i}");
+            let stem=&name[..name.len().min(80-suffix.len())];
+            design.name=format!("{stem}{suffix}");
+            if fs::symlink_metadata(out.join(&design.name)).is_ok(){continue;}
+            super::write_character_design(root,&design,false)?;
+            return Ok(json!({"design":design}));
+        }
+        return Err("No unused regeneration version name is available.".into());
+    }
+    let archive=out.join(".studio").join("character-archive");
+    fs::create_dir_all(&archive).map_err(|e|e.to_string())?;
+    if archive.canonicalize().map_err(|e|e.to_string())?!=archive{
+        return Err("Linked archive directories are not supported.".into());
+    }
+    let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let backup=archive.join(format!("{name}-{stamp}"));
+    fs::create_dir(&backup).map_err(|e|e.to_string())?;
+    let dest=backup.join(name);
+    if let Err(e)=fs::rename(&dir,&dest){
+        let _=fs::remove_dir(&backup);
+        return Err(format!("Could not archive character: {e}. Original remains in place."));
+    }
+    Ok(json!({"archive":super::display_path(&dest)}))
+}
+#[tauri::command]
+pub async fn character_library_action(app:tauri::AppHandle,name:String,action:String)->Result<Value,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let root=checked_root(&load_settings(app)?.repository)?;
+        let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
+        if slot.is_some(){return Err("Finish or cancel the active generation job before changing the character library.".into());}
+        library_action(&root,&name,&action)
+    }).await.map_err(|e|e.to_string())?
+}
 #[tauri::command]
 pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String)->Result<(),String>{
     tauri::async_runtime::spawn_blocking(move||{
@@ -239,4 +328,58 @@ pub async fn character_jobs_snapshot(app:tauri::AppHandle,name:Option<String>,im
         }else{(None,String::new(),vec![])};
         Ok(json!({"jobs":jobs,"active":active,"owned":slot.as_ref().map(|a|a.name.clone()),"preview":frame,"images":images,"log":log,"warnings":warnings,"supported":cfg!(target_os="linux")}))
     }).await.map_err(|e|e.to_string())?
+}
+
+#[cfg(test)]
+mod library_tests{
+    use super::*;
+    #[test]
+    fn regeneration_versions_preserve_original_and_delete_archives(){
+        let temp=tempfile::tempdir().unwrap();
+        let root=temp.path().canonicalize().unwrap();
+        let draft=super::super::CharacterDesign{name:"pilot".into(),positive_prompt:"A pilot.".into(),negative_prompt:"Extra fingers.".into(),generation:super::super::ImageGeneration::default()};
+        super::super::write_character_design(&root,&draft,false).unwrap();
+        let dir=root.join("outputs/pilot");
+        fs::write(dir.join("07_rigged.glb"),b"original rig").unwrap();
+        let result=library_action(&root,"pilot","regenerate").unwrap();
+        assert_eq!(result["design"]["name"],"pilot_regen_2");
+        let version=super::super::read_character_design(&root,"pilot_regen_2").unwrap();
+        assert_eq!(version.positive_prompt,draft.positive_prompt);
+        assert_eq!(version.negative_prompt,draft.negative_prompt);
+        assert_eq!(version.generation.seed,draft.generation.seed);
+        assert_eq!(fs::read(dir.join("07_rigged.glb")).unwrap(),b"original rig");
+        assert!(!root.join("outputs/pilot_regen_2/07_rigged.glb").exists());
+        assert_eq!(library_action(&root,"pilot","regenerate").unwrap()["design"]["name"],"pilot_regen_3");
+        let removed=library_action(&root,"pilot","delete").unwrap();
+        assert!(!dir.exists());
+        let archived=PathBuf::from(removed["archive"].as_str().unwrap());
+        assert_eq!(fs::read(archived.join("07_rigged.glb")).unwrap(),b"original rig");
+        assert!(archived.join(super::super::DESIGN_FILE).is_file());
+        assert!(!super::super::discover(&root).0.iter().any(|p|p.name=="pilot"));
+        assert!(library_action(&root,"../pilot","delete").is_err());
+    }
+    #[test]
+    fn running_or_unrecognized_projects_are_not_changed(){
+        let temp=tempfile::tempdir().unwrap();
+        let root=temp.path().canonicalize().unwrap();
+        let dir=root.join("outputs/pilot");
+        fs::create_dir_all(&dir).unwrap();
+        assert!(library_action(&root,"pilot","delete").is_err());
+        fs::write(dir.join("01_reference.png"),b"reference").unwrap();
+        fs::write(dir.join(STATE),r#"{"phase":"running"}"#).unwrap();
+        assert!(library_action(&root,"pilot","delete").is_err());
+        assert!(library_action(&root,"pilot","regenerate").is_err());
+        assert!(dir.join("01_reference.png").exists());
+    }
+    #[cfg(target_os="linux")]
+    #[test]
+    fn refuses_mutation_while_worker_holds_flock(){
+        let temp=tempfile::tempdir().unwrap();
+        let root=temp.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join("outputs/pilot")).unwrap();
+        fs::write(root.join("outputs/pilot/01_reference.png"),b"reference").unwrap();
+        let (_out,_held)=lock_library_workspace(&root).unwrap();
+        assert!(library_action(&root,"pilot","delete").is_err());
+        assert!(root.join("outputs/pilot/01_reference.png").exists());
+    }
 }

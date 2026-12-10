@@ -168,10 +168,17 @@ function hydratePreviews(){
 }
 function card(p: Project) {
   const date = p.modified ? new Date(p.modified*1000).toLocaleDateString() : "Unknown";
-  return `<button class="project-card${isDraft(p)?" character-draft-card":""}" data-project="${escape(p.path)}">
+  const preview=`<button class="project-card${isDraft(p)?" character-draft-card":""}" data-project="${escape(p.path)}">
     ${art(p)}
     <span class="project-info"><strong>${escape(p.name)}</strong><span>${isDraft(p)?"Saved design · Open draft":p.character_complete?"Rigged character · Open 3D scene":p.has_design?escape(p.detail)+" · Open pipeline":escape(p.detail)}</span><small>${escape(date)}</small></span>
   </button>`;
+  if(p.kind!=="Characters"||page!=="Characters")return preview;
+  return '<div class="character-card-shell">'+preview+
+    '<button type="button" class="character-card-menu-toggle" data-character-menu aria-label="Options for '+escape(p.name)+'" aria-expanded="false" '+(busy?"disabled":"")+'>⋮</button>'+
+    '<div class="character-card-menu" hidden>'+
+      '<button type="button" data-character-action="regenerate" data-character-name="'+escape(p.name)+'" '+(!p.has_design||busy?'disabled title="A saved design is required"':'')+'>↻ Regenerate</button>'+
+      '<button type="button" class="character-card-delete" data-character-action="delete" data-character-name="'+escape(p.name)+'" '+(busy?"disabled":"")+'>Delete</button>'+
+    '</div></div>';
 }
 function cards(rows: Project[],emptyMessage="No matching local projects. Check your repository path or generate an output with an existing pipeline.") {
   return rows.length ? `<div class="project-grid">${rows.map(card).join("")}</div>` :
@@ -283,6 +290,56 @@ async function openCharacter(name:string, intent:"route"|"inspect"|"completed"="
   }catch(e){if(stillHere())error=String(e);}
   finally{busy=false;render();}
 }
+function closeCharacterMenus(except?:HTMLElement){
+  for(const shell of app.querySelectorAll<HTMLElement>(".character-card-shell")){
+    if(shell===except)continue;
+    const menu=shell.querySelector<HTMLElement>(".character-card-menu");
+    const toggle=shell.querySelector<HTMLElement>("[data-character-menu]");
+    if(menu)menu.hidden=true;
+    toggle?.setAttribute("aria-expanded","false");
+  }
+}
+async function characterLibraryAction(name:string,action:string){
+  if(busy||selected||page!=="Characters"||characterEditorOpen)return;
+  const p=projects().find(p=>p.kind==="Characters"&&p.name===name);
+  if(!p||!["regenerate","delete"].includes(action))return;
+  if(action==="regenerate"&&!p.has_design)return;
+  const confirmation=action==="delete"
+    ?'Delete "'+name+'" from the character library? Its files will be moved to a recoverable local archive.'
+    :'Regenerate "'+name+'" as a new version using its saved prompts and settings? The original stays intact. A fresh pipeline will start on supported systems.';
+  if(!window.confirm(confirmation))return;
+  if(action==="regenerate"&&characterDirty&&characterRepository===settings.repository&&!window.confirm("Discard the unsaved character design?"))return;
+  const repository=settings.repository,version=navigationVersion;
+  const stillHere=()=>repository===settings.repository&&version===navigationVersion&&page==="Characters"&&!selected;
+  busy=true;error="";message="";render();
+  try{
+    const result=await invoke<{archive?:string;design?:CharacterDesign}>("character_library_action",{name,action});
+    if(repository!==settings.repository)return;
+    // Clear cached job/thumbnail state after the native filesystem mutation.
+    resetJobView();
+    if(action==="delete"&&characterRepository===repository&&characterDesign?.name===name){
+      characterDesign=null;characterSaved=false;characterDirty=false;characterEditorOpen=false;completionAttempted=null;
+    }
+    const next=await invoke<Inventory>("scan_workspace",{repository});
+    if(repository!==settings.repository)return;
+    replaceInventory(next);
+    if(!stillHere())return;
+    if(action==="delete"){
+      message="Character removed from library. Archived at "+(result.archive||"outputs/.studio/character-archive");
+    }else if(result.design){
+      characterDesign=result.design;characterRepository=repository;characterSaved=true;characterDirty=false;
+      characterEditorOpen=true;characterSettingsFeedback="";completionAttempted=null;characterFilter="all";search="";
+      message="New character version created. The original is unchanged.";
+      busy=false;render();
+      await pollJobs(result.design.name,refreshJobPanels);
+      if(stillHere()&&characterEditorOpen&&characterDesign===result.design){
+        setJobMode("automatic");
+        await runJob(result.design.name,refreshJobPanels);
+      }
+    }else{throw Error("Regeneration did not return a new saved design.");}
+  }catch(e){if(stillHere())error=String(e);}
+  finally{busy=false;render();}
+}
 async function scan() {
   if (busy||selected) return;
   busy=true;error="";message="";render();
@@ -295,6 +352,22 @@ async function scan() {
 app.addEventListener("click",async event=>{
   const target=(event.target as Element).closest<HTMLElement>("button");if(!target)return;
   if(starting)return;
+  if(target.hasAttribute("data-character-menu")){
+    const shell=target.closest<HTMLElement>(".character-card-shell");
+    const menu=shell?.querySelector<HTMLElement>(".character-card-menu");
+    if(shell&&menu){
+      const open=menu.hidden;closeCharacterMenus(shell);menu.hidden=!open;
+      target.setAttribute("aria-expanded",String(open));
+      if(open)menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    }
+    return;
+  }
+  if(target.dataset.characterAction){
+    closeCharacterMenus();
+    if(target.dataset.characterName)await characterLibraryAction(target.dataset.characterName,target.dataset.characterAction);
+    return;
+  }
+  closeCharacterMenus();
   if(target.dataset.action==="use-managed-workspace"){await initializeWorkspace(true);return;}
   if(target.dataset.action==="initialize-workspace"){await initializeWorkspace();return;}
   if(target.dataset.action==="new-character"){if(!busy)beginCharacter();return;}
@@ -394,6 +467,14 @@ app.addEventListener("click",async event=>{
     case "close-editor":leaveEditor();render();break;
     case "scan":await scan();break;
   }
+});
+document.addEventListener("click",event=>{
+  if(!(event.target instanceof Element)||!event.target.closest(".character-card-shell"))closeCharacterMenus();
+});
+document.addEventListener("keydown",event=>{
+  if(event.key!=="Escape")return;
+  const menu=app.querySelector<HTMLElement>(".character-card-menu:not([hidden])");
+  if(menu){const toggle=menu.parentElement?.querySelector<HTMLButtonElement>("[data-character-menu]");closeCharacterMenus();toggle?.focus();}
 });
 app.addEventListener("input",event=>{
   const target=event.target;
