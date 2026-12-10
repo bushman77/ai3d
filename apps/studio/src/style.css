@@ -258,3 +258,4 @@ main.editor-main{padding:0;display:flex;flex-direction:column;overflow:hidden}
 .character-draft-card{border-color:#806a47}
 .project-art.draft-art{background:radial-gradient(ellipse at 70% 0%,#625337,#302b28 60%,#272a32)}
 .project-art.draft-art>span:not(.preview-state){color:#e4c692}
+.character-job{margin-top:0}.character-stage-list{display:grid;gap:4px;margin:12px 0}.character-stage-list>div{display:flex;justify-content:space-between;gap:10px;padding:8px;border-bottom:1px solid var(--border)}.character-stage-list small{color:#9cbce2}.character-job select,#character-job-image{max-width:100%;background:#151b24;color:inherit;padding:8px;border:1px solid #475469;border-radius:5px}.character-job-log{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;font-size:11px}.character-preview-empty img{width:100%;max-height:580px;object-fit:contain}.character-job .actions{flex-wrap:wrap}

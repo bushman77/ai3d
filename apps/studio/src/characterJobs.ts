@@ -1,0 +1,66 @@
+import {invoke} from "@tauri-apps/api/core";
+export const stages=["reference","views","cutout","shape","paint-mesh","paint","texture-views","game","rig","report"] as const;
+const labels=["Reference","Multiview","Background removal","Shape","Paint mesh","Texture","HD texture views","Game mesh","Rigging","Quality report"];
+type Job={name:string;mode:string;phase:string;stage:string;completed:string[];message:string};
+type Snapshot={jobs:Job[];active:string|null;preview:string|null;images:string[];log:string;supported:boolean};
+const empty=():Snapshot=>({jobs:[],active:null,preview:null,images:[],log:"",supported:true});
+let snap=empty(),mode="guided",lastName="",targetName="",imageName="",pending=false,polling=false,epoch=0,notice="",loaded=false;
+const esc=(v:unknown)=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
+export function jobFor(name:string){return snap.jobs.find(j=>j.name===name);}
+export function jobLocked(name:string){return !!jobFor(name)||pending;}
+export function resetJobView(){snap=empty();epoch++;lastName="";targetName="";imageName="";notice="";loaded=false;mode="guided";}
+export function pipelinePanel(name:string,saved:boolean,dirty:boolean){
+  const j=jobFor(name),running=j?.phase==="running",completed=j?.completed||[];
+  const next=stages[completed.length];
+  const button=j?.phase==="awaiting_review"?"Approve & continue":j?.phase==="failed"||j?.phase==="cancelled"||j?.phase==="interrupted"?"Resume":mode==="automatic"?"Run entire remaining pipeline":mode==="manual"?"Run "+(next?labels[completed.length]:"stage"):next==="reference"?"Generate reference":"Continue to review";
+  return '<section class="panel character-job"><h2>Character pipeline</h2><label>Execution mode <select id="character-job-mode" '+(running||pending?'disabled':'')+'>'+
+    [["manual","Manual — one stage"],["guided","Guided — review checkpoints"],["automatic","Automatic — all remaining stages"]].map(([v,l])=>'<option value="'+v+'" '+(mode===v?'selected':'')+'>'+l+'</option>').join("")+'</select></label>'+
+    '<div class="character-stage-list">'+stages.map((stage,i)=>'<div><span>'+String(i+1).padStart(2,"0")+' · '+labels[i]+'</span><small>'+ (completed.includes(stage)?"Completed":running&&j?.stage===stage?"Running":j?.phase==="failed"&&j.stage===stage?"Failed":"Pending")+'</small></div>').join("")+'</div>'+
+    '<p role="status">'+esc(j?j.phase+" · "+j.message:!saved?"Save your design before generating.":dirty?"Save your changes before generating.":loaded?"Ready to generate.":"Checking generation status…")+'</p>'+
+    '<div class="actions"><button type="button" class="primary" data-action="run-character-job" '+(!saved||dirty||pending||!loaded||lastName!==name||!!snap.active||!next||!snap.supported||running?'disabled':'')+'>'+esc(button)+'</button>'+
+    (running?'<button type="button" data-action="cancel-character-job" '+(pending||snap.active!==name?'disabled':'')+'>Cancel</button>':'')+
+    (completed.length?'<button type="button" data-action="inspect-character-assets">Inspect generated assets</button>':'')+'</div>'+
+    (!snap.supported?'<p class="muted">Windows execution is not enabled yet.</p>':'')+
+    (notice?'<p role="status">'+esc(notice)+'</p>':'')+
+    (snap.log&&lastName===name?'<details data-job-log><summary>Generation log (recent)</summary><pre class="character-job-log">'+esc(snap.log)+'</pre></details>':'')+'</section>';
+}
+export function jobsPanel(){
+  return '<h1>Job manager</h1><p class="lead">Real pipeline jobs in this workspace.</p>'+
+    (snap.jobs.length?snap.jobs.map(j=>'<section class="panel"><div class="section-head"><h2>'+esc(j.name)+'</h2><small>'+esc(j.phase)+'</small></div><p>'+esc(j.stage)+" · "+j.completed.length+' / 10 completed</p><p>'+esc(j.message)+'</p><div class="actions"><button data-open-character-job="'+esc(j.name)+'">Open character</button>'+
+    (j.phase==="running"&&snap.active===j.name?'<button data-cancel-character-job="'+esc(j.name)+'">Cancel</button>':'')+'</div></section>').join(""):'<div class="empty">No generation jobs yet.</div>')+(notice?'<p role="status">'+esc(notice)+'</p>':'');
+}
+export function setJobMode(value:string){if(["manual","guided","automatic"].includes(value))mode=value;}
+export function setJobImage(value:string){imageName=value;snap.preview=null;epoch++;}
+export function previewOptions(name:string){
+    if(lastName!==name||!snap.images.length)return "";
+    return '<label>Inspect image <select id="character-job-image"><option value="">Latest / live preview</option>'+snap.images.map(v=>'<option value="'+esc(v)+'" '+(imageName===v?'selected':'')+'>'+esc(v)+'</option>').join("")+'</select></label>';
+}
+export async function pollJobs(name:string|null,redraw:()=>void){
+  const requested=name||"";
+  if(requested!==targetName){targetName=requested;imageName="";loaded=false;epoch++;}
+  if(pending||polling)return;
+  polling=true;const id=++epoch;
+  try{
+    const result=await invoke<Snapshot>("character_jobs_snapshot",{name,imageName:imageName||null});
+    if(id!==epoch)return;
+    if(requested!==lastName){snap=result;lastName=requested;mode=(name?jobFor(name)?.mode:null)||"guided";}
+    else snap={...result,preview:result.preview||(result.jobs.find(j=>j.name===name)?.phase==="running"?snap.preview:null)};
+    loaded=true;redraw();
+  }catch(e){if(id===epoch){notice=String(e);redraw();}}
+  finally{polling=false;}
+}
+export function currentPreview(name:string){return lastName===name?snap.preview:null;}
+export async function runJob(name:string,redraw:()=>void){
+  if(pending)return;
+  pending=true;notice="Starting generation…";epoch++;redraw();
+  try{await invoke("start_character_job",{name,mode});notice="Worker launched.";}
+  catch(e){notice=String(e);}
+  finally{pending=false;await pollJobs(name,redraw);}
+}
+export async function cancelJob(name:string,redraw:()=>void){
+  if(pending)return;
+  pending=true;epoch++;redraw();
+  try{await invoke("cancel_character_job",{name});notice="Generation stopped.";}
+  catch(e){notice=String(e);}
+  finally{pending=false;await pollJobs(name,redraw);}
+}

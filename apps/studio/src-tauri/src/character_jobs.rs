@@ -120,14 +120,20 @@ fn log_tail(dir:&Path)->String{
     let mut bytes=vec![];let _=f.take(12000).read_to_end(&mut bytes);
     String::from_utf8_lossy(&bytes).into_owned()
 }
-fn preview(dir:&Path,state:&Value)->Option<String>{
+fn preview(dir:&Path,state:&Value,image_name:Option<&str>)->Option<String>{
     let stage=state["stage"].as_str().unwrap_or("reference");
     let prefix=match stage{"views"=>"01_view_","texture-views"=>"01_hd_",_=>"01_reference"};
     let running=state["phase"]=="running";
     let mut candidates:Vec<_>=fs::read_dir(dir).ok()?.flatten().filter_map(|e|{
         let name=e.file_name().to_string_lossy().into_owned();
-        if !name.starts_with(prefix)||!name.ends_with(".png")||(!running&&name.ends_with(".preview.png")){return None;}
-        if running&&stage=="reference"&&!name.ends_with(".preview.png"){return None;}
+        let final_name=name=="01_reference.png"||["left","back","right"].iter().any(|v|name==format!("01_view_{v}.png"))||
+            ["front","left","back","right"].iter().any(|v|name==format!("01_hd_{v}.png"));
+        let live=name.starts_with(prefix)&&name.ends_with(".preview.png")&&running;
+        if let Some(requested)=image_name{
+            if name!=requested||!final_name{return None;}
+        }else if running{
+            if !live{return None;}
+        }else if !name.starts_with(prefix)||!final_name{return None;}
         let meta=e.metadata().ok()?;
         if !e.file_type().ok()?.is_file()||meta.len()>32*1024*1024{return None;}
         Some((meta.modified().ok()?,e.path()))
@@ -146,7 +152,7 @@ fn preview(dir:&Path,state:&Value)->Option<String>{
     None
 }
 #[tauri::command]
-pub async fn character_jobs_snapshot(app:tauri::AppHandle,name:Option<String>)->Result<Value,String>{
+pub async fn character_jobs_snapshot(app:tauri::AppHandle,name:Option<String>,image_name:Option<String>)->Result<Value,String>{
     tauri::async_runtime::spawn_blocking(move||{
         let root=checked_root(&load_settings(app)?.repository)?;
         let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
@@ -169,13 +175,21 @@ pub async fn character_jobs_snapshot(app:tauri::AppHandle,name:Option<String>)->
             }
         }
         jobs.sort_by_key(|s|std::cmp::Reverse(s["updated"].as_u64().unwrap_or(0)));
-        let (frame,log)=if let Some(name)=name{
+        let (frame,log,images)=if let Some(name)=name{
             validate_character_name(&name)?;
             read_character_design(&root,&name)?;
             let dir=home(&root,&name);
             let state=jobs.iter().find(|s|s["name"].as_str()==Some(name.as_str())).cloned().unwrap_or(Value::Null);
-            (if state.is_null(){None}else{preview(&dir,&state)},log_tail(&dir))
-        }else{(None,String::new())};
-        Ok(json!({"jobs":jobs,"active":active,"preview":frame,"log":log,"warnings":warnings,"supported":cfg!(target_os="linux")}))
+            let completed=state["completed"].as_array();
+            let has=|stage:&str|completed.is_some_and(|v|v.iter().any(|s|s.as_str()==Some(stage)));
+            let mut images=vec![];
+            for (stage,files) in [("reference",vec!["01_reference.png"]),("views",vec!["01_view_left.png","01_view_back.png","01_view_right.png"]),("texture-views",vec!["01_hd_front.png","01_hd_left.png","01_hd_back.png","01_hd_right.png"])]{
+                if has(stage){images.extend(files.into_iter().filter(|f|dir.join(f).is_file()).map(str::to_owned));}
+            }
+            let requested=image_name.as_deref().filter(|n|images.iter().any(|v|v==n));
+            let frame=if state.is_null(){None}else{preview(&dir,&state,requested)};
+            (frame,log_tail(&dir),images)
+        }else{(None,String::new(),vec![])};
+        Ok(json!({"jobs":jobs,"active":active,"preview":frame,"images":images,"log":log,"warnings":warnings,"supported":cfg!(target_os="linux")}))
     }).await.map_err(|e|e.to_string())?
 }

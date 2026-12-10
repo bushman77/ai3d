@@ -915,3 +915,33 @@ nonexistent thumbnail. Browse drafts in the editor returns to the saved
 library and refreshes the workspace scan. Saving reports the design path
 and selects Drafts as the next library view. Unsaved designs remain in
 session memory only; generated outputs remain in Generated.
+
+## UI-015C — Character pipeline execution (Linux first)
+
+Open a saved character, select Manual (one stage), Guided (next review
+checkpoint, the default), or Automatic (all remaining stages). The Studio
+job controller invokes the existing Python generate pipeline with
+`--resume --stop-after` for each stage; stage checkpoints are persisted in
+`.studio-job.json`, and process output in `.studio-job.log`. The Job Manager
+lists jobs and provides access to their designs. Supported intermediate
+images are decoded into the preview panel; completed reference/view images
+can be selected independently. Existing project inspection opens generated
+assets. Guided execution pauses after reference, views, shape, paint, game,
+rig and report; no approval is implied by automatic execution.
+
+The first executable implementation targets Linux with a user systemd
+manager and the existing CUDA Qwen backend. A single scope contains the
+worker and its subprocesses, uses the saved RAM budget or 10 GiB default
+and a 1 GiB swap limit, and can be stopped from Studio. This scope applies
+across the entire pipeline. A workspace lock rejects concurrent Studio
+workers. Windows execution is explicitly disabled until native process-tree
+and memory control are implemented and tested. Other GPU backends are not
+automatically selected. Model Hub registered image component locations and
+configured dependency paths are consumed; the Hunyuan checkpoint directory
+and Paint3D package/configuration still follow the pipeline's conventions.
+Design editing is locked after execution starts; protected completed stages
+cannot be silently overwritten when fingerprints change. Regeneration,
+rollback and editing after generation are future work. External CLI jobs
+are not covered by the Studio lock. Existing managed workspaces may retain
+older pipeline sources; use the updated development checkout until a safe
+managed-workspace migration is available.

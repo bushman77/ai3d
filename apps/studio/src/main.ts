@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
+import {pipelinePanel,jobsPanel,jobLocked,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView} from "./characterJobs";
 import {mountProjectEditor} from "./projectEditor";
 import { testCompute } from "./computeSettings";
 import { openInference, saveInference } from "./inferenceSettings";
@@ -8,7 +9,7 @@ import { openModelHub, renderModelHub, handleHubClick, handleHubChange, handleHu
 import { type Performance, defaultPerformance, type ImageGeneration, defaultImageGeneration, parseImageGeneration, initializeHardware, openSystemSettings, refreshHardware, selectSettingsSection, renderSystemSettings, parsePerformance } from "./systemSettings";
 
 type Settings = { repository: string; last_project: string | null; performance: Performance; image_generation: ImageGeneration };
-type Project = { name: string; kind: string; detail: string; path: string; evidence: string; modified: number; has_preview:boolean; viewer_available:boolean };
+type Project = { name: string; kind: string; detail: string; path: string; evidence: string; modified: number; has_preview:boolean; has_design:boolean; viewer_available:boolean };
 type Runtime = { name: string; location: string | null; detail: string };
 type Inventory = { projects: Project[]; runtimes: Runtime[]; warnings: string[] };
 type Page = "Home" | "Projects" | "Characters" | "Architecture" | "Worlds" | "Asset library" | "Exports" | "Model Hub" | "Job manager" | "Settings";
@@ -54,26 +55,27 @@ function beginCharacter(){
 }
 function characterEditor(){
   if(!characterDesign)return "";
-  const d=characterDesign,g=d.generation;
-  const field=(name:string,label:string,value:string)=>`<label for="${name}">${label}<textarea id="${name}" name="${name}" maxlength="16000" ${name==="positive_prompt"?"required":""} rows="8">${escape(value)}</textarea></label>`;
+  const d=characterDesign,g=d.generation,locked=characterSaved&&jobLocked(d.name);
+  const field=(name:string,label:string,value:string)=>`<label for="${name}">${label}<textarea id="${name}" name="${name}" maxlength="16000" ${locked?"readonly":""} ${name==="positive_prompt"?"required":""} rows="8">${escape(value)}</textarea></label>`;
   return `<div class="section-head"><h1>${characterSaved?"Character design":"Create New Character"}</h1><div class="character-library-links"><button data-action="show-character-drafts" ${busy?"disabled":""}>Browse drafts</button><button data-action="close-character-design" ${busy?"disabled":""}>Back to Characters</button></div></div>
     <p class="lead">Design a character from positive and negative prompts.</p>
     <form id="character-design-form" class="character-design-form">
       <section class="panel character-design-fields">
-        <label for="character-name">Character name<input id="character-name" name="name" required pattern="[A-Za-z0-9_-]+" maxlength="80" placeholder="e.g. pilot_v1" value="${escape(d.name)}" ${characterSaved?"readonly":""}></label>
+        <label for="character-name">Character name<input id="character-name" name="name" required pattern="[A-Za-z0-9_\\-]+" maxlength="80" placeholder="e.g. pilot_v1" value="${escape(d.name)}" ${characterSaved?"readonly":""}></label>
         ${field("positive_prompt","Positive prompt — describe the character",d.positive_prompt)}
         ${field("negative_prompt","Negative prompt — what to avoid",d.negative_prompt)}
-        <div class="actions"><button type="submit" class="primary" ${busy?"disabled":""}>${characterSaved?"Save design":"Save draft"}</button><button type="button" data-action="image-generation-settings">Generation settings</button></div>
-        <p class="muted">${characterSaved?'Saved in <span class="path">'+escape("outputs/"+d.name+"/character_design.json")+'</span>. Open it again in Characters / Drafts.':"Save draft to make this design available in Characters / Drafts."} Image generation and live preview execution are not connected yet.</p>
+        <div class="actions"><button type="submit" class="primary" ${busy||locked?"disabled":""}>${characterSaved?"Save design":"Save draft"}</button><button type="button" data-action="image-generation-settings">Generation settings</button></div>
+        <p class="muted">${characterSaved?'Saved in <span class="path">'+escape("outputs/"+d.name+"/character_design.json")+'</span>. Open it again in Characters / Drafts.':"Save draft to make this design available in Characters / Drafts."} Generation uses the saved design. Once started, prompts and settings are locked to protect completed checkpoints.</p>
       </section>
-      <section class="panel character-preview-panel"><h2>Reference preview</h2><div class="character-preview-empty">No reference generated</div>
+      <section class="panel character-preview-panel"><h2>Reference preview</h2><div id="character-job-preview" class="character-preview-empty">No reference generated</div><div id="character-image-options"></div>
         <h3>Generation settings snapshot</h3>
         <div class="character-generation-summary">
         ${[["Resolution",g.width+" × "+g.height],["Sampling steps",g.steps],["CFG scale",g.cfg_scale],["Seed",g.seed],["Preview mode",g.preview_mode],["Preview interval",g.preview_interval]].map(([k,v])=>`<div><small>${escape(k)}</small><strong>${escape(v)}</strong></div>`).join("")}
-        </div><button type="button" data-action="apply-generation-defaults" ${busy?"disabled":""}>Apply saved generation settings</button>
+        </div><button type="button" data-action="apply-generation-defaults" ${busy||locked?"disabled":""}>Apply saved generation settings</button>
         <p class="character-settings-feedback" role="status">${escape(characterSettingsFeedback)}</p>
         <p class="muted">Copies the saved settings above into this design without starting generation. Save the draft to persist any changes.</p>
       </section>
+      <div id="character-pipeline-panel">${pipelinePanel(d.name,characterSaved,characterDirty)}</div>
     </form>`;
 }
 let unmountEditor:(()=>void)|null=null;
@@ -201,7 +203,7 @@ function content() {
   if (page==="Home") return home();
   if (page==="Model Hub") return renderModelHub();
   if (page==="Settings") return (returnToCharacterSettings&&characterDesign&&characterRepository===settings.repository?'<div class="actions"><button data-action="return-character-settings">← Return to character design</button></div>':"")+renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">Project renderers open in the central Studio workspace.</p></section>`,settings.performance,settings.image_generation);
-  if (page==="Job manager") return '<h1>Job manager</h1><section class="panel"><h2>Processing controller</h2><p>Not connected yet. Existing CLI pipelines continue to work independently. No jobs are simulated or started by Studio.</p></section>';
+  if (page==="Job manager") return '<div id="jobs-panel">'+jobsPanel()+'</div>';
   const rows = projects().filter(p=>(page==="Projects"||page==="Asset library"||(page==="Characters"?characterMatches(p,characterFilter):p.kind===page))
     && (!search||[p.name,p.detail,p.path].join(" ").toLowerCase().includes(search.toLowerCase())));
   const emptyMessage=page==="Characters"&&characterFilter==="drafts"?(search?"No saved drafts match this filter.":"No saved character drafts in this workspace. Click Create New, enter a name and positive prompt, then Save draft."):undefined;
@@ -265,8 +267,28 @@ app.addEventListener("click",async event=>{
   }
   if(target.dataset.action==="resume-character-design"){characterEditorOpen=true;render();return;}
   if(target.dataset.action==="close-character-design"){characterEditorOpen=false;render();return;}
+  if(target.dataset.action==="run-character-job"){if(characterDesign&&characterSaved&&!characterDirty&&!busy)await runJob(characterDesign.name,refreshJobPanels);return;}
+  if(target.dataset.action==="cancel-character-job"){if(characterDesign)await cancelJob(characterDesign.name,refreshJobPanels);return;}
+  if(target.dataset.cancelCharacterJob){await cancelJob(target.dataset.cancelCharacterJob,refreshJobPanels);return;}
+  if(target.dataset.openCharacterJob){
+    if(busy)return;
+    const repository=settings.repository;
+    try{
+      if(characterDirty&&characterRepository===repository&&!window.confirm("Discard the unsaved character design?"))return;
+      const draft=await invoke<CharacterDesign>("load_character_design",{repository,name:target.dataset.openCharacterJob});
+      if(settings.repository!==repository)return;
+      navigate("Characters");characterDesign=draft;characterRepository=repository;characterSaved=true;characterDirty=false;characterEditorOpen=true;characterSettingsFeedback="";render();
+    }catch(e){error=String(e);render();}
+    return;
+  }
+  if(target.dataset.action==="inspect-character-assets"){
+    if(!characterDesign||busy)return;
+    const name=characterDesign.name;await scan();
+    const p=projects().find(p=>p.kind==="Characters"&&p.name===name&&p.evidence!=="character_design.json");
+    if(p){characterEditorOpen=false;selected=p;render();}else{error="No generated assets are available yet.";render();}return;
+  }
   if(target.dataset.action==="apply-generation-defaults"){
-    if(characterDesign&&!busy&&characterRepository===settings.repository){
+    if(characterDesign&&!busy&&!jobLocked(characterDesign.name)&&characterRepository===settings.repository){
       const next={...settings.image_generation};
       const keys=Object.keys(next) as (keyof ImageGeneration)[];
       const changed=keys.filter(key=>characterDesign!.generation[key]!==next[key]).length;
@@ -331,7 +353,7 @@ app.addEventListener("click",async event=>{
   if(id){
     if(busy||selected)return;
     const p=projects().find(item=>item.path===id);if(!p)return;
-    if(p.evidence==="character_design.json"){
+    if(p.has_design||p.evidence==="character_design.json"){
       if(characterDirty&&characterRepository===settings.repository&&!window.confirm("Discard the unsaved character design?"))return;
       const repository=settings.repository;
       try{
@@ -361,12 +383,14 @@ app.addEventListener("input",event=>{
   else if(target.name==="positive_prompt")characterDesign.positive_prompt=target.value;
   else if(target.name==="negative_prompt")characterDesign.negative_prompt=target.value;
   else return;
-  characterDirty=true;
+  characterDirty=true;refreshJobPanels();
 });
 app.addEventListener("change",event=>{
   const target=event.target;
   if(target instanceof Element&&target.closest("[data-editor-root]"))return;
   if(target instanceof HTMLSelectElement){
+    if(target.id==="character-job-mode"){setJobMode(target.value);refreshJobPanels();return;}
+    if(target.id==="character-job-image"){setJobImage(target.value);void pollCurrentJobs();return;}
     if(target.id==="dependency-filter"){setDependencyFilter(target.value,render);return;}
     if(target.id==="dependency-scope"){setDependencyScope(target.value,render);return;}
   }
@@ -387,7 +411,7 @@ app.addEventListener("submit",async event=>{
   if(form.dataset.dependencyForm){event.preventDefault();await configureDependency(form,settings.repository,()=>{if(page==="Settings")render();});return;}
   if(form.dataset.hubForm){event.preventDefault();await handleHubForm(form,render);return;}
   if(form.id==="character-design-form"){
-    event.preventDefault();if(busy||!characterDesign||characterRepository!==settings.repository)return;
+    event.preventDefault();if(busy||!characterDesign||characterRepository!==settings.repository||(characterSaved&&jobLocked(characterDesign.name)))return;
     const design={...characterDesign,name:characterDesign.name.trim()};
     busy=true;error="";message="";render();
     try{
@@ -414,16 +438,53 @@ app.addEventListener("submit",async event=>{
   event.preventDefault();if(busy)return;
   const repository=(document.querySelector<HTMLInputElement>("#repository")?.value||"").trim();
   busy=true;error="";message="";render();
-  try{settings=await invoke<Settings>("save_settings",{settings:{...settings,repository,last_project:null}});}
+  try{settings=await invoke<Settings>("save_settings",{settings:{...settings,repository,last_project:null}});resetJobView();}
   catch(e){error=String(e);busy=false;render();return;}
   busy=false;await scan();
 });
 async function initializeWorkspace(managed=false){
   starting=true;busy=true;error="";message="Preparing local AI3D workspace…";render();
   try {
-    settings=await invoke<Settings>("initialize_workspace",{managed});
+    settings=await invoke<Settings>("initialize_workspace",{managed});resetJobView();
     starting=false;busy=false;void initializeHardware(()=>{if(page==="Settings")render();});await scan();
   } catch(e){starting=false;busy=false;message="";error=String(e);page="Settings";render();}
 }
+function refreshJobPanels(){
+  const jobs=document.querySelector<HTMLElement>("#jobs-panel");
+  if(jobs){jobs.innerHTML=jobsPanel();return;}
+  const panel=document.querySelector<HTMLElement>("#character-pipeline-panel");
+  if(!panel||!characterDesign||characterRepository!==settings.repository)return;
+  const name=characterDesign.name;
+  const log=panel.querySelector<HTMLDetailsElement>("[data-job-log]");
+  const wasOpen=log?.open||false,scroll=log?.querySelector("pre")?.scrollTop||0;
+  const content=pipelinePanel(name,characterSaved,characterDirty);
+  if(panel.dataset.rendered!==content){
+    panel.innerHTML=content;panel.dataset.rendered=content;
+    const next=panel.querySelector<HTMLDetailsElement>("[data-job-log]");
+    if(next){next.open=wasOpen;const pre=next.querySelector("pre");if(pre)pre.scrollTop=scroll;}
+  }
+  const locked=characterSaved&&jobLocked(name);
+  for(const field of document.querySelectorAll<HTMLTextAreaElement>("#character-design-form textarea"))field.readOnly=locked;
+  const save=document.querySelector<HTMLButtonElement>("#character-design-form button[type=submit]");
+  if(save)save.disabled=busy||locked;
+  const apply=document.querySelector<HTMLButtonElement>('[data-action="apply-generation-defaults"]');
+  if(apply)apply.disabled=busy||locked;
+  const options=document.querySelector<HTMLElement>("#character-image-options");
+  if(options){const html=previewOptions(name);if(options.dataset.rendered!==html){options.innerHTML=html;options.dataset.rendered=html;}}
+  const viewport=document.querySelector<HTMLElement>("#character-job-preview");
+  const image=currentPreview(name);
+  if(viewport&&viewport.dataset.frame!==(image||"")){
+    viewport.dataset.frame=image||"";
+    viewport.innerHTML=image&&/^data:image\/jpeg;base64,/.test(image)?'<img alt="Latest decoded character preview" src="'+escape(image)+'">':"Waiting for preview or completed image";
+  }
+}
+async function pollCurrentJobs(){
+  if(starting)return;
+  if(page==="Job manager"){await pollJobs(null,refreshJobPanels);return;}
+  if(page==="Characters"&&characterEditorOpen&&characterSaved&&characterDesign&&characterRepository===settings.repository){
+    await pollJobs(characterDesign.name,refreshJobPanels);
+  }
+}
 render();
 void initializeWorkspace();
+window.setInterval(()=>{void pollCurrentJobs();},1200);
