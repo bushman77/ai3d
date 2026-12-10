@@ -668,3 +668,15 @@ The implementation is shared by Windows and Linux and introduces a
 bundled Three.js dependency (no CDN at runtime). Verify on both native
 installed applications. Test switching between worlds and characters,
 back navigation, camera retention, and process cleanup.
+
+## UI-010B — Provider models in Model Hub
+
+Model Hub opens on Provider models and queries the same configured loopback
+servers as Settings / Inference providers. Reported model IDs can be
+registered for a user-declared reasoning, vision or embedding capability,
+then selected under Assignments. Re-registering an identical server endpoint,
+model ID and role reuses the existing entry. No Ollama blob path or file
+copy is required. The Pipeline models tab remains a separate inventory of
+image diffusion, VAE, encoder and 3D checkpoint files. A provider API listing
+is not evidence of a supported capability or successful inference. Actual
+inference routing remains pending; Windows and Linux GUI validation required.
