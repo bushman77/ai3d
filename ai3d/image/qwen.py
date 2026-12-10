@@ -60,12 +60,19 @@ def split_prompt(text: str) -> tuple[str, str]:
 
 # --------------------------------------------------------------------------
 # Multi-view: side/back views of the SAME character from the front image.
+# Match Blender turnaround convention: front camera at -Y, left at +X,
+# right at -X. Left profile faces screen-left; right faces screen-right.
+# Prompts express intent, not proof that a generated image obeys it.
 
 VIEW_PROMPTS = {
     "left": (
-        "Show this exact same character from the left side: rotate the camera 90 degrees "
-        "around the character so we see a full side profile. Keep the identical face, "
-        "hairstyle, outfit, colours, body proportions and the same arm pose."
+        "A strict 90-degree orthographic profile of this exact same character, viewed "
+        "from the character's anatomical LEFT side. The nose, chest, knees and toes "
+        "point toward the LEFT EDGE of the image; the back and heels point toward the "
+        "right edge. Show the left ear, left shoulder and outer left leg. The entire "
+        "body faces screen-left, not just the head. No front or three-quarter view; "
+        "do not mirror clothing details. Preserve the identical face, hairstyle, "
+        "outfit, colours, body proportions and arm pose."
     ),
     "back": (
         "Rear view of this exact same character, seen from directly behind. Her whole body "
@@ -76,9 +83,13 @@ VIEW_PROMPTS = {
         "and the same arm pose, arms mirrored as seen from behind."
     ),
     "right": (
-        "Show this exact same character from the right side: rotate the camera 90 degrees "
-        "the other way around the character so we see the opposite full side profile. Keep "
-        "the identical face, hairstyle, outfit, colours, body proportions and the same arm pose."
+        "A strict 90-degree orthographic profile of this exact same character, viewed "
+        "from the character's anatomical RIGHT side. The nose, chest, knees and toes "
+        "point toward the RIGHT EDGE of the image; the back and heels point toward the "
+        "left edge. Show the right ear, right shoulder and outer right leg. The entire "
+        "body faces screen-right, not just the head. No front or three-quarter view; "
+        "do not mirror clothing details. Preserve the identical face, hairstyle, "
+        "outfit, colours, body proportions and arm pose."
     ),
 }
 VIEW_SUFFIX = (
@@ -92,7 +103,8 @@ UPSCALE_PROMPT = (
     "Recreate this exact image at a higher resolution with crisp, sharp detail. Keep the "
     "identical character, pose, framing, proportions, colours, lighting and background. "
     "Sharpen the face, eyes, eyebrows, lips, hair strands, seams and the edges of the "
-    "fabric panels. Do not add, remove or move anything."
+    "fabric panels. Preserve the exact viewing angle and screen-facing direction of "
+    "the source. Never rotate or horizontally flip the character. Do not add, remove or move anything."
 )
 
 

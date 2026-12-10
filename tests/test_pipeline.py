@@ -194,6 +194,19 @@ class PromptSplitTests(unittest.TestCase):
 
 
 class BuilderTests(unittest.TestCase):
+    def test_side_view_prompts_have_explicit_opposite_screen_directions(self):
+        left, right = view_prompt("left"), view_prompt("right")
+        self.assertIn("anatomical LEFT side", left)
+        self.assertIn("point toward the LEFT EDGE", left)
+        self.assertIn("body faces screen-left", left)
+        self.assertIn("anatomical RIGHT side", right)
+        self.assertIn("point toward the RIGHT EDGE", right)
+        self.assertIn("body faces screen-right", right)
+        self.assertNotIn("body faces screen-right", left)
+        self.assertNotIn("body faces screen-left", right)
+        from ai3d.image.qwen import UPSCALE_PROMPT
+        self.assertIn("Never rotate or horizontally flip", UPSCALE_PROMPT)
+
     def test_qwen_edit_uses_reference_and_vision_encoder(self):
         cmd = build_qwen_edit_command(
             Path("/sd"), diffusion_model=Path("/m/edit.gguf"), llm=Path("/m/llm.gguf"),
