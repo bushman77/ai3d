@@ -34,10 +34,11 @@ let starting = true;
 type CharacterDesign={name:string;positive_prompt:string;negative_prompt:string;generation:ImageGeneration};
 let characterDesign:CharacterDesign|null=null;
 let characterRepository="",characterSaved=false,characterDirty=false,characterEditorOpen=false;
+let characterSettingsFeedback="",returnToCharacterSettings=false;
 function beginCharacter(){
   if(characterDirty&&characterRepository===settings.repository&& !window.confirm("Discard the unsaved character design?"))return;
   characterDesign={name:"",positive_prompt:"",negative_prompt:"",generation:{...settings.image_generation}};
-  characterRepository=settings.repository;characterSaved=false;characterDirty=false;characterEditorOpen=true;
+  characterRepository=settings.repository;characterSaved=false;characterDirty=false;characterEditorOpen=true;characterSettingsFeedback="";
   page="Characters";error="";message="";render();
 }
 function characterEditor(){
@@ -58,8 +59,9 @@ function characterEditor(){
         <h3>Generation settings snapshot</h3>
         <div class="character-generation-summary">
         ${[["Resolution",g.width+" × "+g.height],["Sampling steps",g.steps],["CFG scale",g.cfg_scale],["Seed",g.seed],["Preview mode",g.preview_mode],["Preview interval",g.preview_interval]].map(([k,v])=>`<div><small>${escape(k)}</small><strong>${escape(v)}</strong></div>`).join("")}
-        </div><button type="button" data-action="apply-generation-defaults">Use current generation defaults</button>
-        <p class="muted">Defaults are copied into the design so later changes do not silently alter it.</p>
+        </div><button type="button" data-action="apply-generation-defaults" ${busy?"disabled":""}>Apply saved generation settings</button>
+        <p class="character-settings-feedback" role="status">${escape(characterSettingsFeedback)}</p>
+        <p class="muted">Copies the saved settings above into this design without starting generation. Save the draft to persist any changes.</p>
       </section>
     </form>`;
 }
@@ -83,7 +85,7 @@ const webgl = (() => {
   } catch { return "WebGL2 unavailable"; }
 })();
 function leaveEditor(){unmountEditor?.();unmountEditor=null;selected=null;}
-function navigate(next: Page) { leaveEditor();characterEditorOpen=false;page = next; search = ""; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
+function navigate(next: Page) { leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
 const previewFailures=new Map<string,string>();
 function art(p:Project){
   const preview=previewCache.get(p.path),generated=preview?.startsWith("data:image/png;base64,");
@@ -186,7 +188,7 @@ function content() {
   if (page==="Characters"&&characterEditorOpen&&characterRepository===settings.repository) return characterEditor();
   if (page==="Home") return home();
   if (page==="Model Hub") return renderModelHub();
-  if (page==="Settings") return renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">Project renderers open in the central Studio workspace.</p></section>`,settings.performance,settings.image_generation);
+  if (page==="Settings") return (returnToCharacterSettings&&characterDesign&&characterRepository===settings.repository?'<div class="actions"><button data-action="return-character-settings">← Return to character design</button></div>':"")+renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">Project renderers open in the central Studio workspace.</p></section>`,settings.performance,settings.image_generation);
   if (page==="Job manager") return '<h1>Job manager</h1><section class="panel"><h2>Processing controller</h2><p>Not connected yet. Existing CLI pipelines continue to work independently. No jobs are simulated or started by Studio.</p></section>';
   const rows = projects().filter(p=>(page==="Projects"||page==="Asset library"||p.kind===page)
     && (!search||[p.name,p.detail,p.path].join(" ").toLowerCase().includes(search.toLowerCase())));
@@ -240,9 +242,29 @@ app.addEventListener("click",async event=>{
   if(target.dataset.action==="resume-character-design"){characterEditorOpen=true;render();return;}
   if(target.dataset.action==="close-character-design"){characterEditorOpen=false;render();return;}
   if(target.dataset.action==="apply-generation-defaults"){
-    if(characterDesign&&!busy){characterDesign.generation={...settings.image_generation};characterDirty=true;render();}return;
+    if(characterDesign&&!busy&&characterRepository===settings.repository){
+      const next={...settings.image_generation};
+      const keys=Object.keys(next) as (keyof ImageGeneration)[];
+      const changed=keys.filter(key=>characterDesign!.generation[key]!==next[key]).length;
+      if(changed){
+        characterDesign.generation=next;characterDirty=true;
+        characterSettingsFeedback="✓ Applied saved settings ("+changed+" changed). Save the draft to keep them.";
+      }else{
+        characterSettingsFeedback="✓ Already up to date — this design matches all saved generation settings.";
+      }
+      render();
+    }return;
   }
-  if(target.dataset.action==="image-generation-settings"){navigate("Settings");selectSettingsSection("Image generation",render,settings.repository);return;}
+  if(target.dataset.action==="image-generation-settings"){
+    const fromDesign=characterEditorOpen&&page==="Characters"&&characterRepository===settings.repository;
+    navigate("Settings");returnToCharacterSettings=fromDesign;
+    selectSettingsSection("Image generation",render,settings.repository);return;
+  }
+  if(target.dataset.action==="return-character-settings"){
+    if(!busy&&characterDesign&&characterRepository===settings.repository){
+      navigate("Characters");characterEditorOpen=true;characterSettingsFeedback="";render();
+    }return;
+  }
   if(target.dataset.action==="reset-image-generation"){
     if(busy)return;
     const form=target.closest("form");
@@ -291,7 +313,7 @@ app.addEventListener("click",async event=>{
       try{
         const draft=await invoke<CharacterDesign>("load_character_design",{repository,name:p.name});
         if(settings.repository!==repository)return;
-        characterDesign=draft;characterRepository=repository;characterSaved=true;characterDirty=false;characterEditorOpen=true;page="Characters";error="";message="";render();
+        characterDesign=draft;characterRepository=repository;characterSaved=true;characterDirty=false;characterEditorOpen=true;characterSettingsFeedback="";page="Characters";error="";message="";render();
       }catch(e){error=String(e);render();}
       return;
     }
@@ -346,7 +368,7 @@ app.addEventListener("submit",async event=>{
     busy=true;error="";message="";render();
     try{
       characterDesign=await invoke<CharacterDesign>("save_character_design",{repository:characterRepository,design,update:characterSaved});
-      characterSaved=true;characterDirty=false;busy=false;
+      characterSaved=true;characterDirty=false;characterSettingsFeedback="";busy=false;
       await scan();message="Character design saved.";render();
     }catch(e){error=String(e);busy=false;render();}
     return;

@@ -903,3 +903,8 @@ replaced when creating a draft. Draft cards reopen the saved design;
 reference and mesh artifacts take precedence once present. Unsaved changes
 can be resumed from Characters during the current session. Generation and
 live preview execution are not implemented by this milestone.
+
+The character editor explicitly reports whether applying saved generation
+settings changed the design or whether it already matches. A shortcut
+returns from generation settings to the current character without losing
+its prompt text. Applying settings does not start a job or persist a draft.
