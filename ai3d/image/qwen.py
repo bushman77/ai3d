@@ -5,9 +5,17 @@ Defaults use the AI3D-local dependency path; this may be a real directory or a s
 """
 
 from pathlib import Path
+import os
 
 DEFAULT_SD_CLI = Path(__file__).resolve().parents[2] / "stable-diffusion.cpp/build/bin/sd-cli"
 DEFAULT_MODEL_DIR = Path.home() / "models/Qwen-Image-2512"
+
+
+def scope_prefix(ram_limit, swap_limit):
+    if os.environ.get("AI3D_STUDIO_MANAGED_SCOPE") == "1":
+        return []
+    return ["systemd-run", "--user", "--scope", "-p", f"MemoryMax={ram_limit}",
+            "-p", f"MemorySwapMax={swap_limit}"]
 
 
 def build_qwen_command(
@@ -20,8 +28,7 @@ def build_qwen_command(
         raise ValueError("width, height and steps must be positive")
     sd_cli, model_dir = Path(sd_cli), Path(model_dir)
     return [
-        "systemd-run", "--user", "--scope", "-p", f"MemoryMax={ram_limit}",
-        "-p", f"MemorySwapMax={swap_limit}", str(sd_cli),
+        *scope_prefix(ram_limit, swap_limit), str(sd_cli),
         "--diffusion-model", str(model_dir / "qwen-image-2512-Q3_K_M.gguf"),
         "--llm", str(model_dir / "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf"),
         "--vae", str(model_dir / "qwen_image_vae.safetensors"),
@@ -112,8 +119,7 @@ def build_qwen_edit_command(
     if min(size, steps) <= 0:
         raise ValueError("size and steps must be positive")
     return [
-        "systemd-run", "--user", "--scope", "-p", f"MemoryMax={ram_limit}",
-        "-p", f"MemorySwapMax={swap_limit}", str(sd_cli),
+        *scope_prefix(ram_limit, swap_limit), str(sd_cli),
         "--diffusion-model", str(diffusion_model),
         "--llm", str(llm), "--llm_vision", str(llm_vision), "--vae", str(vae),
         "-r", str(reference),

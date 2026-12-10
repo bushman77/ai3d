@@ -124,9 +124,9 @@ class Plan:
         P = cfg["paths"]
         self.blender = shutil.which(P["blender"]) or P["blender"]
         self.hunyuan = repo_path(P["hunyuan"])
-        self.hy_python = self.hunyuan / ".venv/bin/python"
+        self.hy_python = repo_path(P["hunyuan_python"]) if P["hunyuan_python"] else self.hunyuan / ".venv/bin/python"
         self.kit = repo_path(P["aigamekit"])
-        self.paint_python = self.kit / "Paint3D/.venv/bin/python"
+        self.paint_python = repo_path(P["paint_python"]) if P["paint_python"] else self.kit / "Paint3D/.venv/bin/python"
         self.sd_cli = repo_path(P["sd_cli"])
         qdir = repo_path(P["qwen_model_dir"])
         edir = repo_path(P["qwen_edit_model_dir"])
@@ -267,7 +267,7 @@ def main(argv: list[str] | None = None, *, prog: str | None = None):
             R = cfg["reference"]
             reference = home / "01_reference.png"
             prompt = resolve(a.prompt_file)
-            positive, negative = split_prompt(prompt.read_text())
+            positive, negative = split_prompt(prompt.read_text(encoding="utf-8"))
             ref_seed = view_seeds_early.get("front", seed)
             cmd = build_qwen_command(plan.sd_cli, plan.qwen["diffusion_model"].parent,
                                      positive, reference, width=R["width"],

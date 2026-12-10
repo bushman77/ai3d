@@ -1,0 +1,141 @@
+"""Studio orchestration of the existing character pipeline, without GPU imports."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+from ai3d.studio_model_hub import read_registry
+from pipelines.image_to_3d import STAGES, main as generate
+
+CHECKPOINTS = {"reference", "views", "shape", "paint", "game", "rig", "report"}
+MODES = ("manual", "guided", "automatic")
+STATE = ".studio-job.json"
+
+def selected_stages(completed, mode):
+    if mode not in MODES or list(completed) != list(STAGES[:len(completed)]):
+        raise ValueError("Invalid generation mode or completed stage sequence")
+    remaining = list(STAGES[len(completed):])
+    if mode == "manual":
+        return remaining[:1]
+    if mode == "guided":
+        for i, stage in enumerate(remaining):
+            if stage in CHECKPOINTS:
+                return remaining[:i + 1]
+    return remaining
+
+def write_json(path, data):
+    fd, name = tempfile.mkstemp(prefix=".job-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump(data, out, indent=2)
+            out.write("\n")
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+def pipeline_args(root, design, runtimes):
+    g = design["generation"]
+    args = ["--name", design["name"], "--prompt-file",
+            str(root / "outputs" / design["name"] / "prompt.txt"), "--resume",
+            "--seed", str(g["seed"]), "--preview-mode", g["preview_mode"],
+            "--preview-interval", str(g["preview_interval"])]
+    def setting(key, value):
+        args.extend(["--set", key + "=" + json.dumps(value)])
+    for key in ("width", "height", "steps", "cfg_scale"):
+        setting("reference." + key, g[key])
+    for key, value in (("sd_cli", runtimes.get("sd")), ("blender", runtimes.get("blender")),
+                       ("hunyuan_python", runtimes.get("hunyuan")), ("paint_python", runtimes.get("paint"))):
+        if value:
+            setting("paths." + key, value)
+    for key, value in read_registry(root).get("pipeline_locations", {}).items():
+        mapping = {"image-diffusion": "reference.diffusion_model", "image-encoder": "reference.llm",
+                   "image-vae": "reference.vae", "edit-diffusion": "views.diffusion_model",
+                   "edit-projector": "views.llm_vision"}
+        if key in mapping:
+            setting(mapping[key], value)
+    return args
+
+def run_job(root, name, mode, unit, runtimes):
+    import fcntl
+    from ai3d.output import run_directory
+    home = run_directory(name, root / "outputs")
+    state_path = home / STATE
+    lock_path = root / "outputs" / ".studio" / "generation.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("Another Studio generation job owns this workspace")
+        design = json.loads((home / "character_design.json").read_text(encoding="utf-8"))
+        old = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+        completed = list(old.get("completed", []))
+        stages = selected_stages(completed, mode)
+        if not stages:
+            raise RuntimeError("All stages already completed")
+        if not old and any((home / file).exists() for file in
+                           ("01_reference.png", "03_shape.glb", "05_painted.glb", "06_game.glb", "07_rigged.glb")):
+            raise RuntimeError("Existing generated assets have no Studio checkpoint; use a new character design")
+        state = {"name": name, "mode": mode, "unit": unit, "completed": completed}
+        def update(phase, stage, message):
+            state.update(phase=phase, stage=stage, message=message, updated=int(time.time()))
+            write_json(state_path, state)
+        update("running", stages[0], "Preparing pipeline")
+        try:
+            args = pipeline_args(root, design, runtimes)
+            prompt = design["positive_prompt"].strip() + "\n\nNegative prompt:\n" + design["negative_prompt"].strip() + "\n"
+            prompt_path = home / "prompt.txt"
+            if not prompt_path.is_file() or prompt_path.read_text(encoding="utf-8") != prompt:
+                prompt_path.write_text(prompt, encoding="utf-8")
+            from pipelines.image_to_3d import arguments, settings, Plan
+            parsed = arguments(args)
+            plan = Plan(parsed, settings(parsed))
+            if any(stage in stages for stage in ("reference","views","texture-views")):
+                probe = subprocess.run([str(plan.sd_cli), "--help"], cwd=plan.sd_cli.parent,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                       text=True, errors="replace", timeout=20)
+                if "--diffusion-model" not in probe.stdout or "--backend" not in probe.stdout:
+                    raise RuntimeError("Configured sd-cli does not advertise required Qwen options")
+                if design["generation"]["preview_mode"] != "none" and not all(
+                    flag in probe.stdout for flag in ("--preview-path","--preview-interval","--preview")):
+                    args[args.index("--preview-mode")+1] = "none"
+                    print("WARNING: Installed sd-cli lacks preview options; final image only.", flush=True)
+            os.environ["AI3D_STUDIO_MANAGED_SCOPE"] = "1"
+            for stage in stages:
+                update("running", stage, "Executing " + stage)
+                os.environ["AI3D_STUDIO_PROTECTED_STAGES"] = ",".join(completed)
+                pattern = {"reference":"01_reference.preview.png","views":"01_view_*.preview.png",
+                           "texture-views":"01_hd_*.preview.png"}.get(stage)
+                if pattern:
+                    for path in home.glob(pattern):
+                        path.unlink(missing_ok=True)
+                print("[STUDIO STAGE] " + stage, flush=True)
+                generate([*args, "--stop-after", stage])
+                completed.append(stage)
+                update("running", stage, "Stage completed")
+            if len(completed) == len(STAGES):
+                update("completed", completed[-1], "All pipeline stages completed")
+            elif mode == "guided" and completed[-1] in CHECKPOINTS:
+                update("awaiting_review", completed[-1], "Review output, then approve and continue")
+            else:
+                update("paused", completed[-1], "Stage completed; ready for next stage")
+        except Exception as exc:
+            update("failed", state["stage"], str(exc))
+            raise
+        finally:
+            os.environ.pop("AI3D_STUDIO_PROTECTED_STAGES", None)
+            os.environ.pop("AI3D_STUDIO_MANAGED_SCOPE", None)
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--name", required=True)
+    parser.add_argument("--mode", choices=MODES, required=True)
+    parser.add_argument("--unit", required=True)
+    parser.add_argument("--runtimes", required=True)
+    a = parser.parse_args()
+    run_job(Path.cwd(), a.name, a.mode, a.unit, json.loads(a.runtimes))
+
+if __name__ == "__main__":
+    main()

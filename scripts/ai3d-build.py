@@ -102,7 +102,7 @@ def one_file(directory, suffix):
 # Only committed first-party text source and configuration are distributed.
 # No model weights, game files, third-party checkouts, personal configuration,
 # generated outputs, or even tracked binary fixtures enter the payload.
-PAYLOAD_ROOTS=("ai3d","pipelines","config","legacy","tools","scripts","gestures")
+PAYLOAD_ROOTS=("ai3d","pipelines","backends","config","legacy","tools","scripts","gestures")
 SOURCE_EXT={".py",".json",".toml",".yaml",".yml",".md",".txt",".sh",".ps1",
             ".cs",".csproj",".sln",".props",".targets",".js",".mjs",".cjs",
             ".ts",".html",".css",".glsl",".vert",".frag",".cfg",".ini"}
@@ -143,7 +143,7 @@ def stage_pipeline(sha, work, cargo):
             dest=payload/info.filename
             dest.parent.mkdir(parents=True,exist_ok=True)
             with z.open(info) as src,dest.open("xb") as out:shutil.copyfileobj(src,out)
-    for required in ("ai3d/cli.py","config/default.json","ai3d/studio_model_hub.py","ai3d/studio_runtime_releases.py"):
+    for required in ("ai3d/cli.py","config/default.json","ai3d/studio_model_hub.py","ai3d/studio_runtime_releases.py","ai3d/studio_character_job.py","backends/cutout.py","backends/hunyuan_shape.py"):
         if not (payload/required).is_file():raise RuntimeError("Missing pipeline source: "+required)
     # Model Hub's optional requirements file is distributed, not its environment.
     requirements=cargo.parent/"model-hub-requirements.txt"

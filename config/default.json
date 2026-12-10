@@ -8,7 +8,9 @@
     "sd_cli": "stable-diffusion.cpp/build/bin/sd-cli",
     "qwen_model_dir": "~/models/Qwen-Image-2512",
     "qwen_edit_model_dir": "~/models/Qwen-Image-Edit-2509",
-    "hunyuan_models": "models"
+    "hunyuan_models": "models",
+    "hunyuan_python": "",
+    "paint_python": ""
   },
   "reference": {
     "_about": "Only used with --prompt-file (text-to-image). With --image the file is copied unchanged.",
