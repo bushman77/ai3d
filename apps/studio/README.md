@@ -1,4 +1,10 @@
-# AI3D Studio — UI-001
+# AI3D Studio — development guide and milestone history
+
+[Back to AI3D](../../README.md)
+
+The sections below record the development milestones in order. Earlier descriptions of missing capabilities and pending installer work are historical; later milestones supersede them. For the current feature overview, installer instructions and limitations, start with the root README.
+
+## UI-001 — Initial desktop shell
 
 Local Tauri 2 desktop shell with a TypeScript/Vite interface. This branch
 inherits the character, architecture and EQEmulator pipelines without
@@ -280,11 +286,10 @@ On Windows use `python scripts/ai3d-build.py`. Direct subcommands are
   AppImage tools/FUSE support needed on the host.
 - Windows x64: request a native NSIS setup .exe from the Linux menu.
   Requires authenticated GitHub CLI (`gh auth login`), Git push access,
-  enabled Actions, and a clean studio_integration synchronized with origin.
+  enabled Actions, and a clean main synchronized with origin.
   Confirm BUILD to push a unique studio-build/windows/... request branch.
-  This branch points at the exact source commit; main is untouched.
-  GitHub's workflow_dispatch requires the workflow on the default branch,
-  so the build-request branch uses a push trigger for this development phase.
+  This branch points at the exact source commit; main is not modified by a build request.
+  The build-request branch uses a push trigger to keep the Windows build tied to the requested commit.
   Inspect the build with status, and download only a successful artifact
   for the same local HEAD. The request branch remains on GitHub.
 - Native Windows builds also work through the native menu command with
