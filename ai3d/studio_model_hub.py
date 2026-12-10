@@ -245,6 +245,12 @@ def register(root, req):
     else:
         raise ValueError("Unknown registration source")
     data = read_registry(root)
+    if source == "server":
+        existing = next((m for m in data["models"]
+                         if m.get("source") == "server" and m.get("endpoint") == record["endpoint"]
+                         and m.get("model") == record["model"] and m.get("role") == role), None)
+        if existing is not None:
+            return existing
     data["models"].append(record)
     save_registry(root, data)
     return record
