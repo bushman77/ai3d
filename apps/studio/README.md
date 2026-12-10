@@ -680,3 +680,23 @@ copy is required. The Pipeline models tab remains a separate inventory of
 image diffusion, VAE, encoder and 3D checkpoint files. A provider API listing
 is not evidence of a supported capability or successful inference. Actual
 inference routing remains pending; Windows and Linux GUI validation required.
+
+## UI-010C — Storage and model download destinations
+
+Windows physical disk inventory prefers Get-Disk BusType and retains a
+legacy CIM fallback. Mounted volume labels, filesystems and Windows logical
+disk provider evidence may identify possible cloud-backed or network volumes.
+Drive letters alone do not establish cloud backing; virtual capacity is not
+a guarantee of local storage availability.
+
+Model Hub / Discover allows an existing absolute Hugging Face cache
+subdirectory to be selected with a native folder picker or saved manually.
+The workspace registry remembers this preference. Use default resets it.
+Downloads pass the chosen cache_dir to the SDK and check the resolved
+filesystem immediately before transfer, including the resource-policy
+reserve. Custom-cache downloads request that the SDK disable Xet to avoid
+an independent Xet cache. SDK version behavior and native transfers require
+validation. Existing weights are not moved or deleted; choosing a different
+cache may download another copy. This does not reconfigure Ollama's storage.
+Cloud-backed destinations may report virtual free space; a local SSD is
+recommended. Space checks cannot reserve disk capacity against other processes.
