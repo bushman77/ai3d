@@ -18,6 +18,7 @@ function resourceSummary(j:Job|undefined){
 }
 export function jobFor(name:string){return snap.jobs.find(j=>j.name===name);}
 export function jobLocked(name:string){return !!jobFor(name)||pending;}
+export function jobLaunchAvailable(name:string){return loaded&&lastName===name&&snap.supported&&!snap.active&&!pending;}
 export function resetJobView(){snap=empty();epoch++;lastName="";targetName="";imageName="";notice="";loaded=false;mode="guided";}
 export function pipelinePanel(name:string,saved:boolean,dirty:boolean){
   const j=jobFor(name),running=j?.phase==="running",completed=j?.completed||[];

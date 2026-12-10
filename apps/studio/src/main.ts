@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
-import {pipelinePanel,jobsPanel,jobFor,jobLocked,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView} from "./characterJobs";
+import {pipelinePanel,jobsPanel,jobFor,jobLocked,jobLaunchAvailable,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView} from "./characterJobs";
 import {mountProjectEditor} from "./projectEditor";
 import { testCompute } from "./computeSettings";
 import { openInference, saveInference } from "./inferenceSettings";
@@ -330,11 +330,18 @@ async function characterLibraryAction(name:string,action:string){
       characterDesign=result.design;characterRepository=repository;characterSaved=true;characterDirty=false;
       characterEditorOpen=true;characterSettingsFeedback="";completionAttempted=null;characterFilter="all";search="";
       message="New character version created. The original is unchanged.";
-      busy=false;render();
+      // Wait for a fresh native snapshot before requesting a GPU job.
+      // Keep the form busy until its initial status is known.
+      render();
       await pollJobs(result.design.name,refreshJobPanels);
       if(stillHere()&&characterEditorOpen&&characterDesign===result.design){
-        setJobMode("automatic");
-        await runJob(result.design.name,refreshJobPanels);
+        if(jobLaunchAvailable(result.design.name)){
+          setJobMode("automatic");
+          busy=false;
+          await runJob(result.design.name,refreshJobPanels);
+        }else{
+          message="New version saved. Open its pipeline to start generation when the runtime is available.";
+        }
       }
     }else{throw Error("Regeneration did not return a new saved design.");}
   }catch(e){if(stillHere())error=String(e);}

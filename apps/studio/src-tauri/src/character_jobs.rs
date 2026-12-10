@@ -107,7 +107,7 @@ fn library_action(root:&Path,name:&str,action:&str)->Result<Value,String>{
         if s["phase"]=="running"{
             return Err("This character has a running or interrupted job record. Resolve it in Job Manager before changing the library.".into());
         }
-        if scope_active(s["unit"].as_str().unwrap_or("")){
+        if cfg!(target_os="linux")&&scope_active(s["unit"].as_str().unwrap_or("")){
             return Err("The character generation scope is still active.".into());
         }
     }

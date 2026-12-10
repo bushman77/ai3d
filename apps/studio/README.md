@@ -1000,3 +1000,6 @@ and use the same Linux workspace flock as the generation worker. Legacy
 characters without saved designs can be archived but not regenerated.
 Archived projects can be recovered manually by moving their contained
 character directory back into outputs under its original unused name.
+The regeneration version preserves the saved seed for reproducible
+comparisons. If the initial native job snapshot cannot be obtained or
+execution is unsupported, the new draft remains saved for manual launch.
