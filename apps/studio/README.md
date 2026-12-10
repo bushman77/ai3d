@@ -893,3 +893,13 @@ This is the configuration and CLI foundation only. Studio does not yet
 launch jobs, watch intermediate files, implement cancellation or verify
 backend preview support. Saved GUI settings will be passed to the future
 job runner; they do not silently change independent CLI execution.
+
+## UI-015B — New character design drafts
+
+Characters / Create New opens the two-prompt editor. Save draft creates a
+new output directory with character_design.json and snapshots the saved
+image generation preferences. Existing output directories are never
+replaced when creating a draft. Draft cards reopen the saved design;
+reference and mesh artifacts take precedence once present. Unsaved changes
+can be resumed from Characters during the current session. Generation and
+live preview execution are not implemented by this milestone.

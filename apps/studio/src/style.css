@@ -233,3 +233,16 @@ main.editor-main{padding:0;display:flex;flex-direction:column;overflow:hidden}
 /* Manual discovery: tint the card, not its text or controls. */
 .pipeline-discovery .model-not-installed{background:rgba(255,112,112,.14);border-color:rgba(255,137,137,.45)}
 .pipeline-discovery .model-install-status{display:block;color:#ffb9b9;font-weight:600;margin:6px 0}
+
+/* UI-015B: new character design workspace. */
+.character-design-form{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px;align-items:start}
+.character-design-fields,.character-preview-panel{display:grid;gap:14px;min-width:0}
+.character-design-fields label{display:grid;gap:7px;color:#c2ccda}
+.character-design-fields textarea{font:inherit;color:inherit;background:#151b24;border:1px solid #475469;border-radius:6px;padding:11px 12px;width:100%;min-width:0;resize:vertical;line-height:1.5}
+.character-design-fields textarea:focus-visible{outline:2px solid #a8caff;outline-offset:2px}
+.character-preview-panel h2,.character-preview-panel h3{margin:0}
+.character-preview-empty{display:grid;place-items:center;min-height:300px;background:#10151b;border:1px solid var(--line);border-radius:7px;color:var(--muted)}
+.character-generation-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.character-generation-summary div{display:grid;gap:4px;padding:9px;background:#151b24;border-radius:5px}
+.character-design-fields .actions{margin:0}
+@media(max-width:900px){.character-design-form{grid-template-columns:1fr}}

@@ -90,6 +90,91 @@ struct Settings {
     #[serde(default)]
     image_generation: ImageGeneration,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct CharacterDesign {
+    name: String,
+    positive_prompt: String,
+    negative_prompt: String,
+    generation: ImageGeneration,
+}
+const DESIGN_FILE: &str = "character_design.json";
+impl CharacterDesign {
+    fn validate(&self) -> Result<(), String> {
+        validate_character_name(&self.name)?;
+        if self.positive_prompt.trim().is_empty() || self.positive_prompt.len() > 32768 || self.negative_prompt.len() > 32768 {
+            return Err("Enter a positive prompt; each prompt must be at most 32 KiB in UTF-8.".into());
+        }
+        self.generation.validate()
+    }
+}
+fn validate_character_name(name: &str) -> Result<(), String> {
+    let lower = name.to_ascii_lowercase();
+    let reserved = ["architecture","unreal","eqemu","con","prn","aux","nul"];
+    let numbered_device = lower.len() == 4 &&
+        (lower.starts_with("com") || lower.starts_with("lpt")) &&
+        matches!(lower.as_bytes()[3], b'0'..=b'9');
+    if name.is_empty() || name.len() > 80 ||
+        !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') ||
+        reserved.contains(&lower.as_str()) || numbered_device {
+        return Err("Use a unique character name of 1–80 letters, numbers, hyphens or underscores; reserved names are not allowed.".into());
+    }
+    Ok(())
+}
+fn read_character_design(root: &Path, name: &str) -> Result<CharacterDesign, String> {
+    validate_character_name(name)?;
+    let out = root.join("outputs").canonicalize().map_err(|e| e.to_string())?;
+    let dir = out.join(name);
+    if dir.canonicalize().map_err(|e| e.to_string())? != dir {
+        return Err("Character draft must be a direct output directory, not a link.".into());
+    }
+    let file = dir.join(DESIGN_FILE);
+    let meta = fs::symlink_metadata(&file).map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > 256 * 1024 {
+        return Err("Invalid character design file.".into());
+    }
+    let bytes = fs::read(file).map_err(|e| e.to_string())?;
+    let design: CharacterDesign = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if design.name != name { return Err("Character design name does not match its directory.".into()); }
+    design.validate()?;
+    Ok(design)
+}
+fn write_character_design(root: &Path, design: &CharacterDesign, update: bool) -> Result<(), String> {
+    use std::io::Write;
+    design.validate()?;
+    let output = root.join("outputs");
+    fs::create_dir_all(&output).map_err(|e| e.to_string())?;
+    let output = output.canonicalize().map_err(|e| e.to_string())?;
+    let dir = output.join(&design.name);
+    if update {
+        read_character_design(root, &design.name)?;
+        if ["01_reference.png","06_game.glb","07_rigged.glb","03_shape.glb","05_painted.glb"].iter().any(|file| dir.join(file).exists()) {
+            return Err("This character already has generated assets; its draft cannot be overwritten here.".into());
+        }
+    } else {
+        fs::create_dir(&dir).map_err(|e| format!("Cannot create character '{}': {e}. Choose an unused name.", design.name))?;
+    }
+    let result = (|| -> Result<(), String> {
+        let mut tmp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
+        serde_json::to_writer_pretty(tmp.as_file_mut(), design).map_err(|e| e.to_string())?;
+        tmp.as_file_mut().write_all(b"\n").map_err(|e| e.to_string())?;
+        tmp.as_file().sync_all().map_err(|e| e.to_string())?;
+        if update { tmp.persist(dir.join(DESIGN_FILE)).map_err(|e| e.to_string())?; }
+        else { tmp.persist_noclobber(dir.join(DESIGN_FILE)).map_err(|e| e.to_string())?; }
+        Ok(())
+    })();
+    if result.is_err() && !update { let _ = fs::remove_dir(&dir); }
+    result
+}
+#[tauri::command]
+fn save_character_design(repository: String, design: CharacterDesign, update: bool) -> Result<CharacterDesign, String> {
+    let root = checked_root(&repository)?;
+    write_character_design(&root, &design, update)?;
+    Ok(design)
+}
+#[tauri::command]
+fn load_character_design(repository: String, name: String) -> Result<CharacterDesign, String> {
+    read_character_design(&checked_root(&repository)?, &name)
+}
 #[derive(Debug, Serialize)]
 struct Project {
     name: String,
@@ -219,7 +304,7 @@ fn discover(root: &Path) -> (Vec<Project>, Vec<String>) {
     let mut warnings = Vec::new();
     for path in folders(&out, &mut warnings) {
         for (file, detail) in [("07_rigged.glb", "Rigged character"), ("06_game.glb", "Game mesh"),
-            ("05_painted.glb", "Textured mesh"), ("03_shape.glb", "Generated shape"), ("01_reference.png", "Reference image")] {
+            ("05_painted.glb", "Textured mesh"), ("03_shape.glb", "Generated shape"), ("01_reference.png", "Reference image"), (DESIGN_FILE, "Character draft")] {
             if path.join(file).is_file() {
                 add_project(&mut projects, &path, "Characters", detail, file);
                 break;
@@ -374,7 +459,7 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![load_settings, save_settings, scan_workspace, model_hub, browse_model_weight, browse_model_cache, hardware::hardware_snapshot, hardware::hardware_cached, dependencies::dependencies_cached, dependencies::dependencies_snapshot, dependencies::configure_dependency, dependencies::install_python_package, dependencies::managed_install_plan, dependencies::install_managed_runtime, dependencies::runtime_releases, workspace::initialize_workspace, dependencies::browse_dependency, dependencies::browse_install_location, dependencies::save_install_location, inference::inference_snapshot, inference::inference_preference, inference::save_inference_preference, inference::model_capabilities_cached, inference::detect_model_capability, inference::test_provider_model, compute::compute_snapshot, project_view::project_thumbnail, project_view::choose_project_preview, project_view::open_world_viewer, project_view::stop_world_viewer, project_view::project_assets, project_view::read_project_asset, project_view::project_geometry])
+        .invoke_handler(tauri::generate_handler![load_settings, save_settings, save_character_design, load_character_design, scan_workspace, model_hub, browse_model_weight, browse_model_cache, hardware::hardware_snapshot, hardware::hardware_cached, dependencies::dependencies_cached, dependencies::dependencies_snapshot, dependencies::configure_dependency, dependencies::install_python_package, dependencies::managed_install_plan, dependencies::install_managed_runtime, dependencies::runtime_releases, workspace::initialize_workspace, dependencies::browse_dependency, dependencies::browse_install_location, dependencies::save_install_location, inference::inference_snapshot, inference::inference_preference, inference::save_inference_preference, inference::model_capabilities_cached, inference::detect_model_capability, inference::test_provider_model, compute::compute_snapshot, project_view::project_thumbnail, project_view::choose_project_preview, project_view::open_world_viewer, project_view::stop_world_viewer, project_view::project_assets, project_view::read_project_asset, project_view::project_geometry])
         .build(tauri::generate_context!())
         .expect("Unable to start AI3D Studio")
         .run(|_,event|{if matches!(event,tauri::RunEvent::Exit){project_view::stop_on_exit();}});
@@ -383,6 +468,29 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn character_design_create_reopen_and_protect_existing_outputs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut draft = CharacterDesign { name: "pilot_v1".into(), positive_prompt: "A pilot.".into(),
+            negative_prompt: "Extra limbs.".into(), generation: ImageGeneration::default() };
+        write_character_design(root, &draft, false).unwrap();
+        assert_eq!(read_character_design(root, "pilot_v1").unwrap().positive_prompt, "A pilot.");
+        assert!(write_character_design(root, &draft, false).is_err());
+        let (projects, _) = discover(root);
+        assert_eq!(projects[0].detail, "Character draft");
+        draft.positive_prompt = "A new pilot.".into();
+        write_character_design(root, &draft, true).unwrap();
+        assert_eq!(read_character_design(root, "pilot_v1").unwrap().positive_prompt, "A new pilot.");
+        fs::write(root.join("outputs/pilot_v1/01_reference.png"), "image").unwrap();
+        assert!(write_character_design(root, &draft, true).is_err());
+        let (projects, _) = discover(root);
+        assert_eq!(projects[0].detail, "Reference image");
+        for name in ["../pilot","architecture","CON","LPT1",""] {
+            draft.name=name.into();
+            assert!(write_character_design(root, &draft, false).is_err());
+        }
+    }
     #[test]
     fn image_generation_defaults_migrate_existing_settings() {
         let old:Settings=serde_json::from_str(r#"{"repository":"ai3d"}"#).unwrap();

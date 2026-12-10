@@ -31,6 +31,38 @@ let selected: Project | null = null;
 let search = "";
 let busy = false;
 let starting = true;
+type CharacterDesign={name:string;positive_prompt:string;negative_prompt:string;generation:ImageGeneration};
+let characterDesign:CharacterDesign|null=null;
+let characterRepository="",characterSaved=false,characterDirty=false,characterEditorOpen=false;
+function beginCharacter(){
+  if(characterDirty&&characterRepository===settings.repository&& !window.confirm("Discard the unsaved character design?"))return;
+  characterDesign={name:"",positive_prompt:"",negative_prompt:"",generation:{...settings.image_generation}};
+  characterRepository=settings.repository;characterSaved=false;characterDirty=false;characterEditorOpen=true;
+  page="Characters";error="";message="";render();
+}
+function characterEditor(){
+  if(!characterDesign)return "";
+  const d=characterDesign,g=d.generation;
+  const field=(name:string,label:string,value:string)=>`<label for="${name}">${label}<textarea id="${name}" name="${name}" maxlength="16000" ${name==="positive_prompt"?"required":""} rows="8">${escape(value)}</textarea></label>`;
+  return `<div class="section-head"><h1>${characterSaved?"Character design":"Create New Character"}</h1><button data-action="close-character-design">Back to Characters</button></div>
+    <p class="lead">Design a character from positive and negative prompts.</p>
+    <form id="character-design-form" class="character-design-form">
+      <section class="panel character-design-fields">
+        <label for="character-name">Character name<input id="character-name" name="name" required pattern="[A-Za-z0-9_-]+" maxlength="80" placeholder="e.g. pilot_v1" value="${escape(d.name)}" ${characterSaved?"readonly":""}></label>
+        ${field("positive_prompt","Positive prompt — describe the character",d.positive_prompt)}
+        ${field("negative_prompt","Negative prompt — what to avoid",d.negative_prompt)}
+        <div class="actions"><button type="submit" class="primary" ${busy?"disabled":""}>${characterSaved?"Save design":"Save draft"}</button><button type="button" data-action="image-generation-settings">Generation settings</button></div>
+        <p class="muted">Saved designs appear in Characters. Image generation and live preview execution are not connected yet.</p>
+      </section>
+      <section class="panel character-preview-panel"><h2>Reference preview</h2><div class="character-preview-empty">No reference generated</div>
+        <h3>Generation settings snapshot</h3>
+        <div class="character-generation-summary">
+        ${[["Resolution",g.width+" × "+g.height],["Sampling steps",g.steps],["CFG scale",g.cfg_scale],["Seed",g.seed],["Preview mode",g.preview_mode],["Preview interval",g.preview_interval]].map(([k,v])=>`<div><small>${escape(k)}</small><strong>${escape(v)}</strong></div>`).join("")}
+        </div><button type="button" data-action="apply-generation-defaults">Use current generation defaults</button>
+        <p class="muted">Defaults are copied into the design so later changes do not silently alter it.</p>
+      </section>
+    </form>`;
+}
 let unmountEditor:(()=>void)|null=null;
 const previewCache=new Map<string,string|null>();
 const previewPending=new Set<string>();
@@ -51,7 +83,7 @@ const webgl = (() => {
   } catch { return "WebGL2 unavailable"; }
 })();
 function leaveEditor(){unmountEditor?.();unmountEditor=null;selected=null;}
-function navigate(next: Page) { leaveEditor();page = next; search = ""; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
+function navigate(next: Page) { leaveEditor();characterEditorOpen=false;page = next; search = ""; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
 const previewFailures=new Map<string,string>();
 function art(p:Project){
   const preview=previewCache.get(p.path),generated=preview?.startsWith("data:image/png;base64,");
@@ -151,6 +183,7 @@ function home() {
 }
 function content() {
   if(selected)return `<section class="project-editor" data-editor-root="${escape(selected.path)}"></section>`;
+  if (page==="Characters"&&characterEditorOpen&&characterRepository===settings.repository) return characterEditor();
   if (page==="Home") return home();
   if (page==="Model Hub") return renderModelHub();
   if (page==="Settings") return renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">Project renderers open in the central Studio workspace.</p></section>`,settings.performance,settings.image_generation);
@@ -158,7 +191,7 @@ function content() {
   const rows = projects().filter(p=>(page==="Projects"||page==="Asset library"||p.kind===page)
     && (!search||[p.name,p.detail,p.path].join(" ").toLowerCase().includes(search.toLowerCase())));
   return `<h1>${escape(label(page))}</h1><p class="lead">${escape(descriptions[page]||"Browse all recognized local pipeline outputs.")}</p>
-    <div class="actions"><input id="search" aria-label="Filter projects" placeholder="Filter projects…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button>${page==="Characters"?'<button data-action="image-generation-settings">Generation settings</button>':""}</div>
+    <div class="actions"><input id="search" aria-label="Filter projects" placeholder="Filter projects…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button>${page==="Characters"?'<button class="primary" data-action="new-character">+ Create New</button><button data-action="image-generation-settings">Generation settings</button>'+ (characterDesign&&characterDirty&&characterRepository===settings.repository?'<button data-action="resume-character-design">Continue unsaved design</button>':""):""}</div>
     <p class="muted">${rows.length} matching output${rows.length===1?"":"s"}</p>${cards(rows)}`;
 }
 function render() {
@@ -203,6 +236,12 @@ app.addEventListener("click",async event=>{
   if(starting)return;
   if(target.dataset.action==="use-managed-workspace"){await initializeWorkspace(true);return;}
   if(target.dataset.action==="initialize-workspace"){await initializeWorkspace();return;}
+  if(target.dataset.action==="new-character"){if(!busy)beginCharacter();return;}
+  if(target.dataset.action==="resume-character-design"){characterEditorOpen=true;render();return;}
+  if(target.dataset.action==="close-character-design"){characterEditorOpen=false;render();return;}
+  if(target.dataset.action==="apply-generation-defaults"){
+    if(characterDesign&&!busy){characterDesign.generation={...settings.image_generation};characterDirty=true;render();}return;
+  }
   if(target.dataset.action==="image-generation-settings"){navigate("Settings");selectSettingsSection("Image generation",render,settings.repository);return;}
   if(target.dataset.action==="reset-image-generation"){
     if(busy)return;
@@ -246,7 +285,17 @@ app.addEventListener("click",async event=>{
   if(id){
     if(busy||selected)return;
     const p=projects().find(item=>item.path===id);if(!p)return;
-    selected=p;error="";message="";render();
+    if(p.evidence==="character_design.json"){
+      if(characterDirty&&characterRepository===settings.repository&&!window.confirm("Discard the unsaved character design?"))return;
+      const repository=settings.repository;
+      try{
+        const draft=await invoke<CharacterDesign>("load_character_design",{repository,name:p.name});
+        if(settings.repository!==repository)return;
+        characterDesign=draft;characterRepository=repository;characterSaved=true;characterDirty=false;characterEditorOpen=true;page="Characters";error="";message="";render();
+      }catch(e){error=String(e);render();}
+      return;
+    }
+    selected=p;characterEditorOpen=false;error="";message="";render();
     const repository=settings.repository;
     try{
       const saved=await invoke<Settings>("save_settings",{settings:{...settings,last_project:p.path}});
@@ -258,6 +307,15 @@ app.addEventListener("click",async event=>{
     case "close-editor":leaveEditor();render();break;
     case "scan":await scan();break;
   }
+});
+app.addEventListener("input",event=>{
+  const target=event.target;
+  if(!characterDesign||!(target instanceof HTMLInputElement||target instanceof HTMLTextAreaElement)||target.form?.id!=="character-design-form")return;
+  if(target.name==="name"&&!characterSaved)characterDesign.name=target.value;
+  else if(target.name==="positive_prompt")characterDesign.positive_prompt=target.value;
+  else if(target.name==="negative_prompt")characterDesign.negative_prompt=target.value;
+  else return;
+  characterDirty=true;
 });
 app.addEventListener("change",event=>{
   const target=event.target;
@@ -282,6 +340,17 @@ app.addEventListener("submit",async event=>{
   if(form.dataset.installLocation){event.preventDefault();await saveInstallLocation(form,settings.repository,()=>{if(page==="Settings")render();});return;}
   if(form.dataset.dependencyForm){event.preventDefault();await configureDependency(form,settings.repository,()=>{if(page==="Settings")render();});return;}
   if(form.dataset.hubForm){event.preventDefault();await handleHubForm(form,render);return;}
+  if(form.id==="character-design-form"){
+    event.preventDefault();if(busy||!characterDesign||characterRepository!==settings.repository)return;
+    const design={...characterDesign,name:characterDesign.name.trim()};
+    busy=true;error="";message="";render();
+    try{
+      characterDesign=await invoke<CharacterDesign>("save_character_design",{repository:characterRepository,design,update:characterSaved});
+      characterSaved=true;characterDirty=false;busy=false;
+      await scan();message="Character design saved.";render();
+    }catch(e){error=String(e);busy=false;render();}
+    return;
+  }
   if(form.id==="image-generation-form"){
     event.preventDefault();if(busy)return;
     const image_generation=parseImageGeneration(form);busy=true;error="";message="";

@@ -270,6 +270,7 @@ def download_windows():
 
 def tests():
     run(sys.executable,"-m","unittest","discover","-s","tests","-p","test_studio*.py","-v")
+    run(sys.executable,"-m","unittest","discover","-s","tests","-p","test_pipeline.py","-v")
     studio=ROOT/"apps/studio"
     npm=npm_command()
     # Keep local tests usable after frontend dependency changes.
