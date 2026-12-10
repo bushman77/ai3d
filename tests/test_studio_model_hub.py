@@ -7,6 +7,22 @@ from unittest.mock import patch
 from ai3d import studio_model_hub as hub
 
 class ModelHubTests(unittest.TestCase):
+    def test_provider_registration_deduplicates_without_local_weights(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            req = dict(action="register", source="server", name="qwen3:14b",
+                       model="qwen3:14b", endpoint="http://127.0.0.1:11434/v1",
+                       role="reasoning")
+            first = hub.dispatch(root, req)
+            second = hub.dispatch(root, req)
+            self.assertEqual(first["id"], second["id"])
+            self.assertEqual(len(hub.read_registry(root)["models"]), 1)
+            self.assertNotIn("path", first)
+            hub.dispatch(root, dict(action="assign", role="reasoning", id=first["id"]))
+            self.assertEqual(hub.inventory(root)["assignments"]["reasoning"], first["id"])
+            with self.assertRaises(ValueError):
+                hub.dispatch(root, dict(req, role="geometry"))
+
     def test_catalogue_does_not_modify_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
