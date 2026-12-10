@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
-import {pipelinePanel,jobsPanel,jobFor,jobLocked,jobLaunchAvailable,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView} from "./characterJobs";
+import {pipelinePanel,turnaroundReview,jobsPanel,jobFor,jobLocked,jobLaunchAvailable,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView} from "./characterJobs";
 import {mountProjectEditor} from "./projectEditor";
 import { testCompute } from "./computeSettings";
 import { openInference, saveInference } from "./inferenceSettings";
@@ -76,6 +76,7 @@ function characterEditor(){
         <p class="character-settings-feedback" role="status">${escape(characterSettingsFeedback)}</p>
         <p class="muted">Copies the saved settings above into this design without starting generation. Save the draft to persist any changes.</p>
       </section>
+      <div id="character-turnaround-review">${turnaroundReview(d.name)}</div>
       <div id="character-pipeline-panel">${pipelinePanel(d.name,characterSaved,characterDirty)}</div>
     </form>`;
 }
@@ -390,7 +391,22 @@ app.addEventListener("click",async event=>{
   }
   if(target.dataset.action==="resume-character-design"){characterEditorOpen=true;render();return;}
   if(target.dataset.action==="close-character-design"){characterEditorOpen=false;render();return;}
-  if(target.dataset.action==="run-character-job"){if(characterDesign&&characterSaved&&!characterDirty&&!busy)await runJob(characterDesign.name,refreshJobPanels);return;}
+  if(target.dataset.reviewImage&&characterDesign){
+    setJobImage(target.dataset.reviewImage);void pollCurrentJobs();return;
+  }
+  if(target.dataset.redoReviewView){
+    if(characterDesign&&characterSaved&&!characterDirty&&!busy&&jobFor(characterDesign.name)?.phase==="view_review"){
+      await runJob(characterDesign.name,refreshJobPanels,target.dataset.redoReviewView);
+    }
+    return;
+  }
+  if(target.dataset.action==="run-character-job"){
+    if(characterDesign&&characterSaved&&!characterDirty&&!busy){
+      const action=jobFor(characterDesign.name)?.phase==="view_review"?"approve":"continue";
+      await runJob(characterDesign.name,refreshJobPanels,action);
+    }
+    return;
+  }
   if(target.dataset.action==="cancel-character-job"){if(characterDesign)await cancelJob(characterDesign.name,refreshJobPanels);return;}
   if(target.dataset.cancelCharacterJob){await cancelJob(target.dataset.cancelCharacterJob,refreshJobPanels);return;}
   if(target.dataset.openCharacterJob){await openCharacter(target.dataset.openCharacterJob);return;}
@@ -568,6 +584,11 @@ function refreshJobPanels(){
       jobFor(name)?.phase==="completed"&&completionAttempted!==characterDesign){
     completionAttempted=characterDesign;
     void openCharacter(name,"completed");return;
+  }
+  const review=document.querySelector<HTMLElement>("#character-turnaround-review");
+  if(review){
+    const html=turnaroundReview(name);
+    if(review.dataset.rendered!==html){review.innerHTML=html;review.dataset.rendered=html;}
   }
   const log=panel.querySelector<HTMLDetailsElement>("[data-job-log]");
   const wasOpen=log?.open||false,scroll=log?.querySelector("pre")?.scrollTop||0;

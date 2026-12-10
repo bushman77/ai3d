@@ -54,6 +54,14 @@ def selected_stages(completed, mode):
                 return remaining[:i + 1]
     return remaining
 
+def validate_png(path):
+    with path.open("rb") as image:
+        if image.read(8) != b"\x89PNG\r\n\x1a\n":
+            raise RuntimeError("Invalid PNG output: " + path.name)
+        image.seek(-12, os.SEEK_END)
+        if image.read(12) != b"\x00\x00\x00\x00IEND\xaeB\x60\x82":
+            raise RuntimeError("Incomplete PNG output: " + path.name)
+
 def write_json(path, data):
     fd, name = tempfile.mkstemp(prefix=".job-", dir=path.parent)
     try:
@@ -109,6 +117,15 @@ def run_job(root, name, mode, unit, runtimes, performance, review_action="contin
         if not old and any((home / file).exists() for file in
                            ("01_reference.png", "03_shape.glb", "05_painted.glb", "06_game.glb", "07_rigged.glb")):
             raise RuntimeError("Existing generated assets have no Studio checkpoint; use a new character design")
+        # A positive UI approval is only valid when all required files still
+        # have complete PNG framing. Runner fingerprint checks guard reuse.
+        if review_action == "approve":
+            review_stage = completed[-1]
+            files = (["01_reference.png", "01_view_left.png", "01_view_back.png", "01_view_right.png"]
+                     if review_stage == "views" else
+                     ["01_hd_front.png", "01_hd_left.png", "01_hd_back.png", "01_hd_right.png"])
+            for filename in files:
+                validate_png(home / filename)
         state = {"name": name, "mode": mode, "unit": unit, "completed": completed, "review_approved": approvals}
         def update(phase, stage, message):
             state.update(phase=phase, stage=stage, message=message, updated=int(time.time()))
@@ -158,12 +175,7 @@ def run_job(root, name, mode, unit, runtimes, performance, review_action="contin
                             "views": ["01_view_left.png", "01_view_back.png", "01_view_right.png"],
                             "texture-views": ["01_hd_front.png", "01_hd_left.png", "01_hd_back.png", "01_hd_right.png"]}
                 for filename in expected.get(stage, []):
-                    with (home / filename).open("rb") as image:
-                        if image.read(8) != b"\x89PNG\r\n\x1a\n":
-                            raise RuntimeError("Invalid PNG output: " + filename)
-                        image.seek(-12, os.SEEK_END)
-                        if image.read(12) != b"\x00\x00\x00\x00IEND\xaeB\x60\x82":
-                            raise RuntimeError("Incomplete PNG output: " + filename)
+                    validate_png(home / filename)
                 completed.append(stage)
                 budget["scope_usage"] = scope_usage()
                 update("running", stage, "Stage completed")

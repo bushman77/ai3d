@@ -1003,3 +1003,18 @@ character directory back into outputs under its original unused name.
 The regeneration version preserves the saved seed for reproducible
 comparisons. If the initial native job snapshot cannot be obtained or
 execution is unsupported, the new draft remains saved for manual launch.
+
+## Mandatory turnaround review
+
+All Studio execution modes stop after the four initial views, before
+cutout and reconstruction, and again after the four HD views, before
+game-mesh texture projection. Inspect final decoded images side by side.
+Check that anatomical sides, head/body orientation, identity, clothing
+and pose agree. Regenerate a rejected initial side/rear view or any HD
+view with a new per-view seed. The other images are reused through
+existing stage fingerprints. The initial front is the shared reference;
+to replace it, generate a fresh version rather than invalidating the
+other views silently. Approve all four views to continue. Completed
+earlier checkpoints stay protected; finished characters are not modified.
+This is a human quality gate, not a trained automatic orientation detector.
+Direct CLI execution remains unchanged unless a redo flag is specified.

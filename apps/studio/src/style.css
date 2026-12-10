@@ -272,3 +272,13 @@ main.editor-main{padding:0;display:flex;flex-direction:column;overflow:hidden}
 .character-card-menu>button:hover:not(:disabled),.character-card-menu>button:focus-visible{background:#354456}
 .character-card-menu .character-card-delete{color:#ff9c9c}
 .character-card-menu>button:disabled{opacity:.45}
+#character-turnaround-review{grid-column:1/-1}
+#character-turnaround-review:empty{display:none}
+.turnaround-review{border-color:#899dbe}
+.turnaround-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.turnaround-card{display:flex;flex-direction:column;gap:8px;min-width:0;background:#141c25;padding:10px;border-radius:6px}
+.turnaround-image{display:block;padding:0;width:100%;height:auto;min-height:0;background:#0e151e;border:0;overflow:hidden;aspect-ratio:2/3}
+.turnaround-image img{width:100%;height:100%;object-fit:contain;display:block}
+.turnaround-missing{display:grid;place-items:center;aspect-ratio:2/3;background:#0e151e;color:#9aabba}
+.turnaround-card>small{font-size:11px;color:#a8b6c5}
+@media(max-width:950px){.turnaround-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

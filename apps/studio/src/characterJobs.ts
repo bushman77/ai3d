@@ -3,8 +3,10 @@ export const stages=["reference","views","cutout","shape","paint-mesh","paint","
 const labels=["Reference","Multiview","Background removal","Shape","Paint mesh","Texture","HD texture views","Game mesh","Rigging","Quality report"];
 type Resources={engine:string;ram_bytes:number;swap_bytes:number;gpu?:string;vram_bytes?:number;free_vram_measured?:boolean;available_ram_bytes:number;reserve_bytes:number;disk_swap_free_bytes:number;zram_free_bytes:number;scope_usage?:Record<string,number>};
 type Job={name:string;mode:string;phase:string;stage:string;completed:string[];message:string;resources?:Resources;live_usage?:Record<string,number>};
-type Snapshot={jobs:Job[];active:string|null;owned:string|null;preview:string|null;images:string[];log:string;supported:boolean};
-const empty=():Snapshot=>({jobs:[],active:null,owned:null,preview:null,images:[],log:"",supported:true});
+type ReviewFrame={file:string;image:string|null};
+type Review={key:string;stage:string;frames:ReviewFrame[]|null};
+type Snapshot={jobs:Job[];active:string|null;owned:string|null;preview:string|null;images:string[];review:Review|null;log:string;supported:boolean};
+const empty=():Snapshot=>({jobs:[],active:null,owned:null,preview:null,images:[],review:null,log:"",supported:true});
 let snap=empty(),mode="guided",lastName="",targetName="",imageName="",pending=false,polling=false,epoch=0,notice="",loaded=false;
 const esc=(v:unknown)=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
 const gib=(v:number)=> (v/1073741824).toFixed(2)+" GiB";
@@ -20,16 +22,34 @@ export function jobFor(name:string){return snap.jobs.find(j=>j.name===name);}
 export function jobLocked(name:string){return !!jobFor(name)||pending;}
 export function jobLaunchAvailable(name:string){return loaded&&lastName===name&&snap.supported&&!snap.active&&!pending;}
 export function resetJobView(){snap=empty();epoch++;lastName="";targetName="";imageName="";notice="";loaded=false;mode="guided";}
+export function turnaroundReview(name:string){
+  const j=jobFor(name),r=lastName===name?snap.review:null;
+  if(j?.phase!=="view_review")return "";
+  const hd=j.stage==="texture-views";
+  const frames=r?.frames||[];
+  const disabled=pending||!!snap.active||!snap.supported;
+  const names=["front","left","back","right"];
+  return '<section class="panel turnaround-review"><h2>'+ (hd?"HD texture turnaround review":"Character turnaround review")+'</h2>'+
+    '<p>Generation is paused. Check that the same character, clothing and pose appear in every image. The front must face forward; left must face screen-left; back must show the back of the head and heels; right must face screen-right. Head and body must agree.</p>'+
+    '<div class="turnaround-grid">'+names.map((angle,i)=>{
+      const file=hd?"01_hd_"+angle+".png":angle==="front"?"01_reference.png":"01_view_"+angle+".png";
+      const frame=frames.find(f=>f.file===file)?.image;
+      return '<div class="turnaround-card"><strong>'+["Front","Left profile","Rear","Right profile"][i]+'</strong>'+
+        (frame&&/^data:image\/jpeg;base64,/.test(frame)?'<button type="button" class="turnaround-image" data-review-image="'+file+'" title="Inspect full preview"><img alt="'+angle+' character view" src="'+esc(frame)+'"></button>':'<div class="turnaround-missing">Preview unavailable</div>')+
+        (hd||angle!=="front"?'<button type="button" data-redo-review-view="'+angle+'" '+(disabled?"disabled":"")+'>Regenerate '+angle+'</button>':'<small>Reference retained; use a new character version if the reference itself is wrong.</small>')+'</div>';
+    }).join("")+'</div><p class="muted">Only the rejected view is regenerated with a fresh seed. Check the complete set again before approval.</p></section>';
+}
 export function pipelinePanel(name:string,saved:boolean,dirty:boolean){
   const j=jobFor(name),running=j?.phase==="running",completed=j?.completed||[];
-  const next=stages[completed.length];
-  const button=j?.phase==="awaiting_review"?"Approve & continue":j?.phase==="failed"||j?.phase==="cancelled"||j?.phase==="interrupted"||j?.phase==="resource_blocked"?"Resume":mode==="automatic"?"Run entire remaining pipeline":mode==="manual"?"Run "+(next?labels[completed.length]:"stage"):next==="reference"?"Generate reference":"Continue to review";
+  const next=stages[completed.length],reviewing=j?.phase==="view_review";
+  const reviewReady=lastName===name&&snap.review?.frames?.length===4&&snap.review.frames.every(f=>!!f.image);
+  const button=reviewing?"Approve all four views & continue":j?.phase==="awaiting_review"?"Approve & continue":j?.phase==="failed"||j?.phase==="cancelled"||j?.phase==="interrupted"||j?.phase==="resource_blocked"?"Resume":mode==="automatic"?"Run entire remaining pipeline":mode==="manual"?"Run "+(next?labels[completed.length]:"stage"):next==="reference"?"Generate reference":"Continue to review";
   return '<section class="panel character-job"><h2>Character pipeline</h2><label>Execution mode <select id="character-job-mode" '+(running||pending?'disabled':'')+'>'+
-    [["manual","Manual — one stage"],["guided","Guided — review checkpoints"],["automatic","Automatic — all remaining stages"]].map(([v,l])=>'<option value="'+v+'" '+(mode===v?'selected':'')+'>'+l+'</option>').join("")+'</select></label>'+
-    '<div class="character-stage-list">'+stages.map((stage,i)=>'<div><span>'+String(i+1).padStart(2,"0")+' · '+labels[i]+'</span><small>'+ (completed.includes(stage)?"Completed":running&&j?.stage===stage?"Running":j?.phase==="failed"&&j.stage===stage?"Failed":j?.phase==="resource_blocked"&&j.stage===stage?"Resource blocked":"Pending")+'</small></div>').join("")+'</div>'+
+    [["manual","Manual — one stage"],["guided","Guided — review checkpoints"],["automatic","Automatic — pause for turnaround reviews"]].map(([v,l])=>'<option value="'+v+'" '+(mode===v?'selected':'')+'>'+l+'</option>').join("")+'</select></label>'+
+    '<div class="character-stage-list">'+stages.map((stage,i)=>'<div><span>'+String(i+1).padStart(2,"0")+' · '+labels[i]+'</span><small>'+ (reviewing&&j?.stage===stage?"Review required":completed.includes(stage)?"Completed":running&&j?.stage===stage?"Running":j?.phase==="failed"&&j.stage===stage?"Failed":j?.phase==="resource_blocked"&&j.stage===stage?"Resource blocked":"Pending")+'</small></div>').join("")+'</div>'+
     '<p role="status">'+esc(j?j.phase+" · "+j.message:!saved?"Save your design before generating.":dirty?"Save your changes before generating.":loaded?"Ready to generate.":"Checking generation status…")+'</p>'+
     resourceSummary(j)+
-    '<div class="actions"><button type="button" class="primary" data-action="run-character-job" '+(!saved||dirty||pending||!loaded||lastName!==name||!!snap.active||!next||!snap.supported||running?'disabled':'')+'>'+esc(button)+'</button>'+
+    '<div class="actions"><button type="button" class="primary" data-action="run-character-job" '+(!saved||dirty||pending||!loaded||lastName!==name||!!snap.active||!next||!snap.supported||running||(reviewing&&!reviewReady)?'disabled':'')+'>'+esc(button)+'</button>'+
     (running?'<button type="button" data-action="cancel-character-job" '+(pending||snap.owned!==name?'disabled':'')+'>Cancel</button>':'')+
     (completed.length?'<button type="button" data-action="inspect-character-assets">'+(j?.phase==="completed"?"Open 3D scene":"Inspect generated assets")+'</button>':'')+'</div>'+
     (!snap.supported?'<p class="muted">Windows execution is not enabled yet.</p>':'')+
@@ -54,8 +74,11 @@ export async function pollJobs(name:string|null,redraw:()=>void){
   if(pending||polling)return;
   polling=true;const id=++epoch;
   try{
-    const result=await invoke<Snapshot>("character_jobs_snapshot",{name,imageName:imageName||null});
+    const result=await invoke<Snapshot>("character_jobs_snapshot",{name,imageName:imageName||null,reviewKey:requested===lastName?snap.review?.key||null:null});
     if(id!==epoch)return;
+    if(result.review&&!result.review.frames&&snap.review?.key===result.review.key){
+      result.review.frames=snap.review.frames;
+    }
     if(requested!==lastName){snap=result;lastName=requested;mode=(name?jobFor(name)?.mode:null)||"guided";}
     else snap={...result,preview:result.preview||(result.jobs.find(j=>j.name===name)?.phase==="running"?snap.preview:null)};
     loaded=true;redraw();
@@ -63,10 +86,10 @@ export async function pollJobs(name:string|null,redraw:()=>void){
   finally{polling=false;}
 }
 export function currentPreview(name:string){return lastName===name?snap.preview:null;}
-export async function runJob(name:string,redraw:()=>void){
+export async function runJob(name:string,redraw:()=>void,reviewAction="continue"){
   if(pending)return;
   pending=true;notice="Starting generation…";epoch++;redraw();
-  try{await invoke("start_character_job",{name,mode});notice="Worker launched.";}
+  try{await invoke("start_character_job",{name,mode,reviewAction});notice="Worker launched.";}
   catch(e){notice=String(e);}
   finally{pending=false;await pollJobs(name,redraw);}
 }
