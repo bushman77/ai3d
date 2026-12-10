@@ -52,8 +52,23 @@ jobs:
           mkdir -p "$HOME/bin"
           cat > "$HOME/bin/blender" <<'EOF'
           #!/bin/bash
-          while [[ $# -gt 0 ]]; do case "$1" in --python) S="$2"; shift 2;; --) shift; break;; *) shift;; esac; done
-          python "$S" -- "$@"
+          set -euo pipefail
+          script=""
+          expr=""
+          mode=""
+          while [[ $# -gt 0 ]]; do
+            case "$1" in
+              --python) script="$2"; mode=script; shift 2;;
+              --python-expr) expr="$2"; mode=expr; shift 2;;
+              --) shift; break;;
+              *) shift;;
+            esac
+          done
+          case "$mode" in
+            script) exec python "$script" -- "$@";;
+            expr) exec python -c "$expr";;
+            *) echo "Missing Blender Python script or expression" >&2; exit 2;;
+          esac
           EOF
           chmod +x "$HOME/bin/blender"
       - name: Blender stage tests
