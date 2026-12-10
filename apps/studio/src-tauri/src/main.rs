@@ -248,6 +248,16 @@ async fn scan_workspace(repository: String) -> Result<Inventory, String> {
 // Serialize registry changes and downloads; never expose an arbitrary command runner.
 static MODEL_HUB_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[tauri::command]
+async fn browse_model_cache(app:tauri::AppHandle)->Result<Option<String>,String>{
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move||{
+        let Some(folder)=app.dialog().file().set_title("Choose Hugging Face model cache directory").blocking_pick_folder() else{return Ok(None);};
+        let path=folder.into_path().map_err(|e|e.to_string())?;
+        if !path.is_absolute()||!path.is_dir(){return Err("Choose an existing absolute directory.".into());}
+        Ok(Some(display_path(&path)))
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
 async fn browse_model_weight(app:tauri::AppHandle,suffix:String)->Result<Option<String>,String>{
     use tauri_plugin_dialog::DialogExt;
     let extension=match suffix.as_str(){".gguf"=>"gguf",".safetensors"=>"safetensors",_=>return Err("Unsupported model file type".into())};
@@ -308,7 +318,7 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![load_settings, save_settings, scan_workspace, model_hub, browse_model_weight, hardware::hardware_snapshot, hardware::hardware_cached, dependencies::dependencies_cached, dependencies::dependencies_snapshot, dependencies::configure_dependency, dependencies::install_python_package, dependencies::runtime_releases, workspace::initialize_workspace, dependencies::browse_dependency, dependencies::browse_install_location, dependencies::save_install_location, inference::inference_snapshot, inference::inference_preference, inference::save_inference_preference, compute::compute_snapshot, project_view::project_thumbnail, project_view::choose_project_preview, project_view::open_world_viewer, project_view::stop_world_viewer, project_view::project_assets, project_view::read_project_asset, project_view::project_geometry])
+        .invoke_handler(tauri::generate_handler![load_settings, save_settings, scan_workspace, model_hub, browse_model_weight, browse_model_cache, hardware::hardware_snapshot, hardware::hardware_cached, dependencies::dependencies_cached, dependencies::dependencies_snapshot, dependencies::configure_dependency, dependencies::install_python_package, dependencies::runtime_releases, workspace::initialize_workspace, dependencies::browse_dependency, dependencies::browse_install_location, dependencies::save_install_location, inference::inference_snapshot, inference::inference_preference, inference::save_inference_preference, compute::compute_snapshot, project_view::project_thumbnail, project_view::choose_project_preview, project_view::open_world_viewer, project_view::stop_world_viewer, project_view::project_assets, project_view::read_project_asset, project_view::project_geometry])
         .build(tauri::generate_context!())
         .expect("Unable to start AI3D Studio")
         .run(|_,event|{if matches!(event,tauri::RunEvent::Exit){project_view::stop_on_exit();}});
