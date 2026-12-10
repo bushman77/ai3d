@@ -143,7 +143,7 @@ def stage_pipeline(sha, work, cargo):
             dest=payload/info.filename
             dest.parent.mkdir(parents=True,exist_ok=True)
             with z.open(info) as src,dest.open("xb") as out:shutil.copyfileobj(src,out)
-    for required in ("ai3d/cli.py","config/default.json","ai3d/studio_model_hub.py","ai3d/studio_runtime_releases.py","ai3d/studio_character_job.py","backends/cutout.py","backends/hunyuan_shape.py"):
+    for required in ("ai3d/cli.py","config/default.json","ai3d/studio_model_hub.py","ai3d/studio_runtime_releases.py","ai3d/studio_character_job.py","ai3d/studio_resources.py","backends/cutout.py","backends/hunyuan_shape.py"):
         if not (payload/required).is_file():raise RuntimeError("Missing pipeline source: "+required)
     # Model Hub's optional requirements file is distributed, not its environment.
     requirements=cargo.parent/"model-hub-requirements.txt"

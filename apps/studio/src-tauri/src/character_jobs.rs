@@ -41,7 +41,13 @@ fn reap(slot:&mut Option<Active>){
     }
     if !owns||s["phase"]=="running"{
         s["unit"]=json!(a.unit);s["mode"]=json!(a.mode);
-        s["phase"]=json!("failed");s["message"]=json!(format!("Worker exited ({status}); inspect job log."));s["updated"]=json!(now());
+        let result=Command::new("systemctl").args(["--user","show",a.unit.as_str(),"--property=Result","--value"]).output().ok()
+            .filter(|o|o.status.success()).map(|o|String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
+        let journal=Command::new("journalctl").args(["--user","-u",a.unit.as_str(),"-n","20","--no-pager","-o","cat"]).output().ok()
+            .filter(|o|o.status.success()).map(|o|String::from_utf8_lossy(&o.stdout).to_ascii_lowercase()).unwrap_or_default();
+        let oom=result=="oom-kill"||journal.contains("oom-kill")||journal.contains("oom killer");
+        s["phase"]=json!("failed");s["message"]=json!(if oom{"Systemd reported an out-of-memory kill. Review the stage memory limits and available resources before resuming.".to_owned()}else{format!("Worker exited ({status}); inspect job log.")});s["updated"]=json!(now());
+        if oom{s["failure_kind"]=json!("oom");}
         let _=write_state(&dir,&s);
     }
     *slot=None;
@@ -82,9 +88,21 @@ pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String)->
         let unit=format!("ai3d-character-{}-{nanos}.scope",std::process::id());
         let log=fs::OpenOptions::new().create(true).append(true).open(dir.join(LOG)).map_err(|e|e.to_string())?;
         let err=log.try_clone().map_err(|e|e.to_string())?;
-        let memory=format!("MemoryMax={}",(settings.performance.ram_budget_gib.unwrap_or(10.0)*1073741824.0) as u64);
-        let child=Command::new("systemd-run").args(["--user","--scope","--unit",unit.as_str(),"-p",memory.as_str(),"-p","MemorySwapMax=1G"])
-            .arg(python).args(["-u","-X","utf8","-m","ai3d.studio_character_job","--name",name.as_str(),"--mode",mode.as_str(),"--unit",unit.as_str(),"--runtimes",runtime_json.as_str()])
+        // A small bootstrap scope contains only the lightweight Python controller.
+        // The shared governor refreshes actual availability and sets per-stage caps
+        // before any model is loaded. Do not use a stale inventory for startup.
+        let mut memory_info=sysinfo::System::new();memory_info.refresh_memory();
+        let total=memory_info.total_memory();
+        let available=memory_info.available_memory().min(total);
+        let reserve=(settings.performance.system_ram_reserve_gib*1073741824.0) as u64;
+        let envelope=if settings.performance.hardware_clamp{available.saturating_sub(reserve)}else{total};
+        let requested=settings.performance.ram_budget_gib.map(|v|(v*1073741824.0) as u64).unwrap_or(total);
+        let bootstrap=envelope.min(requested).min(2*1073741824);
+        if bootstrap<1073741824{return Err("Insufficient available RAM for the generation controller; free memory or adjust Performance.".into());}
+        let memory=format!("MemoryMax={bootstrap}");
+        let performance_json=serde_json::to_string(&settings.performance).map_err(|e|e.to_string())?;
+        let child=Command::new("systemd-run").args(["--user","--scope","--unit",unit.as_str(),"-p",memory.as_str(),"-p","MemorySwapMax=0"])
+            .arg(python).args(["-u","-X","utf8","-m","ai3d.studio_character_job","--name",name.as_str(),"--mode",mode.as_str(),"--unit",unit.as_str(),"--runtimes",runtime_json.as_str(),"--performance",performance_json.as_str()])
             .current_dir(&root).stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(err))
             .spawn().map_err(|e|format!("Cannot launch managed Linux generation scope: {e}"))?;
         *slot=Some(Active{child,root,name,unit,mode});Ok(())

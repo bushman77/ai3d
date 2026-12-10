@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 from ai3d.studio_model_hub import read_registry
+from ai3d.studio_resources import apply_stage_limits, ResourceBlocked, scope_usage
 from pipelines.image_to_3d import STAGES, main as generate
 
 CHECKPOINTS = {"reference", "views", "shape", "paint", "game", "rig", "report"}
@@ -57,7 +58,7 @@ def pipeline_args(root, design, runtimes):
             setting(mapping[key], value)
     return args
 
-def run_job(root, name, mode, unit, runtimes):
+def run_job(root, name, mode, unit, runtimes, performance):
     import fcntl
     from ai3d.output import run_directory
     home = run_directory(name, root / "outputs")
@@ -106,6 +107,10 @@ def run_job(root, name, mode, unit, runtimes):
                     print("WARNING: Installed sd-cli lacks preview options; final image only.", flush=True)
             os.environ["AI3D_STUDIO_MANAGED_SCOPE"] = "1"
             for stage in stages:
+                update("running", stage, "Checking live resources for " + stage)
+                budget = apply_stage_limits(unit, stage, performance)
+                state["resources"] = budget
+                print("[STUDIO RESOURCES] " + json.dumps(budget), flush=True)
                 update("running", stage, "Executing " + stage)
                 os.environ["AI3D_STUDIO_PROTECTED_STAGES"] = ",".join(completed)
                 pattern = {"reference":"01_reference.preview.png","views":"01_view_*.preview.png",
@@ -128,6 +133,7 @@ def run_job(root, name, mode, unit, runtimes):
                         if image.read(12) != b"\x00\x00\x00\x00IEND\xaeB\x60\x82":
                             raise RuntimeError("Incomplete PNG output: " + filename)
                 completed.append(stage)
+                budget["scope_usage"] = scope_usage()
                 update("running", stage, "Stage completed")
             if len(completed) == len(STAGES):
                 update("completed", completed[-1], "All pipeline stages completed")
@@ -135,6 +141,9 @@ def run_job(root, name, mode, unit, runtimes):
                 update("awaiting_review", completed[-1], "Review output, then approve and continue")
             else:
                 update("paused", completed[-1], "Stage completed; ready for next stage")
+        except ResourceBlocked as exc:
+            update("resource_blocked", state["stage"], str(exc))
+            print("[STUDIO RESOURCE BLOCK] " + str(exc), flush=True)
         except Exception as exc:
             update("failed", state["stage"], str(exc))
             raise
@@ -148,8 +157,9 @@ def main():
     parser.add_argument("--mode", choices=MODES, required=True)
     parser.add_argument("--unit", required=True)
     parser.add_argument("--runtimes", required=True)
+    parser.add_argument("--performance", required=True)
     a = parser.parse_args()
-    run_job(Path.cwd(), a.name, a.mode, a.unit, json.loads(a.runtimes))
+    run_job(Path.cwd(), a.name, a.mode, a.unit, json.loads(a.runtimes), json.loads(a.performance))
 
 if __name__ == "__main__":
     main()

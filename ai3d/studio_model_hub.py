@@ -14,6 +14,10 @@ import tempfile
 from urllib.parse import urlsplit
 import uuid
 
+# Native Studio embeds the shared resource source before this isolated helper.
+if "memory_envelope" not in globals():
+    from ai3d.studio_resources import memory_envelope
+
 ROLES = ("reasoning", "vision", "image", "image_edit", "geometry", "texture", "embedding")
 ALLOWED_SUFFIXES = {".gguf", ".safetensors", ".json", ".txt", ".model", ".bin", ".ckpt"}
 REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
@@ -186,29 +190,14 @@ DISCOVERY = {
 }
 
 def memory_budget(hardware, performance):
-    def nonnegative(value):
-        return value if type(value) is int and value >= 0 else 0
-    def limit(value, setting):
-        if isinstance(setting, (int, float)) and not isinstance(setting, bool) and math.isfinite(setting) and setting > 0:
-            return min(value, int(setting * GIB))
-        return value
-    ram = min(nonnegative(hardware.get("total_ram_bytes")), nonnegative(hardware.get("available_ram_bytes")))
-    ram = limit(ram, performance.get("ram_budget_gib"))
-    # Choose ONE adapter, not the sum of multiple devices or shared RAM.
-    adapters = []
-    for g in hardware.get("gpus", []):
-        dedicated = nonnegative(g.get("dedicated_bytes"))
-        free = g.get("free_dedicated_bytes")
-        usable = min(dedicated, nonnegative(free)) if type(free) is int else dedicated
-        adapters.append((limit(usable, performance.get("vram_budget_gib")), dedicated, str(g.get("name", "")), free is not None))
-    vram, dedicated, gpu, measured = max(adapters, default=(0, 0, "", False), key=lambda a: (a[0], a[1]))
-    # Reserve 25% and at least 1 GiB on each memory pool. These are
-    # screening assumptions, not measured inference overhead.
+    envelope = memory_envelope(hardware, performance, screening=True)
+    # Weight screening has a separate allowance for activation/runtime overhead.
     usable = lambda n: max(0, min(int(n * .75), n - GIB))
-    return dict(gpu=gpu, dedicated_bytes=dedicated, vram_bytes=vram, ram_bytes=ram,
-                gpu_weight_budget=usable(vram), cpu_weight_budget=usable(ram),
-                free_vram_measured=measured, allow_cpu_offload=performance.get("allow_cpu_offload") is True,
+    return dict(envelope, gpu_weight_budget=usable(envelope["vram_bytes"]),
+                cpu_weight_budget=usable(envelope["ram_bytes"]),
+                allow_cpu_offload=performance.get("allow_cpu_offload") is True,
                 captured_at_unix_ms=hardware.get("captured_at_unix_ms"))
+
 
 def screen_weight(n, budget):
     if type(n) is not int or n <= 0:

@@ -6,7 +6,7 @@ fn main() {
     // Packaging stages pipeline-payload before cargo; development uses the checkout.
     let manifest=std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let out=std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    for name in ["studio_model_hub.py","studio_runtime_releases.py"] {
+    for name in ["studio_model_hub.py","studio_runtime_releases.py","studio_resources.py"] {
         let bundled=manifest.join("pipeline-payload/ai3d").join(name);
         let checkout=manifest.join("../../../ai3d").join(name);
         println!("cargo:rerun-if-changed={}",bundled.display());

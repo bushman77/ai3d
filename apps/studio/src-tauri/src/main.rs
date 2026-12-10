@@ -14,16 +14,31 @@ mod project_view;
 mod character_jobs;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+struct EngineBudget { ram_gib:f64, swap_gib:f64 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+struct EngineResources { qwen:EngineBudget, hunyuan:EngineBudget, paint:EngineBudget, blender:EngineBudget }
+impl Default for EngineResources {
+    fn default()->Self{
+        Self{qwen:EngineBudget{ram_gib:10.0,swap_gib:1.0},hunyuan:EngineBudget{ram_gib:12.0,swap_gib:4.0},
+            paint:EngineBudget{ram_gib:12.0,swap_gib:8.0},blender:EngineBudget{ram_gib:10.0,swap_gib:4.0}}
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 struct Performance {
     ram_budget_gib: Option<f64>,
     vram_budget_gib: Option<f64>,
     allow_cpu_offload: bool,
     minimum_free_gib: f64,
+    hardware_clamp: bool,
+    system_ram_reserve_gib: f64,
+    swap_budget_gib: Option<f64>,
+    engine_resources: EngineResources,
 }
 impl Default for Performance {
     fn default() -> Self {
-        Self { ram_budget_gib: None, vram_budget_gib: None, allow_cpu_offload: true, minimum_free_gib: 2.0 }
+        Self { ram_budget_gib: None, vram_budget_gib: None, allow_cpu_offload: true, minimum_free_gib: 2.0, hardware_clamp:true, system_ram_reserve_gib:2.0, swap_budget_gib:None, engine_resources:EngineResources::default() }
     }
 }
 impl Performance {
@@ -33,6 +48,17 @@ impl Performance {
                 if !v.is_finite() || !(0.25..=65536.0).contains(&v) {
                     return Err(format!("{name} budget must be between 0.25 and 65536 GiB, or automatic."));
                 }
+            }
+        }
+        if !self.system_ram_reserve_gib.is_finite() || !(0.5..=65536.0).contains(&self.system_ram_reserve_gib){
+            return Err("System RAM reserve must be at least 0.5 GiB.".into());
+        }
+        if self.swap_budget_gib.is_some_and(|v|!v.is_finite()||!(0.0..=65536.0).contains(&v)){
+            return Err("Swap budget must be nonnegative or automatic.".into());
+        }
+        for (name,b) in [("Qwen",&self.engine_resources.qwen),("Hunyuan",&self.engine_resources.hunyuan),("Paint3D",&self.engine_resources.paint),("Blender",&self.engine_resources.blender)]{
+            if !b.ram_gib.is_finite()||!(0.25..=65536.0).contains(&b.ram_gib)||!b.swap_gib.is_finite()||!(0.0..=65536.0).contains(&b.swap_gib){
+                return Err(format!("Invalid {name} RAM or swap budget."));
             }
         }
         if !self.minimum_free_gib.is_finite() || !(0.0..=65536.0).contains(&self.minimum_free_gib) {
@@ -430,7 +456,7 @@ async fn model_hub(app: tauri::AppHandle, repository: String, mut request: serde
         let root = checked_root(&repository)?;
         let python=dependencies::model_hub_python(&app,&root)?;
         let root_path=display_path(&root);
-        let helper=include_str!(concat!(env!("OUT_DIR"),"/studio_model_hub.py"));
+        let helper=concat!(include_str!(concat!(env!("OUT_DIR"),"/studio_resources.py")),"\n",include_str!(concat!(env!("OUT_DIR"),"/studio_model_hub.py")));
         let input = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
         if input.len() > 65536 { return Err("Model Hub request too large".into()); }
         let mut cmd=Command::new(python);
@@ -493,6 +519,16 @@ mod tests {
             draft.name=name.into();
             assert!(write_character_design(root, &draft, false).is_err());
         }
+    }
+    #[test]
+    fn performance_resource_policy_migrates_and_validates(){
+        let old:Performance=serde_json::from_str(r#"{"ram_budget_gib":10,"allow_cpu_offload":true}"#).unwrap();
+        assert!(old.hardware_clamp);
+        assert_eq!(old.engine_resources.paint.swap_gib,8.0);
+        assert_eq!(old.ram_budget_gib,Some(10.0));
+        assert!(old.validate().is_ok());
+        let mut p=old.clone();p.engine_resources.paint.swap_gib=-1.0;assert!(p.validate().is_err());
+        let mut p=old;p.system_ram_reserve_gib=0.0;assert!(p.validate().is_err());
     }
     #[test]
     fn image_generation_defaults_migrate_existing_settings() {
