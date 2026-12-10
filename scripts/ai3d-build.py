@@ -271,7 +271,12 @@ def download_windows():
 def tests():
     run(sys.executable,"-m","unittest","discover","-s","tests","-p","test_studio*.py","-v")
     studio=ROOT/"apps/studio"
-    run(npm_command(),"run","build",cwd=studio)
+    npm=npm_command()
+    # Keep local tests usable after frontend dependency changes.
+    # A tracked lockfile is authoritative; otherwise resolve the development manifest.
+    tracked_lock=git("ls-files","apps/studio/package-lock.json").strip()
+    run(npm,"ci" if tracked_lock else "install","--no-audit","--no-fund",cwd=studio)
+    run(npm,"run","build",cwd=studio)
     run("cargo","test","--manifest-path",str(studio/"src-tauri/Cargo.toml"))
 
 COMMANDS={
