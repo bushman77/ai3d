@@ -8,7 +8,7 @@ export const defaultPerformance:Performance={ram_budget_gib:null,vram_budget_gib
 type Gpu={id:string;vendor:string;vendor_id:number;device_id:number;name:string;driver:string|null;dedicated_bytes:number|null;free_dedicated_bytes:number|null;shared_bytes:number|null;source:string};
 type Drive={id:string;manufacturer:string|null;model:string|null;transport:string|null;capacity_bytes:number|null;source:string};
 type Volume={name:string;mount:string;filesystem:string;total_bytes:number;available_bytes:number;storage_hint?:string|null};
-export type Hardware={schema:string;captured_at_unix_ms:number;os:string;architecture:string;cpu:string|null;logical_cores:number;total_ram_bytes:number;available_ram_bytes:number;swap_bytes:number;free_swap_bytes:number;gpus:Gpu[];drives:Drive[];volumes:Volume[];probes:{name:string;status:string;evidence:string}[];warnings:string[]};
+export type Hardware={schema:string;captured_at_unix_ms:number;os:string;architecture:string;cpu:string|null;physical_cores?:number|null;logical_cores:number;total_ram_bytes:number;available_ram_bytes:number;swap_bytes:number;free_swap_bytes:number;page_files?:{path:string;allocated_bytes:number;used_bytes:number}[]|null;gpus:Gpu[];drives:Drive[];volumes:Volume[];probes:{name:string;status:string;evidence:string}[];warnings:string[]};
 type Section="General"|"Hardware"|"Performance"|"Storage"|"Dependencies"|"Compute backends"|"Inference providers";
 const sections:Section[]=["General","Hardware","Storage","Dependencies","Compute backends","Inference providers","Performance"];
 let section:Section="General", hw:Hardware|null=null, pending=false, problem="", freshness:"saved"|"current"="saved";
@@ -31,11 +31,23 @@ export async function initializeHardware(redraw:()=>void){
 }
 export function openSystemSettings(redraw:()=>void,repository:string){if(!hw&&!pending&&(section==="Hardware"||section==="Storage"))void refreshHardware(redraw);if(section==="Dependencies"||section==="Compute backends")void openDependencies(repository,redraw);if(section==="Inference providers")void openInference(repository,redraw,true); }
 export function selectSettingsSection(next:string,redraw:()=>void,repository:string){if(sections.includes(next as Section)){section=next as Section;redraw();openSystemSettings(redraw,repository);}}
+function paging(h:Hardware){
+  const windows=/windows/i.test(h.os);
+  if(windows){
+    if(!Array.isArray(h.page_files))return '<p class="muted">Per-page-file usage unavailable. Refresh hardware to query Windows page-file allocation and usage.</p>';
+    const allocated=h.page_files.reduce((sum,f)=>sum+f.allocated_bytes,0);
+    const used=h.page_files.reduce((sum,f)=>sum+f.used_bytes,0);
+    const usage=(n:number)=>n<1073741824?(n/1048576).toFixed(0)+" MiB":gib(n);
+    return line("Page file allocated",gib(allocated))+line("Page file in use",usage(used))+line("Page file unused",gib(allocated-used))+meter(allocated,allocated-used)+
+      '<details class="hardware-details"><summary>Individual page files ('+h.page_files.length+')</summary>'+h.page_files.map(f=>'<div class="hub-row"><div><strong>'+e(f.path)+'</strong><small>'+e(gib(f.allocated_bytes))+' allocated · '+e(usage(f.used_bytes))+' in use</small></div><span>'+e(gib(f.allocated_bytes-f.used_bytes))+' unused</span></div>').join("")+'</details>';
+  }
+  return line("Swap total",gib(h.swap_bytes))+line("Swap in use",gib(Math.max(0,h.swap_bytes-h.free_swap_bytes)))+line("Swap available",gib(h.free_swap_bytes));
+}
 function hardware(){
   if(!hw)return '<section class="panel"><p>Hardware inventory not loaded.</p></section>';
-  return '<div class="hardware-metrics">'+metric("Operating system",hw.os)+metric("Architecture",hw.architecture)+metric("Logical CPU cores",String(hw.logical_cores))+metric("System RAM",gib(hw.total_ram_bytes))+'</div>'+
-    '<section class="panel"><h2>Processor and memory</h2>'+line("Processor",hw.cpu)+line("Available RAM",gib(hw.available_ram_bytes))+meter(hw.total_ram_bytes,hw.available_ram_bytes)+line("Swap / page file",gib(hw.swap_bytes))+line("Available swap",gib(hw.free_swap_bytes))+'</section>'+
-    '<section class="panel graphics-panel"><div class="section-head"><h2>Graphics adapters</h2><small>'+hw.gpus.length+' detected</small></div>'+(hw.gpus.length?hw.gpus.map((g,i)=>'<div class="graphics-device"><div class="section-head"><h3>'+e(g.name)+'</h3><small>Adapter '+(i+1)+'</small></div>'+line("Manufacturer",g.vendor)+line("Driver",g.driver)+line("Dedicated video memory / region",gib(g.dedicated_bytes))+line("Free video memory (at detection)",gib(g.free_dedicated_bytes))+line("Shared system memory",gib(g.shared_bytes))+(g.dedicated_bytes!==null&&g.free_dedicated_bytes!==null?meter(g.dedicated_bytes,g.free_dedicated_bytes):"")+'<details class="hardware-details"><summary>Device identification &amp; detection source</summary>'+line("Device identifier",g.id)+line("PCI vendor / device",g.vendor_id.toString(16).padStart(4,"0")+" / "+g.device_id.toString(16).padStart(4,"0"))+'<small>'+e(g.source)+'</small></details></div>').join(""):'<p>No hardware graphics adapter identified.</p>')+
+  return '<div class="hardware-metrics">'+metric("Operating system",hw.os)+metric("Architecture",hw.architecture)+metric("Physical CPU cores",String(hw.physical_cores??"Unknown"))+metric("Logical processors",String(hw.logical_cores))+metric("System RAM",gib(hw.total_ram_bytes))+'</div>'+
+    '<section class="panel"><h2>Processor and memory</h2>'+line("Processor",hw.cpu)+line("Available RAM",gib(hw.available_ram_bytes))+meter(hw.total_ram_bytes,hw.available_ram_bytes)+paging(hw)+'</section>'+
+    '<section class="panel graphics-panel"><div class="section-head"><h2>Graphics adapters</h2><small>'+hw.gpus.length+' detected</small></div>'+(hw.gpus.length?hw.gpus.map((g,i)=>'<div class="graphics-device"><div class="section-head"><h3>'+e(g.name)+'</h3><small>Adapter '+(i+1)+'</small></div>'+line("Manufacturer",g.vendor)+line("Driver",g.driver)+line("Dedicated video memory / region",gib(g.dedicated_bytes))+line("Free video memory (at detection)",gib(g.free_dedicated_bytes))+line("Shared system memory (not dedicated VRAM)",gib(g.shared_bytes))+(g.dedicated_bytes!==null&&g.free_dedicated_bytes!==null?meter(g.dedicated_bytes,g.free_dedicated_bytes):"")+'<details class="hardware-details"><summary>Device identification &amp; detection source</summary>'+line("Device identifier",g.id)+line("PCI vendor / device",g.vendor_id.toString(16).padStart(4,"0")+" / "+g.device_id.toString(16).padStart(4,"0"))+'<small>'+e(g.source)+'</small></details></div>').join(""):'<p>No hardware graphics adapter identified.</p>')+
     '<details class="hardware-details"><summary>Compute capability &amp; driver diagnostics</summary>'+hw.probes.map(p=>'<div class="hub-row"><div><strong>'+e(p.name)+'</strong><small>'+e(p.evidence)+'</small></div><span class="muted">'+e(p.status)+'</span></div>').join("")+'</details></section>';
 }
 function storage(){
