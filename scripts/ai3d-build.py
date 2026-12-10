@@ -17,7 +17,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "bushman77/ai3d"
-BRANCH = "studio_integration"
+BRANCH = "main"
 WORKFLOW = "AI3D Studio installers"
 OUT = ROOT / "dist/studio"
 FILES = {
