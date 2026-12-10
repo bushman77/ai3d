@@ -49,7 +49,9 @@ Studio uses Tauri 2, Rust and a TypeScript/Vite frontend.
   enumeration; query SYCL and installed llama.cpp device lists where supported.
 - **Inference providers:** discover local llama.cpp, Ollama, LM Studio and
   other OpenAI-compatible server endpoints; view reported models and choose
-  a persistent default provider.
+  a persistent default provider. Detect reported model capabilities and residency
+  without inference where the provider exposes metadata, and optionally run
+  a confirmed text or embedding smoke test.
 - **Model Hub:** browse Hugging Face, inspect pinned model revisions, download
   selected files, register existing weights or server models, assign capabilities,
   and override expected pipeline model locations on any drive.

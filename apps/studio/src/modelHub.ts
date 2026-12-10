@@ -16,7 +16,33 @@ type Repository = {repo:string;revision:string;license:string;gated:boolean;file
 type Tab = "overview"|"providers"|"browse"|"library"|"assignments";
 type Provider={id:string;name:string;endpoint:string;status:string;models:string[];evidence:string};
 type ProviderSnapshot={preference:{engine:string};engines:Provider[]};
+type Capability={provider:string;endpoint:string;model:string;observed_at:number;family:string|null;quantization:string|null;parameter_size:string|null;capabilities:string[];roles:string[];evidence:string;residency:string|null;size_vram:number|null;digest:string|null};
+type ModelTest={role:string;success:boolean;evidence:string;elapsed_ms:number};
 let providers:ProviderSnapshot|null=null,providerBusy=false,providerError="",providerEpoch=0;
+const capabilityCache=new Map<string,Capability>();
+const detectionErrors=new Map<string,string>();
+const modelTests=new Map<string,ModelTest>();
+const capKey=(provider:string,endpoint:string,model:string)=>JSON.stringify([provider,endpoint,model]);
+const providerRoles=roles.filter(([r])=>r==="reasoning"||r==="vision"||r==="embedding");
+function providerKey(e:Provider,model:string){return capKey(e.id,e.endpoint,model);}
+function observation(e:Provider,model:string){return capabilityCache.get(providerKey(e,model));}
+async function loadCapabilities(){
+  const rows=await invoke<Capability[]>("model_capabilities_cached");
+  capabilityCache.clear();
+  for(const row of rows)capabilityCache.set(capKey(row.provider,row.endpoint,row.model),row);
+}
+async function detectCapability(e:Provider,model:string){
+  const key=providerKey(e,model);
+  detectionErrors.delete(key);
+  try{
+    const row=await invoke<Capability>("detect_model_capability",{provider:e.id,model,expectedEndpoint:e.endpoint});
+    capabilityCache.set(key,row);
+  }catch(err){detectionErrors.set(key,String(err));}
+}
+function reportedModel(provider:string,model:string){
+  return providers?.engines.find(e=>e.id===provider&&e.status==="API responding"&&e.models.includes(model));
+}
+
 
 let root="", tab:Tab="providers", data:Inventory|null=null, results:Result[]=[];
 let current:Repository|null=null, selectedFile="", term="", busy="", error="", notice="";
@@ -39,12 +65,12 @@ async function refreshProviders(redraw:()=>void){
   providerBusy=true;providerError="";redraw();
   try{
     const snapshot=await invoke<ProviderSnapshot>("inference_snapshot");
-    if(epoch===providerEpoch)providers=snapshot;
+    if(epoch===providerEpoch){providers=snapshot;await loadCapabilities();}
   }catch(e){if(epoch===providerEpoch)providerError=String(e);}
   finally{if(epoch===providerEpoch){providerBusy=false;redraw();}}
 }
 export function openModelHub(repository:string,redraw:()=>void){
-  if(root!==repository){if(busy)return;root=repository;data=null;results=[];current=null;loaded=false;error="";notice="";providers=null;providerBusy=false;providerEpoch++;}
+  if(root!==repository){if(busy)return;root=repository;data=null;results=[];current=null;loaded=false;error="";notice="";providers=null;providerBusy=false;providerEpoch++;capabilityCache.clear();detectionErrors.clear();modelTests.clear();}
   void refreshProviders(redraw);
   if(!loaded&&!busy)void operation("Checking local models…",refresh,redraw);
 }
@@ -63,10 +89,25 @@ function componentRow(f:Component){
     (f.overridden?'<button type="button" data-hub="reset-component" data-component="'+esc(f.component)+'"'+disabled()+'>Use default</button>':'')+
     '</div></form></div>';
 }
+function capabilitySummary(e:Provider,model:string){
+  const key=providerKey(e,model), c=observation(e,model), failure=detectionErrors.get(key), test=modelTests.get(key);
+  const observed=c?new Date(c.observed_at*1000).toLocaleString():"";
+  const details=c?[c.family,c.parameter_size,c.quantization].filter(Boolean).join(" · "):"";
+  const labels=c?.capabilities||[];
+  return '<div class="model-capabilities">'+
+    (details?'<small>'+esc(details)+'</small>':'')+
+    '<div class="capability-tags">'+(labels.length?labels.map(v=>'<span>'+esc(v)+'</span>').join(""):'<span>Capability unknown</span>')+'</div>'+
+    (c?'<small>'+esc(c.evidence)+' · Observed '+esc(observed)+'</small>':'<small>Detect reads metadata only. No model is loaded by Studio.</small>')+
+    (c?.residency?'<small>Residency at detection: '+esc(c.residency)+(c.size_vram!==null?' · '+size(c.size_vram)+' reported VRAM':'')+'</small>':'')+
+    (failure?'<small class="capability-error">Latest detection failed: '+esc(failure)+(c?' · Prior observation shown above.':'')+'</small>':'')+
+    (test?'<small class="'+(test.success?'found':'capability-error')+'">'+esc(test.success?"Smoke test responded":"Smoke test failed")+' · '+esc(roleName(test.role as Role))+' · '+(test.elapsed_ms/1000).toFixed(1)+' s · '+esc(test.evidence)+'</small>':'')+'</div>';
+}
 function providerModels(){
   const engines=(providers?.engines||[]).filter(e=>e.status==="API responding"||e.id===providers?.preference.engine);
-  return '<div class="section-head"><h2>Models reported by local inference providers</h2><button data-hub="refresh-providers" '+(providerBusy?"disabled":"")+'>Detect providers</button></div>'+
-    '<p class="muted">Ollama and other inference servers manage their own model files. Use the model identifiers below; do not locate, rename or copy Ollama blobs. Image diffusion, VAE and 3D checkpoints are separate requirements under Pipeline models.</p>'+
+  const blocked=Boolean(busy)||providerBusy;
+  const buttonDisabled=blocked?' disabled':'';
+  return '<div class="section-head"><h2>Models reported by local inference providers</h2><div class="actions"><button data-hub="refresh-providers"'+buttonDisabled+'>Detect providers</button><button data-hub="detect-all-capabilities"'+buttonDisabled+'>Detect all capabilities</button></div></div>'+
+    '<p class="muted">Capability detection reads provider metadata without starting inference. Test model sends a small fixed prompt or embedding request and may load a large model. Cached observations are dated, not live measurements. Pipeline model files remain separate.</p>'+
     (providerBusy?'<p role="status">Querying local inference servers…</p>':'')+
     (providerError?'<p role="alert" class="notice error">'+esc(providerError)+'</p>':'')+
     (!engines.length&&!providerBusy?'<p>No responding local provider detected. Start your existing server and choose Detect providers, or configure its port in Settings.</p>':'')+
@@ -74,12 +115,19 @@ function providerModels(){
     '<p class="muted">'+esc(e.evidence)+'</p>'+
     (e.models.length?e.models.map(model=>{
       const registered=(data?.models||[]).filter(m=>m.source==="server"&&m.endpoint===e.endpoint&&m.model===model);
-      return '<form class="hub-row hub-inline" data-hub-form="register-provider"><div><strong>'+esc(model)+'</strong><small>'+ (registered.length?esc(registered.map(m=>roleName(m.role)).join(", ")):"Provider-managed · no separate file required")+'</small></div>'+
-      '<input type="hidden" name="provider" value="'+esc(e.id)+'"><input type="hidden" name="model" value="'+esc(model)+'">'+
-      '<select name="role" aria-label="Declare model capability"><option value="reasoning">Reasoning / LLM</option><option value="vision">Vision / VLM</option><option value="embedding">Embeddings</option></select>'+
-      '<button'+(busy||!data?" disabled":"")+'>Register model</button></form>';
+      const observed=observation(e,model), reported=observed?.roles||[];
+      const preferred=reported[0]||"reasoning";
+      const choices=providerRoles.map(([r,label])=>'<option value="'+r+'"'+(r===preferred?' selected':'')+'>'+label+(reported.includes(r)?' · reported':' · manual')+'</option>').join("");
+      const attrs=' data-provider="'+esc(e.id)+'" data-model="'+esc(model)+'"';
+      return '<div class="provider-model-card"><strong>'+esc(model)+'</strong><small>'+ (registered.length?esc(registered.map(m=>roleName(m.role)).join(", ")):"Provider-managed · no separate file required")+'</small>'+
+      capabilitySummary(e,model)+
+      '<form class="hub-inline provider-model-actions" data-hub-form="register-provider"><input type="hidden" name="provider" value="'+esc(e.id)+'"><input type="hidden" name="model" value="'+esc(model)+'">'+
+      '<label>Role<select name="role" aria-label="Declare model capability"'+buttonDisabled+'>'+choices+'</select></label>'+
+      '<button type="submit"'+(blocked||!data?" disabled":"")+'>Register model</button>'+
+      '<button type="button" data-hub="detect-capability"'+attrs+buttonDisabled+'>Detect</button>'+
+      '<button type="button" data-hub="test-model"'+attrs+buttonDisabled+'>Test model</button></form></div>';
     }).join(""):'<p>No model IDs currently reported.</p>')+'</section>').join("")+
-    '<p class="muted">Registration is a local preference, not a capability or inference test. Choose only capabilities supported by that model; use Assignments to select defaults.</p>';
+    '<p class="muted">Reported roles are suggested from metadata. Manual declarations remain available and require confirmation if not advertised. Text and embedding smoke tests are available; image/vision, tool-use and reasoning quality tests are not yet implemented. Register a model for each desired role, then choose defaults in Assignments.</p>';
 }
 function overview(){
   return '<h2>Pipeline-specific model files</h2><p class="muted">These are expected weights for image and 3D processing, not your Ollama language model inventory. <button data-hub="tab" data-tab="providers">View provider models</button></p><p class="muted">Default locations come from config/default.json. Locate existing weights on any drive or enter an absolute path. Overrides are saved for Studio’s pipeline inventory; current CLI profiles are unchanged. File presence does not verify model identity or compatibility.</p>'+(data?.catalogue_warning?'<p class="notice" role="status">'+esc(data.catalogue_warning)+'</p>':"")+'<div class="hub-catalogue">'+(data?.catalogue||[]).map(r=>{
@@ -124,8 +172,40 @@ async function inspectRepo(repo:string){tab="browse";current=null;selectedFile="
 export async function handleHubClick(target:HTMLElement,redraw:()=>void){
   const action=target.dataset.hub;
   if(action==="tab"){tab=target.dataset.tab as Tab;redraw();if(tab==="providers"&&!providers)void refreshProviders(redraw);return;}
-  if(action==="refresh-providers"){await refreshProviders(redraw);return;}
+  if(action==="refresh-providers"){if(!busy)await refreshProviders(redraw);return;}
   if(busy)return;
+  if(action==="detect-capability"||action==="detect-all-capabilities"){
+    if(providerBusy)return;
+    const model=target.dataset.model||"";
+    const engine=reportedModel(target.dataset.provider||"",model);
+    const jobs=action==="detect-capability"?(engine?[{engine,model}]:[]):(providers?.engines||[]).filter(e=>e.status==="API responding").flatMap(e=>e.models.map(model=>({engine:e,model})));
+    if(!jobs.length){error="Detect a responding provider first.";redraw();return;}
+    await operation("Inspecting model metadata…",async()=>{
+      let failed=0;
+      for(const [i,job] of jobs.entries()){
+        busy="Detecting capabilities "+(i+1)+"/"+jobs.length+" · "+job.model;redraw();
+        await detectCapability(job.engine,job.model);
+        if(detectionErrors.has(providerKey(job.engine,job.model)))failed++;
+      }
+      notice="Metadata detection finished: "+(jobs.length-failed)+" responses, "+failed+" errors. No inference was requested.";
+    },redraw);
+    return;
+  }
+  if(action==="test-model"){
+    if(providerBusy)return;
+    const model=target.dataset.model||"",engine=reportedModel(target.dataset.provider||"",model);
+    const role=target.closest("form")?.querySelector<HTMLSelectElement>('select[name="role"]')?.value||"";
+    if(!engine){error="Refresh provider discovery first.";redraw();return;}
+    if(role!=="reasoning"&&role!=="embedding"){error="Vision smoke testing is not implemented. Select Reasoning / LLM for a text-only test or Embeddings for an embedding test.";redraw();return;}
+    if(!window.confirm("Run a "+(role==="embedding"?"small embedding":"short text")+" test with "+model+"? This may load the model, use substantial RAM/VRAM, evict other models, or be routed by the server. Only a fixed test prompt is sent. The server may keep the model loaded."))return;
+    await operation("Testing "+model+" (up to 120 seconds for inference)…",async()=>{
+      const key=providerKey(engine,model);modelTests.delete(key);
+      const result=await invoke<ModelTest>("test_provider_model",{provider:engine.id,model,expectedEndpoint:engine.endpoint,role,confirmed:true});
+      modelTests.set(key,result);notice=result.success?"Model returned a smoke-test response.":"Model test did not produce a valid response.";
+      await detectCapability(engine,model);
+    },redraw);
+    return;
+  }
   if(action==="refresh"){void refreshProviders(redraw);await operation("Checking local models…",refresh,redraw);}
   if(action==="browse-cache"||action==="reset-cache"){
     await operation("Saving model download location…",async()=>{
@@ -172,6 +252,7 @@ export async function handleHubForm(form:HTMLFormElement,redraw:()=>void){
     const engine=providers?.engines.find(e=>e.id===fields.provider&&e.status==="API responding");
     const model=String(fields.model||""),role=String(fields.role||"");
     if(!engine||!engine.models.includes(model)||!["reasoning","vision","embedding"].includes(role)){error="Refresh provider discovery and select a reported model.";redraw();return;}
+    if(!observation(engine,model)?.roles.includes(role)&&!window.confirm("This role is not advertised in the detected metadata. Register it as a manual declaration?"))return;
     await operation("Registering provider model…",async()=>{
       await request({action:"register",source:"server",name:model.slice(0,160),model,endpoint:engine.endpoint,role});
       await refresh();notice="Provider model registered. Choose it in Assignments.";

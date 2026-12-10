@@ -140,9 +140,228 @@ pub async fn inference_snapshot(app:tauri::AppHandle)->Result<Snapshot,String>{
         Ok(Snapshot{preference,engines})
     }).await.map_err(|e|e.to_string())?
 }
+// Capability observations are distinct from user-declared assignments.
+// All requests target only configured loopback ports; no redirects, proxy,
+// arbitrary endpoints, model downloads or automatic inference.
+#[derive(Clone,Debug,Serialize,Deserialize)]
+pub struct ModelCapability{
+    provider:String,endpoint:String,model:String,observed_at:u64,
+    family:Option<String>,quantization:Option<String>,parameter_size:Option<String>,
+    capabilities:Vec<String>,roles:Vec<String>,evidence:String,
+    residency:Option<String>,size_vram:Option<u64>,digest:Option<String>,
+}
+#[derive(Debug,Serialize)]
+pub struct ModelTest{
+    role:String,success:bool,evidence:String,elapsed_ms:u64,
+}
+const MAX_METADATA:usize=4*1024*1024;
+static CAPABILITY_LOCK:std::sync::Mutex<()>=std::sync::Mutex::new(());
+static TEST_LOCK:std::sync::Mutex<()>=std::sync::Mutex::new(());
+fn now()->u64{std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()}
+fn endpoint(p:&Preference,provider:&str)->Result<String,String>{
+    let port=match provider{"ollama"=>p.ollama_port,"llama"=>p.llama_port,"lmstudio"=>p.lmstudio_port,"compatible"=>p.compatible_port,_=>return Err("Unknown inference provider".into())};
+    Ok(format!("http://127.0.0.1:{port}"))
+}
+fn valid_model(model:&str)->Result<(),String>{
+    if model.is_empty()||model.len()>512||model.chars().any(char::is_control){return Err("Invalid model identifier".into());}
+    Ok(())
+}
+fn api_client(seconds:u64)->Result<reqwest::blocking::Client,String>{
+    reqwest::blocking::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(3)).timeout(Duration::from_secs(seconds))
+        .build().map_err(|e|e.to_string())
+}
+fn api_json(client:&reqwest::blocking::Client,url:&str,body:Option<Value>)->Result<Value,String>{
+    let response=match body{
+        Some(v)=>client.post(url).header("Content-Type","application/json").body(v.to_string()).send(),
+        None=>client.get(url).send(),
+    }.map_err(|e|if e.is_timeout(){"Provider request timed out".to_owned()}else{format!("Provider request failed: {e}")})?;
+    let status=response.status();
+    let mut bytes=Vec::new();
+    response.take(MAX_METADATA as u64+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+    if bytes.len()>MAX_METADATA{return Err("Provider response exceeds 4 MiB".into());}
+    let value:Value=serde_json::from_slice(&bytes).map_err(|_|format!("Provider returned HTTP {status} with invalid JSON"))?;
+    if !status.is_success()||value.get("error").is_some(){
+        let message=value["error"].as_str().or_else(||value["error"]["message"].as_str()).unwrap_or("Request rejected");
+        return Err(format!("HTTP {status}: {}",message.chars().take(400).collect::<String>()));
+    }
+    Ok(value)
+}
+fn short_string(v:&Value)->Option<String>{
+    v.as_str().filter(|s|!s.is_empty()&&s.len()<=256&&!s.chars().any(char::is_control)).map(str::to_owned)
+}
+fn strings(v:&Value)->Vec<String>{
+    let mut result:Vec<String>=v.as_array().into_iter().flatten().take(32).filter_map(short_string).collect();
+    result.sort();result.dedup();result
+}
+fn matching_row<'a>(v:&'a Value,key:&str,field:&str,model:&str)->Result<&'a Value,String>{
+    v[key].as_array().ok_or("Unexpected provider model list")?.iter().find(|r|r[field].as_str()==Some(model)).ok_or_else(||"Model is not listed by the configured provider. Refresh discovery.".into())
+}
+fn blank(provider:&str,base:&str,model:&str)->ModelCapability{
+    ModelCapability{provider:provider.into(),endpoint:format!("{base}/v1"),model:model.into(),observed_at:now(),
+        family:None,quantization:None,parameter_size:None,capabilities:vec![],roles:vec![],
+        evidence:"Capability unknown; manual declaration or explicit test required.".into(),
+        residency:None,size_vram:None,digest:None}
+}
+fn ollama_metadata(c:&mut ModelCapability,v:&Value){
+    c.capabilities=strings(&v["capabilities"]);
+    c.family=short_string(&v["details"]["family"]).or_else(||short_string(&v["model_info"]["general.architecture"]));
+    c.quantization=short_string(&v["details"]["quantization_level"]);
+    c.parameter_size=short_string(&v["details"]["parameter_size"]);
+    for (cap,role) in [("completion","reasoning"),("vision","vision"),("embedding","embedding") ]{
+        if c.capabilities.iter().any(|s|s==cap){c.roles.push(role.into());}
+    }
+    if !c.capabilities.is_empty(){c.evidence="Ollama /api/show advertised capabilities; inference not tested.".into();}
+}
+fn modality_metadata(c:&mut ModelCapability,row:&Value){
+    let input=strings(&row["architecture"]["input_modalities"]);
+    let output=strings(&row["architecture"]["output_modalities"]);
+    c.capabilities=input.iter().map(|s|format!("input:{s}")).chain(output.iter().map(|s|format!("output:{s}"))).collect();
+    // llama.cpp can advertise text output as a compatibility default.
+    // Do not promote this to verified text-generation capability.
+    if input.iter().any(|s|s=="image"){c.roles.push("vision".into());}
+    if !c.capabilities.is_empty(){c.evidence="Provider-reported modalities; text output alone does not establish generation support. Inference not tested.".into();}
+    c.residency=short_string(&row["status"]["value"]);
+}
+fn inspect_model(client:&reqwest::blocking::Client,p:&Preference,provider:&str,model:&str)->Result<ModelCapability,String>{
+    valid_model(model)?;
+    let base=endpoint(p,provider)?;
+    let mut result=blank(provider,&base,model);
+    if provider=="ollama"{
+        let list=api_json(client,&format!("{base}/api/tags"),None)?;
+        let row=matching_row(&list,"models","name",model)?;
+        result.digest=short_string(&row["digest"]);
+        let show=api_json(client,&format!("{base}/api/show"),Some(serde_json::json!({"model":model,"verbose":false})))?;
+        ollama_metadata(&mut result,&show);
+        if let Ok(ps)=api_json(client,&format!("{base}/api/ps"),None){
+            if let Some(rows)=ps["models"].as_array(){
+                if let Some(r)=rows.iter().find(|r|r["name"].as_str()==Some(model)||r["model"].as_str()==Some(model)){
+                    result.residency=Some("loaded".into());result.size_vram=r["size_vram"].as_u64();
+                }else{result.residency=Some("not loaded".into());}
+            }
+        }
+    }else{
+        // Router /models provides offline modality metadata on newer llama.cpp.
+        // Never request reload=1, /models/load, or /props for an unloaded model.
+        let list=if provider=="llama"{
+            api_json(client,&format!("{base}/models"),None).or_else(|_|api_json(client,&format!("{base}/v1/models"),None))?
+        }else{api_json(client,&format!("{base}/v1/models"),None)?};
+        let row=matching_row(&list,"data","id",model)?;
+        modality_metadata(&mut result,row);
+    }
+    Ok(result)
+}
+fn cache_path(app:&tauri::AppHandle)->Result<PathBuf,String>{
+    Ok(app.path().app_config_dir().map_err(|e|e.to_string())?.join("model-capabilities.json"))
+}
+fn read_capabilities(app:&tauri::AppHandle)->Result<Vec<ModelCapability>,String>{
+    let path=cache_path(app)?;
+    match fs::File::open(path){
+        Ok(f)=>{
+            let mut data=vec![];f.take(MAX_METADATA as u64+1).read_to_end(&mut data).map_err(|e|e.to_string())?;
+            if data.len()>MAX_METADATA{return Err("Capability cache exceeds 4 MiB".into());}
+            serde_json::from_slice(&data).map_err(|e|e.to_string())
+        }
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(vec![]),
+        Err(e)=>Err(e.to_string())
+    }
+}
+fn remember(app:&tauri::AppHandle,record:&ModelCapability)->Result<(),String>{
+    let _lock=CAPABILITY_LOCK.lock().map_err(|_|"Capability cache lock unavailable")?;
+    let mut rows=read_capabilities(app)?;
+    rows.retain(|r|!(r.provider==record.provider&&r.endpoint==record.endpoint&&r.model==record.model));
+    rows.push(record.clone());rows.sort_by_key(|r|std::cmp::Reverse(r.observed_at));rows.truncate(1000);
+    let dest=cache_path(app)?;
+    fs::create_dir_all(dest.parent().ok_or("Missing config directory")?).map_err(|e|e.to_string())?;
+    let bytes=serde_json::to_vec(&rows).map_err(|e|e.to_string())?;
+    if bytes.len()>MAX_METADATA{return Err("Capability cache exceeds 4 MiB".into());}
+    let tmp=dest.with_extension("json.tmp");fs::write(&tmp,bytes).map_err(|e|e.to_string())?;
+    fs::rename(tmp,dest).map_err(|e|e.to_string())
+}
+#[tauri::command]
+pub async fn model_capabilities_cached(app:tauri::AppHandle)->Result<Vec<ModelCapability>,String>{
+    tauri::async_runtime::spawn_blocking(move||read_capabilities(&app)).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn detect_model_capability(app:tauri::AppHandle,provider:String,model:String,expected_endpoint:String)->Result<ModelCapability,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let p=read(&app)?;
+        if format!("{}/v1",endpoint(&p,&provider)?)!=expected_endpoint{return Err("Provider configuration changed; refresh discovery.".into());}
+        let record=inspect_model(&api_client(8)?,&p,&provider,&model)?;
+        remember(&app,&record)?;Ok(record)
+    }).await.map_err(|e|e.to_string())?
+}
+fn test_result(v:&Value,role:&str,ollama:bool)->Result<String,String>{
+    if role=="embedding"{
+        let vector=if ollama{&v["embeddings"][0]}else{&v["data"][0]["embedding"]};
+        let values=vector.as_array().filter(|a|!a.is_empty()&&a.iter().all(|n|n.as_f64().is_some_and(f64::is_finite))).ok_or("No valid embedding vector returned")?;
+        return Ok(format!("Embedding request returned {} dimensions.",values.len()));
+    }
+    let message=if ollama{&v["message"]}else{&v["choices"][0]["message"]};
+    if ollama&&v["done"].as_bool()!=Some(true){return Err("Incomplete chat response".into());}
+    if message["content"].as_str().is_some_and(|s|!s.trim().is_empty()){
+        return Ok("Text response received; response quality not evaluated.".into());
+    }
+    if ["thinking","reasoning_content"].iter().any(|k|message[*k].as_str().is_some_and(|s|!s.trim().is_empty())){
+        return Ok("Thinking output received; final answer not produced within the token budget.".into());
+    }
+    Err("No nonempty text response returned".into())
+}
+#[tauri::command]
+pub async fn test_provider_model(app:tauri::AppHandle,provider:String,model:String,expected_endpoint:String,role:String,confirmed:bool)->Result<ModelTest,String>{
+    if !confirmed{return Err("Confirm inference testing first".into());}
+    if !["reasoning","embedding"].contains(&role.as_str()){return Err("Only text and embedding smoke tests are supported in this version.".into());}
+    tauri::async_runtime::spawn_blocking(move||{
+        let _lock=TEST_LOCK.try_lock().map_err(|_|"Another Studio model test is running")?;
+        valid_model(&model)?;
+        let p=read(&app)?;let base=endpoint(&p,&provider)?;
+        if format!("{base}/v1")!=expected_endpoint{return Err("Provider configuration changed; refresh discovery.".into());}
+        let client=api_client(8)?;
+        let ollama=provider=="ollama";
+        let list=api_json(&client,&format!("{base}{}",if ollama{"/api/tags"}else{"/v1/models"}),None)?;
+        matching_row(&list,if ollama{"models"}else{"data"},if ollama{"name"}else{"id"},&model)?;
+        // Do not intentionally test an Ollama model marked as remote.
+        if ollama&&(model.ends_with(":cloud")||model.ends_with("-cloud")){
+            return Err("Cloud-tagged Ollama models are excluded from local smoke tests.".into());
+        }
+        let (route,body)=match (ollama,role.as_str()){
+            (true,"embedding")=>("/api/embed",serde_json::json!({"model":model,"input":"AI3D Studio test"})),
+            (false,"embedding")=>("/v1/embeddings",serde_json::json!({"model":model,"input":"AI3D Studio test"})),
+            (true,_)=>("/api/chat",serde_json::json!({"model":model,"stream":false,"messages":[{"role":"user","content":"Reply with OK."}],"options":{"num_predict":64}})),
+            (false,_)=>("/v1/chat/completions",serde_json::json!({"model":model,"stream":false,"messages":[{"role":"user","content":"Reply with OK."}],"max_tokens":64})),
+        };
+        let start=std::time::Instant::now();
+        let result=api_json(&api_client(120)?,&format!("{base}{route}"),Some(body)).and_then(|v|test_result(&v,&role,ollama));
+        let elapsed_ms=start.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        Ok(match result{Ok(evidence)=>ModelTest{role,success:true,evidence,elapsed_ms},Err(evidence)=>ModelTest{role,success:false,evidence,elapsed_ms}})
+    }).await.map_err(|e|e.to_string())?
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test] fn capability_metadata_is_not_inferred_from_model_name(){
+        let mut c=blank("ollama","http://127.0.0.1:11434","vision-coder");
+        ollama_metadata(&mut c,&serde_json::json!({"details":{"family":"qwen"}}));
+        assert!(c.roles.is_empty());
+        ollama_metadata(&mut c,&serde_json::json!({"capabilities":["completion","vision","thinking","tools"],"details":{"family":"gemma3","quantization_level":"Q4_K_M"}}));
+        assert_eq!(c.roles,vec!["reasoning","vision"]);
+        assert_eq!(c.quantization.as_deref(),Some("Q4_K_M"));
+        assert!(c.capabilities.contains(&"thinking".to_owned()));
+    }
+    #[test] fn llama_text_default_is_not_proof_of_completion(){
+        let mut c=blank("llama","http://127.0.0.1:8080","model");
+        modality_metadata(&mut c,&serde_json::json!({"architecture":{"input_modalities":["text"],"output_modalities":["text"]}}));
+        assert!(c.roles.is_empty());
+        modality_metadata(&mut c,&serde_json::json!({"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"status":{"value":"unloaded"}}));
+        assert_eq!(c.roles,vec!["vision"]);assert_eq!(c.residency.as_deref(),Some("unloaded"));
+    }
+    #[test] fn smoke_test_checks_actual_output_shape(){
+        assert!(test_result(&serde_json::json!({"message":{"content":"OK"},"done":true}),"reasoning",true).is_ok());
+        assert!(test_result(&serde_json::json!({"message":{"content":""},"done":true}),"reasoning",true).is_err());
+        assert!(test_result(&serde_json::json!({"embeddings":[[0.1,0.2]]}),"embedding",true).is_ok());
+        assert!(test_result(&serde_json::json!({"data":[{"embedding":[]}]}),"embedding",false).is_err());
+    }
     #[test] fn rejects_unknown_engine_and_zero_port(){
         let mut p=Preference::default();p.engine="bogus".into();assert!(p.validate().is_err());
         p.engine="llama".into();p.llama_port=0;assert!(p.validate().is_err());

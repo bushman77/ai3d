@@ -193,3 +193,14 @@ main.editor-main{padding:0;display:flex;flex-direction:column;overflow:hidden}
 .editor-viewport .editor-image{width:100%;height:100%;object-fit:contain;display:block}
 .editor-empty{max-width:560px;margin:30px auto;padding:20px;text-align:center}
 .editor-toolbar [hidden]{display:none!important}
+
+/* UI-012A: compact capability observations and explicit test controls. */
+.provider-model-card{padding:12px 0;border-top:1px solid var(--line);display:grid;gap:6px}
+.provider-model-card>small,.model-capabilities>small{display:block;color:var(--muted);overflow-wrap:anywhere}
+.model-capabilities{display:grid;gap:5px}
+.capability-tags{display:flex;flex-wrap:wrap;gap:5px}
+.capability-tags span{font-size:11px;padding:3px 7px;border:1px solid var(--line);border-radius:4px;background:#283644}
+.model-capabilities .capability-error{color:#ffb9b9}
+.provider-model-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
+.provider-model-actions label{display:grid;gap:4px}
+.provider-model-actions select{max-width:240px}

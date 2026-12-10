@@ -736,3 +736,34 @@ capabilities are implied. The overlay pattern is the intended design for
 other Studio editors, but this milestone applies to the world viewer only.
 Static layout regression tests check panel defaults and control placement.
 Native WebKitGTK/WebView2 interaction and viewport sizing still need testing.
+
+## UI-012A — Provider model capability discovery and smoke tests
+
+Model Hub / Provider models includes Detect for one model and Detect all
+capabilities for responding providers. Ollama uses /api/tags, /api/show
+and /api/ps for installed model identity, reported capabilities, family,
+quantization, parameter size and observed residency. Newer llama.cpp
+routers expose modalities and status from GET /models; other compatible
+providers may expose modalities through /v1/models. Text output alone is
+not taken as evidence of completion support because it may be a legacy
+compatibility default. No metadata requests intentionally load models,
+download weights or execute inference. Older or incomplete APIs can
+leave capabilities unknown. Metadata results are persisted by provider,
+endpoint and model ID in model-capabilities.json in app configuration,
+with observation timestamps and Ollama digest when supplied. Cached
+results are historical and can be refreshed after a model replacement.
+
+Suggested roles use reported capabilities; unadvertised roles can be
+registered after explicit manual-declaration confirmation. Registration
+continues to support multiple role records for the same model and
+endpoint. Test model requires confirmation and sends only a fixed
+text or embedding request to the configured loopback API, one test at
+a time per Studio process, with a 120-second inference timeout. The
+server controls loading, eviction, retention and any upstream routing.
+Cloud-tagged Ollama models are excluded. A response is a smoke test,
+not a performance, reasoning quality, vision or tool-use benchmark.
+No arbitrary remote URLs, proxies or redirects are used. Test results
+are displayed for the session. Pipeline execution routing, local
+standalone GGUF/Hugging Face metadata classification, and multimodal
+functional tests are still separate milestones. Native tests on both
+operating systems and real providers are required.
