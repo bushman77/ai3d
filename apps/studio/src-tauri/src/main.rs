@@ -11,6 +11,7 @@ mod workspace;
 mod inference;
 mod compute;
 mod project_view;
+mod character_jobs;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -147,6 +148,7 @@ fn write_character_design(root: &Path, design: &CharacterDesign, update: bool) -
     let dir = output.join(&design.name);
     if update {
         read_character_design(root, &design.name)?;
+        if dir.join(".studio-job.json").exists(){return Err("Generation has started; this design is locked to protect pipeline checkpoints.".into());}
         if ["01_reference.png","06_game.glb","07_rigged.glb","03_shape.glb","05_painted.glb"].iter().any(|file| dir.join(file).exists()) {
             return Err("This character already has generated assets; its draft cannot be overwritten here.".into());
         }
@@ -184,6 +186,7 @@ struct Project {
     evidence: String,
     modified: u64,
     has_preview: bool,
+    has_design: bool,
     viewer_available: bool,
 }
 #[derive(Serialize)]
@@ -286,7 +289,7 @@ fn add_project(projects: &mut Vec<Project>, path: &Path, kind: &'static str, det
     projects.push(Project {
         name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
         kind, detail, path: path.to_string_lossy().into_owned(), evidence: evidence.into(), modified,
-        has_preview: project_view::preview_exists(path), viewer_available:false,
+        has_preview: project_view::preview_exists(path), has_design: kind=="Characters" && path.join(DESIGN_FILE).is_file(), viewer_available:false,
     });
 }
 fn world_index(path: &Path) -> bool {
@@ -459,10 +462,10 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![load_settings, save_settings, save_character_design, load_character_design, scan_workspace, model_hub, browse_model_weight, browse_model_cache, hardware::hardware_snapshot, hardware::hardware_cached, dependencies::dependencies_cached, dependencies::dependencies_snapshot, dependencies::configure_dependency, dependencies::install_python_package, dependencies::managed_install_plan, dependencies::install_managed_runtime, dependencies::runtime_releases, workspace::initialize_workspace, dependencies::browse_dependency, dependencies::browse_install_location, dependencies::save_install_location, inference::inference_snapshot, inference::inference_preference, inference::save_inference_preference, inference::model_capabilities_cached, inference::detect_model_capability, inference::test_provider_model, compute::compute_snapshot, project_view::project_thumbnail, project_view::choose_project_preview, project_view::open_world_viewer, project_view::stop_world_viewer, project_view::project_assets, project_view::read_project_asset, project_view::project_geometry])
+        .invoke_handler(tauri::generate_handler![load_settings, save_settings, save_character_design, load_character_design, character_jobs::start_character_job, character_jobs::cancel_character_job, character_jobs::character_jobs_snapshot, scan_workspace, model_hub, browse_model_weight, browse_model_cache, hardware::hardware_snapshot, hardware::hardware_cached, dependencies::dependencies_cached, dependencies::dependencies_snapshot, dependencies::configure_dependency, dependencies::install_python_package, dependencies::managed_install_plan, dependencies::install_managed_runtime, dependencies::runtime_releases, workspace::initialize_workspace, dependencies::browse_dependency, dependencies::browse_install_location, dependencies::save_install_location, inference::inference_snapshot, inference::inference_preference, inference::save_inference_preference, inference::model_capabilities_cached, inference::detect_model_capability, inference::test_provider_model, compute::compute_snapshot, project_view::project_thumbnail, project_view::choose_project_preview, project_view::open_world_viewer, project_view::stop_world_viewer, project_view::project_assets, project_view::read_project_asset, project_view::project_geometry])
         .build(tauri::generate_context!())
         .expect("Unable to start AI3D Studio")
-        .run(|_,event|{if matches!(event,tauri::RunEvent::Exit){project_view::stop_on_exit();}});
+        .run(|_,event|{if matches!(event,tauri::RunEvent::Exit){project_view::stop_on_exit();character_jobs::stop_on_exit();}});
 }
 
 #[cfg(test)]

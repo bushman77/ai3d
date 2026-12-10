@@ -1,0 +1,181 @@
+//! Native job supervision. The Linux systemd scope contains the worker and
+//! all descendants; no arbitrary executable or shell command is accepted.
+use super::{checked_root, load_settings, read_character_design, validate_character_name};
+use serde_json::{json, Value};
+use std::{fs, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
+use base64::Engine;
+const STATE:&str=".studio-job.json";
+const LOG:&str=".studio-job.log";
+struct Active { child:Child, root:PathBuf, name:String, unit:String, mode:String }
+static ACTIVE:Mutex<Option<Active>>=Mutex::new(None);
+fn now()->u64{SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()}
+fn home(root:&Path,name:&str)->PathBuf{root.join("outputs").join(name)}
+fn read_state(dir:&Path)->Option<Value>{
+    let path=dir.join(STATE);
+    if !fs::symlink_metadata(&path).map(|m|m.is_file()&&m.len()<65536).unwrap_or(false){return None;}
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+fn write_state(dir:&Path,state:&Value)->Result<(),String>{
+    let mut tmp=tempfile::NamedTempFile::new_in(dir).map_err(|e|e.to_string())?;
+    serde_json::to_writer_pretty(tmp.as_file_mut(),state).map_err(|e|e.to_string())?;
+    tmp.persist(dir.join(STATE)).map_err(|e|e.to_string())?;
+    Ok(())
+}
+fn initial(a:&Active)->Value{json!({"name":a.name,"mode":a.mode,"unit":a.unit,"completed":[],"stage":"reference","phase":"running","message":"Starting worker","updated":now()})}
+fn valid_unit(unit:&str)->bool{
+    unit.strip_prefix("ai3d-character-").and_then(|s|s.strip_suffix(".scope"))
+        .map(|s|!s.is_empty()&&s.bytes().all(|b|b.is_ascii_digit()||b==b'-')).unwrap_or(false)
+}
+fn scope_active(unit:&str)->bool{
+    valid_unit(unit)&&Command::new("systemctl").args(["--user","is-active","--quiet",unit])
+        .stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s|s.success()).unwrap_or(false)
+}
+fn reap(slot:&mut Option<Active>){
+    let Some(a)=slot.as_mut() else{return;};
+    let Ok(Some(status))=a.child.try_wait() else{return;};
+    let dir=home(&a.root,&a.name);
+    let mut s=read_state(&dir).unwrap_or_else(||initial(a));
+    let owns=s["unit"].as_str()==Some(a.unit.as_str());
+    if !owns&&s["phase"]=="running"&&scope_active(s["unit"].as_str().unwrap_or("")){
+        *slot=None;return;
+    }
+    if !owns||s["phase"]=="running"{
+        s["unit"]=json!(a.unit);s["mode"]=json!(a.mode);
+        s["phase"]=json!("failed");s["message"]=json!(format!("Worker exited ({status}); inspect job log."));s["updated"]=json!(now());
+        let _=write_state(&dir,&s);
+    }
+    *slot=None;
+}
+#[tauri::command]
+pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String)->Result<(),String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        if !cfg!(target_os="linux"){return Err("Generation execution currently requires Linux systemd scopes. Windows job control is not yet enabled.".into());}
+        if !["manual","guided","automatic"].contains(&mode.as_str()){return Err("Unknown generation mode".into());}
+        validate_character_name(&name)?;
+        let settings=load_settings(app.clone())?;
+        settings.performance.validate()?;
+        let root=checked_root(&settings.repository)?;
+        read_character_design(&root,&name)?;
+        let dir=home(&root,&name);
+        let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
+        if slot.is_some(){return Err("Another character generation job is running.".into());}
+        if !root.join("ai3d/studio_character_job.py").is_file(){return Err("This workspace has an older pipeline. Select an updated AI3D checkout in Settings.".into());}
+        if let Some(s)=read_state(&dir){
+            if s["phase"]=="completed"{return Err("All stages completed.".into());}
+            if s["phase"]=="running"&&scope_active(s["unit"].as_str().unwrap_or("")){return Err("This character already has a running job.".into());}
+        }else if ["01_reference.png","03_shape.glb","05_painted.glb","06_game.glb","07_rigged.glb"].iter().any(|p|dir.join(p).exists()){
+            return Err("Existing generated assets have no Studio checkpoint; create a new design.".into());
+        }
+        // Reject another live generation job even after an app restart.
+        let mut warnings=vec![];
+        for path in super::folders(&root.join("outputs"),&mut warnings){
+            if let Some(s)=read_state(&path){
+                if s["phase"]=="running"&&scope_active(s["unit"].as_str().unwrap_or("")){
+                    return Err("Another generation scope is active in this workspace.".into());
+                }
+            }
+        }
+        let python=super::dependencies::model_hub_python(&app,&root)?;
+        let runtimes=super::dependencies::character_runtime_paths(&app,&root)?;
+        let runtime_json=serde_json::to_string(&runtimes).map_err(|e|e.to_string())?;
+        let nanos=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let unit=format!("ai3d-character-{}-{nanos}.scope",std::process::id());
+        let log=fs::OpenOptions::new().create(true).append(true).open(dir.join(LOG)).map_err(|e|e.to_string())?;
+        let err=log.try_clone().map_err(|e|e.to_string())?;
+        let memory=format!("MemoryMax={}",(settings.performance.ram_budget_gib.unwrap_or(10.0)*1073741824.0) as u64);
+        let child=Command::new("systemd-run").args(["--user","--scope","--unit",unit.as_str(),"-p",memory.as_str(),"-p","MemorySwapMax=1G"])
+            .arg(python).args(["-u","-X","utf8","-m","ai3d.studio_character_job","--name",name.as_str(),"--mode",mode.as_str(),"--unit",unit.as_str(),"--runtimes",runtime_json.as_str()])
+            .current_dir(&root).stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(err))
+            .spawn().map_err(|e|format!("Cannot launch managed Linux generation scope: {e}"))?;
+        *slot=Some(Active{child,root,name,unit,mode});Ok(())
+    }).await.map_err(|e|e.to_string())?
+}
+fn stop(slot:&mut Option<Active>,name:Option<&str>)->Result<(),String>{
+    reap(slot);
+    let a=slot.as_mut().ok_or("No active Studio job")?;
+    if name.is_some_and(|name|name!=a.name.as_str()){return Err("This character does not own the running job.".into());}
+    let status=Command::new("systemctl").args(["--user","stop",a.unit.as_str()]).status().map_err(|e|e.to_string())?;
+    if !status.success(){return Err("Could not stop the systemd scope. Check the job log and retry.".into());}
+    a.child.wait().map_err(|e|e.to_string())?;
+    let dir=home(&a.root,&a.name);
+    let mut s=read_state(&dir).unwrap_or_else(||initial(a));
+    if s["unit"].as_str()==Some(a.unit.as_str())&&s["phase"]=="running"{
+        s["phase"]=json!("cancelled");s["message"]=json!("Generation scope stopped; completed checkpoints retained.");s["updated"]=json!(now());
+        write_state(&dir,&s)?;
+    }
+    *slot=None;Ok(())
+}
+#[tauri::command]
+pub async fn cancel_character_job(name:String)->Result<(),String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;
+        stop(&mut slot,Some(&name))
+    }).await.map_err(|e|e.to_string())?
+}
+pub fn stop_on_exit(){if let Ok(mut slot)=ACTIVE.try_lock(){if slot.is_some(){let _=stop(&mut slot,None);}}}
+fn log_tail(dir:&Path)->String{
+    let Ok(mut f)=fs::File::open(dir.join(LOG)) else{return String::new();};
+    let len=f.metadata().map(|m|m.len()).unwrap_or(0);
+    let _=f.seek(SeekFrom::Start(len.saturating_sub(12000)));
+    let mut bytes=vec![];let _=f.take(12000).read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+fn preview(dir:&Path,state:&Value)->Option<String>{
+    let stage=state["stage"].as_str().unwrap_or("reference");
+    let prefix=match stage{"views"=>"01_view_","texture-views"=>"01_hd_",_=>"01_reference"};
+    let running=state["phase"]=="running";
+    let mut candidates:Vec<_>=fs::read_dir(dir).ok()?.flatten().filter_map(|e|{
+        let name=e.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(prefix)||!name.ends_with(".png")||(!running&&name.ends_with(".preview.png")){return None;}
+        if running&&stage=="reference"&&!name.ends_with(".preview.png"){return None;}
+        let meta=e.metadata().ok()?;
+        if !e.file_type().ok()?.is_file()||meta.len()>32*1024*1024{return None;}
+        Some((meta.modified().ok()?,e.path()))
+    }).collect();
+    candidates.sort_by(|a,b|b.0.cmp(&a.0));
+    for (_,path) in candidates{
+        let Ok(bytes)=fs::read(path) else{continue;};
+        let Ok(mut reader)=image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format() else{continue;};
+        let mut limits=image::Limits::default();limits.max_image_width=Some(4096);limits.max_image_height=Some(4096);limits.max_alloc=Some(96*1024*1024);reader.limits(limits);
+        let Ok(img)=reader.decode() else{continue;};
+        let mut out=std::io::Cursor::new(Vec::new());
+        if image::DynamicImage::ImageRgb8(img.thumbnail(768,1024).to_rgb8()).write_to(&mut out,image::ImageFormat::Jpeg).is_ok(){
+            return Some(format!("data:image/jpeg;base64,{}",base64::engine::general_purpose::STANDARD.encode(out.into_inner())));
+        }
+    }
+    None
+}
+#[tauri::command]
+pub async fn character_jobs_snapshot(app:tauri::AppHandle,name:Option<String>)->Result<Value,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let root=checked_root(&load_settings(app)?.repository)?;
+        let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
+        let active=slot.as_ref().map(|a|a.name.clone());
+        let mut jobs=vec![];let mut warnings=vec![];
+        for dir in super::folders(&root.join("outputs"),&mut warnings){
+            if let Some(mut s)=read_state(&dir){
+                let is_active=slot.as_ref().is_some_and(|a|a.root==root&&s["unit"].as_str()==Some(a.unit.as_str()));
+                if s["phase"]=="running"&&!is_active&&!scope_active(s["unit"].as_str().unwrap_or("")){
+                    s["phase"]=json!("interrupted");s["message"]=json!("Previous worker is no longer active; resume from saved checkpoints.");
+                }
+                jobs.push(s);
+            }
+        }
+        if let Some(a)=slot.as_ref(){
+            if a.root==root&&!jobs.iter().any(|s|s["unit"].as_str()==Some(a.unit.as_str())){
+                let mut s=jobs.iter().find(|s|s["name"].as_str()==Some(a.name.as_str())).cloned().unwrap_or_else(||initial(a));
+                s["unit"]=json!(a.unit);s["mode"]=json!(a.mode);s["phase"]=json!("running");s["message"]=json!("Starting worker");
+                jobs.retain(|s|s["name"].as_str()!=Some(a.name.as_str()));jobs.push(s);
+            }
+        }
+        jobs.sort_by_key(|s|std::cmp::Reverse(s["updated"].as_u64().unwrap_or(0)));
+        let (frame,log)=if let Some(name)=name{
+            validate_character_name(&name)?;
+            read_character_design(&root,&name)?;
+            let dir=home(&root,&name);
+            let state=jobs.iter().find(|s|s["name"].as_str()==Some(name.as_str())).cloned().unwrap_or(Value::Null);
+            (if state.is_null(){None}else{preview(&dir,&state)},log_tail(&dir))
+        }else{(None,String::new())};
+        Ok(json!({"jobs":jobs,"active":active,"preview":frame,"log":log,"warnings":warnings,"supported":cfg!(target_os="linux")}))
+    }).await.map_err(|e|e.to_string())?
+}

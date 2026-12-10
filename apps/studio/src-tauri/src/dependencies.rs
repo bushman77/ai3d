@@ -361,6 +361,19 @@ fn sd_dependency(root:&Path,config:&Value,overrides:&Overrides)->Dependency{
 pub(crate) struct ImageRuntime{
     id:String,name:String,path:Option<String>,version:Option<String>,status:String,evidence:String,
 }
+pub(crate) fn character_runtime_paths(app:&tauri::AppHandle,root:&Path)->Result<Overrides,String>{
+    let mut result=read_overrides(app,root)?;
+    let config=fs::read(root.join("config/default.json")).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);
+    if !result.contains_key("sd"){
+        if let Some(path)=sd_dependency(root,&config,&result).path{result.insert("sd".into(),path);}
+    }
+    if !result.contains_key("blender"){
+        let mut candidates=blender_candidates(root);
+        if config["paths"]["blender"].as_str().unwrap_or("blender")!="blender"{candidates.insert(0,configured(root,&config,"blender","blender"));}
+        if let Some(path)=locate(&["blender"],&candidates){result.insert("blender".into(),path);}
+    }
+    Ok(result)
+}
 pub(crate) fn image_runtime(root:&Path,overrides:&Overrides)->ImageRuntime{
     let config=fs::read(root.join("config/default.json")).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);
     let d=sd_dependency(root,&config,overrides);
