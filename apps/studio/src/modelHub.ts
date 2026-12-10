@@ -145,11 +145,39 @@ function providerModels(){
     imageRuntimeCard()+
     '<p class="muted">Reported roles are suggested from metadata. Manual declarations remain available and require confirmation if not advertised. Text and embedding smoke tests are available; image/vision, tool-use and reasoning quality tests are not yet implemented. Register a model for each desired role, then choose defaults in Assignments.</p>';
 }
-function overview(){
-  return '<h2>Pipeline-specific model files</h2><p class="muted">These are expected weights for image and 3D processing, not your Ollama language model inventory. <button data-hub="tab" data-tab="providers">View provider models</button></p><p class="muted">Default locations come from config/default.json. Locate existing weights on any drive or enter an absolute path. Overrides are saved for Studio’s pipeline inventory; current CLI profiles are unchanged. File presence does not verify model identity or compatibility.</p>'+(data?.catalogue_warning?'<p class="notice" role="status">'+esc(data.catalogue_warning)+'</p>':"")+'<div class="hub-catalogue">'+(data?.catalogue||[]).map(r=>{
+// Group by declared pipeline capability, not filename or inference backend.
+const pipelineCategories:readonly {role:Role;title:string;description:string}[]=[
+  {role:"image",title:"Image generation",description:"Text-to-image and reference artwork."},
+  {role:"image_edit",title:"Image editing",description:"Modify reference images and produce additional views."},
+  {role:"geometry",title:"3D geometry generation",description:"Generate meshes from reference images."},
+  {role:"texture",title:"Texture generation",description:"Generate and apply surface textures to 3D assets."},
+  {role:"reasoning",title:"Language and reasoning",description:"Pipeline-specific language models."},
+  {role:"vision",title:"Vision and image understanding",description:"Pipeline-specific visual analysis models."},
+  {role:"embedding",title:"Embeddings",description:"Pipeline-specific vector representations."}
+];
+let pipelineFilter:string="all";
+function recipeCard(r:Recipe){
     const count=r.files.filter(f=>f.present).length;
     return '<section class="panel hub-recipe"><div class="hub-row"><div><strong>'+esc(r.name)+'</strong><small>'+esc(roleName(r.role))+' · '+esc(r.backend)+'</small></div><span class="'+(r.files.length&&count===r.files.length?'found':'muted')+'">'+(r.files.length?count+'/'+r.files.length+' files found':'Runtime-managed')+'</span></div><p>'+esc(r.note)+'</p><details'+(r.files.some(f=>!f.present||f.overridden)?' open':'')+'><summary>Model files and locations</summary>'+r.files.map(componentRow).join("")+'</details><button data-hub="inspect" data-repo="'+esc(r.repo)+'"'+disabled()+'>Browse repository</button></section>';
-  }).join("")+'</div>';
+}
+function pipelineSection(title:string,description:string,recipes:Recipe[]){
+  const complete=recipes.filter(r=>r.files.length>0&&r.files.every(f=>f.present)).length;
+  const missing=recipes.filter(r=>r.files.some(f=>!f.present)).length;
+  const runtimeManaged=recipes.filter(r=>r.files.length===0).length;
+  const counts=[recipes.length+" "+(recipes.length===1?"model":"models"),complete?complete+" with files found":"",missing?missing+" with missing files":"",runtimeManaged?runtimeManaged+" runtime-managed":""].filter(Boolean).join(" · ");
+  return '<section class="pipeline-category"><div class="pipeline-category-heading"><div><h3>'+esc(title)+'</h3><p class="muted">'+esc(description)+'</p></div><small>'+esc(counts)+'</small></div><div class="hub-catalogue pipeline-recipes">'+recipes.map(recipeCard).join("")+'</div></section>';
+}
+function overview(){
+  const catalogue=data?.catalogue||[];
+  const groups=pipelineCategories.map(c=>({...c,recipes:catalogue.filter(r=>r.role===c.role)})).filter(c=>c.recipes.length);
+  const other=catalogue.filter(r=>!pipelineCategories.some(c=>c.role===r.role));
+  const filters=[{role:"all",title:"All types",count:catalogue.length},...groups.map(c=>({role:c.role,title:c.title,count:c.recipes.length})),...(other.length?[{role:"other",title:"Other / unclassified",count:other.length}]:[])];
+  const active=filters.some(f=>f.role===pipelineFilter)?pipelineFilter:"all";
+  return '<h2>Pipeline models by capability</h2><p class="muted">Specialized model weights for production workflows. Language server models are listed separately in Provider models. <button data-hub="tab" data-tab="providers">View provider models</button></p><p class="muted">Locate existing weights on any drive or enter an absolute path. Defaults come from config/default.json. File counts indicate presence only, not verified compatibility or readiness. Studio path overrides do not change current CLI profiles.</p>'+
+    (data?.catalogue_warning?'<p class="notice" role="status">'+esc(data.catalogue_warning)+'</p>':"")+
+    (catalogue.length?'<div class="pipeline-filters" role="group" aria-label="Filter pipeline model types">'+filters.map(f=>'<button type="button" data-hub="pipeline-filter" data-type="'+esc(f.role)+'" aria-pressed="'+String(f.role===active)+'">'+esc(f.title)+' <small>'+f.count+'</small></button>').join("")+'</div>'+
+      groups.filter(c=>active==="all"||active===c.role).map(c=>pipelineSection(c.title,c.description,c.recipes)).join("")+
+      (other.length&&(active==="all"||active==="other")?pipelineSection("Other / unclassified","Recipes without a recognized capability category.",other):""):'<p class="muted">No pipeline model recipes are available in the current catalogue.</p>');
 }
 function downloadLocation(){
   const path=data?.download_directory||"";
@@ -188,6 +216,7 @@ async function inspectRepo(repo:string){tab="browse";current=null;selectedFile="
 export async function handleHubClick(target:HTMLElement,redraw:()=>void){
   const action=target.dataset.hub;
   if(action==="tab"){tab=target.dataset.tab as Tab;redraw();if(tab==="providers"&&!providers)void refreshProviders(redraw);return;}
+  if(action==="pipeline-filter"){pipelineFilter=target.dataset.type||"all";redraw();return;}
   if(action==="refresh-providers"){if(!busy)await refreshProviders(redraw);return;}
   if(busy)return;
   if(action==="detect-capability"||action==="detect-all-capabilities"){

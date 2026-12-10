@@ -812,3 +812,15 @@ server capability detection. No image generation is invoked. Installed
 but offline LLM/VLM executables are also retained in Provider models.
 Image generation tests, runtime installation, and execution routing are
 separate work. Native validation remains required.
+
+## UI-013C — Pipeline model categories
+
+Pipeline models are grouped by their declared recipe role, with sections
+for image generation, image editing, 3D geometry generation and texture
+generation. Additional recognized roles and an unclassified fallback
+appear only when matching recipes exist. Type filter buttons show recipe
+counts and select a single section or all sections. Section summaries
+distinguish complete file-presence probes, missing files and runtime-managed
+weights without claiming functional readiness. Existing per-component
+locations, file probes and repository browsing remain unchanged. This is
+a presentation-only change; no models are loaded or downloaded.
