@@ -13,9 +13,12 @@ type Model = {id:string;name:string;role:Role|null;source:string;path?:string;en
 type Inventory = {catalogue:Recipe[];catalogue_warning?:string|null;models:Model[];assignments:Partial<Record<Role,string>>;hub_available:boolean};
 type Result = {repo:string;task:string;downloads:number};
 type Repository = {repo:string;revision:string;license:string;gated:boolean;files:{name:string;bytes:number}[];truncated:boolean};
-type Tab = "overview"|"browse"|"library"|"assignments";
+type Tab = "overview"|"providers"|"browse"|"library"|"assignments";
+type Provider={id:string;name:string;endpoint:string;status:string;models:string[];evidence:string};
+type ProviderSnapshot={preference:{engine:string};engines:Provider[]};
+let providers:ProviderSnapshot|null=null,providerBusy=false,providerError="",providerEpoch=0;
 
-let root="", tab:Tab="overview", data:Inventory|null=null, results:Result[]=[];
+let root="", tab:Tab="providers", data:Inventory|null=null, results:Result[]=[];
 let current:Repository|null=null, selectedFile="", term="", busy="", error="", notice="";
 let loaded=false, registerSource="server";
 const esc=(v:unknown)=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
@@ -30,8 +33,19 @@ async function operation(label:string, fn:()=>Promise<void>, redraw:()=>void) {
   try{await fn();}catch(e){error=String(e);}finally{busy="";redraw();}
 }
 async function refresh(){data=await request<Inventory>({action:"inventory"});loaded=true;}
+async function refreshProviders(redraw:()=>void){
+  if(providerBusy)return;
+  const epoch=++providerEpoch;
+  providerBusy=true;providerError="";redraw();
+  try{
+    const snapshot=await invoke<ProviderSnapshot>("inference_snapshot");
+    if(epoch===providerEpoch)providers=snapshot;
+  }catch(e){if(epoch===providerEpoch)providerError=String(e);}
+  finally{if(epoch===providerEpoch){providerBusy=false;redraw();}}
+}
 export function openModelHub(repository:string,redraw:()=>void){
-  if(root!==repository){if(busy)return;root=repository;data=null;results=[];current=null;loaded=false;error="";notice="";}
+  if(root!==repository){if(busy)return;root=repository;data=null;results=[];current=null;loaded=false;error="";notice="";providers=null;providerBusy=false;providerEpoch++;}
+  void refreshProviders(redraw);
   if(!loaded&&!busy)void operation("Checking local models…",refresh,redraw);
 }
 function modelRow(m:Model){
@@ -49,8 +63,26 @@ function componentRow(f:Component){
     (f.overridden?'<button type="button" data-hub="reset-component" data-component="'+esc(f.component)+'"'+disabled()+'>Use default</button>':'')+
     '</div></form></div>';
 }
+function providerModels(){
+  const engines=(providers?.engines||[]).filter(e=>e.status==="API responding"||e.id===providers?.preference.engine);
+  return '<div class="section-head"><h2>Models reported by local inference providers</h2><button data-hub="refresh-providers" '+(providerBusy?"disabled":"")+'>Detect providers</button></div>'+
+    '<p class="muted">Ollama and other inference servers manage their own model files. Use the model identifiers below; do not locate, rename or copy Ollama blobs. Image diffusion, VAE and 3D checkpoints are separate requirements under Pipeline models.</p>'+
+    (providerBusy?'<p role="status">Querying local inference servers…</p>':'')+
+    (providerError?'<p role="alert" class="notice error">'+esc(providerError)+'</p>':'')+
+    (!engines.length&&!providerBusy?'<p>No responding local provider detected. Start your existing server and choose Detect providers, or configure its port in Settings.</p>':'')+
+    engines.map(e=>'<section class="panel"><div class="hub-row"><div><strong>'+esc(e.name)+(e.id===providers?.preference.engine?' · Default':'')+'</strong><small>'+esc(e.endpoint)+'</small></div><span>'+esc(e.status)+'</span></div>'+
+    '<p class="muted">'+esc(e.evidence)+'</p>'+
+    (e.models.length?e.models.map(model=>{
+      const registered=(data?.models||[]).filter(m=>m.source==="server"&&m.endpoint===e.endpoint&&m.model===model);
+      return '<form class="hub-row hub-inline" data-hub-form="register-provider"><div><strong>'+esc(model)+'</strong><small>'+ (registered.length?esc(registered.map(m=>roleName(m.role)).join(", ")):"Provider-managed · no separate file required")+'</small></div>'+
+      '<input type="hidden" name="provider" value="'+esc(e.id)+'"><input type="hidden" name="model" value="'+esc(model)+'">'+
+      '<select name="role" aria-label="Declare model capability"><option value="reasoning">Reasoning / LLM</option><option value="vision">Vision / VLM</option><option value="embedding">Embeddings</option></select>'+
+      '<button'+(busy||!data?" disabled":"")+'>Register model</button></form>';
+    }).join(""):'<p>No model IDs currently reported.</p>')+'</section>').join("")+
+    '<p class="muted">Registration is a local preference, not a capability or inference test. Choose only capabilities supported by that model; use Assignments to select defaults.</p>';
+}
 function overview(){
-  return '<h2>Existing pipeline models</h2><p class="muted">Default locations come from config/default.json. Locate existing weights on any drive or enter an absolute path. Overrides are saved for Studio’s pipeline inventory; current CLI profiles are unchanged. File presence does not verify model identity or compatibility.</p>'+(data?.catalogue_warning?'<p class="notice" role="status">'+esc(data.catalogue_warning)+'</p>':"")+'<div class="hub-catalogue">'+(data?.catalogue||[]).map(r=>{
+  return '<h2>Pipeline-specific model files</h2><p class="muted">These are expected weights for image and 3D processing, not your Ollama language model inventory. <button data-hub="tab" data-tab="providers">View provider models</button></p><p class="muted">Default locations come from config/default.json. Locate existing weights on any drive or enter an absolute path. Overrides are saved for Studio’s pipeline inventory; current CLI profiles are unchanged. File presence does not verify model identity or compatibility.</p>'+(data?.catalogue_warning?'<p class="notice" role="status">'+esc(data.catalogue_warning)+'</p>':"")+'<div class="hub-catalogue">'+(data?.catalogue||[]).map(r=>{
     const count=r.files.filter(f=>f.present).length;
     return '<section class="panel hub-recipe"><div class="hub-row"><div><strong>'+esc(r.name)+'</strong><small>'+esc(roleName(r.role))+' · '+esc(r.backend)+'</small></div><span class="'+(r.files.length&&count===r.files.length?'found':'muted')+'">'+(r.files.length?count+'/'+r.files.length+' files found':'Runtime-managed')+'</span></div><p>'+esc(r.note)+'</p><details'+(r.files.some(f=>!f.present||f.overridden)?' open':'')+'><summary>Model files and locations</summary>'+r.files.map(componentRow).join("")+'</details><button data-hub="inspect" data-repo="'+esc(r.repo)+'"'+disabled()+'>Browse repository</button></section>';
   }).join("")+'</div>';
@@ -77,17 +109,18 @@ function assignments(){
 }
 export function renderModelHub(){
   return '<h1>Model Hub</h1><p class="lead">Discover, manage and assign AI models. Local-first, powered by Hugging Face.</p>'+
-    '<div class="hub-tabs">'+([["overview","Pipeline models"],["browse","Discover"],["library","My models"],["assignments","Assignments"]] as [Tab,string][]).map(([t,l])=>'<button data-hub="tab" data-tab="'+t+'" class="'+(tab===t?'active':'')+'">'+l+'</button>').join("")+'<button data-hub="refresh"'+disabled()+'>Refresh</button></div>'+
+    '<div class="hub-tabs">'+([["providers","Provider models"],["overview","Pipeline models"],["browse","Discover"],["library","My models"],["assignments","Assignments"]] as [Tab,string][]).map(([t,l])=>'<button data-hub="tab" data-tab="'+t+'" class="'+(tab===t?'active':'')+'">'+l+'</button>').join("")+'<button data-hub="refresh"'+disabled()+'>Refresh</button></div>'+
     (busy?'<div class="notice" role="status">'+esc(busy)+'</div>':'')+(error?'<div class="notice error" role="alert">'+esc(error)+'</div>':'')+(notice?'<div class="notice">'+esc(notice)+'</div>':'')+
     (data&&!data.hub_available?'<div class="notice">Hugging Face support is not installed in the selected Python environment. See apps/studio/README.md for setup. Local discovery and registration still work.</div>':'')+
-    (!data?'<p class="muted">Model inventory not loaded.</p>':tab==="overview"?overview():tab==="browse"?browse():tab==="library"?library():assignments());
+    (tab==="providers"?providerModels():!data?'<p class="muted">Model inventory not loaded.</p>':tab==="overview"?overview():tab==="browse"?browse():tab==="library"?library():assignments());
 }
 async function inspectRepo(repo:string){tab="browse";current=null;selectedFile="";current=await request<Repository>({action:"inspect",repo});}
 export async function handleHubClick(target:HTMLElement,redraw:()=>void){
   const action=target.dataset.hub;
-  if(action==="tab"){tab=target.dataset.tab as Tab;redraw();return;}
+  if(action==="tab"){tab=target.dataset.tab as Tab;redraw();if(tab==="providers"&&!providers)void refreshProviders(redraw);return;}
+  if(action==="refresh-providers"){await refreshProviders(redraw);return;}
   if(busy)return;
-  if(action==="refresh")await operation("Checking local models…",refresh,redraw);
+  if(action==="refresh"){void refreshProviders(redraw);await operation("Checking local models…",refresh,redraw);}
   if(action==="locate-component"){
     const component=target.dataset.component||"",suffix=target.dataset.suffix||"";
     await operation("Choose an existing model file…",async()=>{
@@ -121,7 +154,16 @@ export async function handleHubForm(form:HTMLFormElement,redraw:()=>void){
   const action=form.dataset.hubForm;
   if(!action||busy)return;
   const fields=Object.fromEntries(new FormData(form));
-  if(action==="search"){term=String(fields.query||"");await operation("Searching Hugging Face…",async()=>{results=await request<Result[]>({action:"search",query:term});if(!results.length)notice="No matching models.";},redraw);}
+  if(action==="register-provider"){
+    const engine=providers?.engines.find(e=>e.id===fields.provider&&e.status==="API responding");
+    const model=String(fields.model||""),role=String(fields.role||"");
+    if(!engine||!engine.models.includes(model)||!["reasoning","vision","embedding"].includes(role)){error="Refresh provider discovery and select a reported model.";redraw();return;}
+    await operation("Registering provider model…",async()=>{
+      await request({action:"register",source:"server",name:model.slice(0,160),model,endpoint:engine.endpoint,role});
+      await refresh();notice="Provider model registered. Choose it in Assignments.";
+    },redraw);
+  }
+  else if(action==="search"){term=String(fields.query||"");await operation("Searching Hugging Face…",async()=>{results=await request<Result[]>({action:"search",query:term});if(!results.length)notice="No matching models.";},redraw);}
   else if(action==="inspect")await operation("Inspecting repository…",()=>inspectRepo(String(fields.repo||"")),redraw);
   else await operation("Saving local model registry…",async()=>{
     await request({action,...fields});await refresh();notice=action==="set_component_location"?"Model location saved and inventory refreshed.":"Model registry saved.";
