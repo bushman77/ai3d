@@ -35,6 +35,17 @@ type CharacterDesign={name:string;positive_prompt:string;negative_prompt:string;
 let characterDesign:CharacterDesign|null=null;
 let characterRepository="",characterSaved=false,characterDirty=false,characterEditorOpen=false;
 let characterSettingsFeedback="",returnToCharacterSettings=false;
+type CharacterFilter="all"|"drafts"|"generated";
+let characterFilter:CharacterFilter="all";
+const isDraft=(p:Project)=>p.kind==="Characters"&&p.evidence==="character_design.json";
+function characterMatches(p:Project,filter:CharacterFilter){
+  return p.kind==="Characters"&&(filter==="all"||(filter==="drafts"?isDraft(p):!isDraft(p)));
+}
+function characterTabs(){
+  const all=projects().filter(p=>p.kind==="Characters");
+  const tabs:[CharacterFilter,string][]=[["all","All characters"],["drafts","Drafts"],["generated","Generated"]];
+  return '<div class="character-library-tabs" role="group" aria-label="Character library">'+tabs.map(([id,label])=>'<button type="button" data-character-filter="'+id+'" aria-pressed="'+String(characterFilter===id)+'">'+label+' <span>'+all.filter(p=>characterMatches(p,id)).length+'</span></button>').join("")+'</div>';
+}
 function beginCharacter(){
   if(characterDirty&&characterRepository===settings.repository&& !window.confirm("Discard the unsaved character design?"))return;
   characterDesign={name:"",positive_prompt:"",negative_prompt:"",generation:{...settings.image_generation}};
@@ -45,7 +56,7 @@ function characterEditor(){
   if(!characterDesign)return "";
   const d=characterDesign,g=d.generation;
   const field=(name:string,label:string,value:string)=>`<label for="${name}">${label}<textarea id="${name}" name="${name}" maxlength="16000" ${name==="positive_prompt"?"required":""} rows="8">${escape(value)}</textarea></label>`;
-  return `<div class="section-head"><h1>${characterSaved?"Character design":"Create New Character"}</h1><button data-action="close-character-design">Back to Characters</button></div>
+  return `<div class="section-head"><h1>${characterSaved?"Character design":"Create New Character"}</h1><div class="character-library-links"><button data-action="show-character-drafts" ${busy?"disabled":""}>Browse drafts</button><button data-action="close-character-design" ${busy?"disabled":""}>Back to Characters</button></div></div>
     <p class="lead">Design a character from positive and negative prompts.</p>
     <form id="character-design-form" class="character-design-form">
       <section class="panel character-design-fields">
@@ -53,7 +64,7 @@ function characterEditor(){
         ${field("positive_prompt","Positive prompt — describe the character",d.positive_prompt)}
         ${field("negative_prompt","Negative prompt — what to avoid",d.negative_prompt)}
         <div class="actions"><button type="submit" class="primary" ${busy?"disabled":""}>${characterSaved?"Save design":"Save draft"}</button><button type="button" data-action="image-generation-settings">Generation settings</button></div>
-        <p class="muted">Saved designs appear in Characters. Image generation and live preview execution are not connected yet.</p>
+        <p class="muted">${characterSaved?'Saved in <span class="path">'+escape("outputs/"+d.name+"/character_design.json")+'</span>. Open it again in Characters / Drafts.':"Save draft to make this design available in Characters / Drafts."} Image generation and live preview execution are not connected yet.</p>
       </section>
       <section class="panel character-preview-panel"><h2>Reference preview</h2><div class="character-preview-empty">No reference generated</div>
         <h3>Generation settings snapshot</h3>
@@ -88,6 +99,7 @@ function leaveEditor(){unmountEditor?.();unmountEditor=null;selected=null;}
 function navigate(next: Page) { leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
 const previewFailures=new Map<string,string>();
 function art(p:Project){
+  if(isDraft(p))return '<span class="project-art draft-art"><span aria-hidden="true">▤</span><small>Draft</small><span class="preview-state">Not generated</span></span>';
   const preview=previewCache.get(p.path),generated=preview?.startsWith("data:image/png;base64,");
   const status=preview?(generated?"Generated preview":"Project image"):previewCache.has(p.path)?"Preview unavailable":"Loading preview";
   return '<span class="project-art '+escape(p.kind.toLowerCase())+(preview?' has-preview':'')+'" data-preview-project="'+escape(p.path)+'" title="'+escape(previewFailures.get(p.path)||status)+'">'+
@@ -153,14 +165,14 @@ function hydratePreviews(){
 }
 function card(p: Project) {
   const date = p.modified ? new Date(p.modified*1000).toLocaleDateString() : "Unknown";
-  return `<button class="project-card" data-project="${escape(p.path)}">
+  return `<button class="project-card${isDraft(p)?" character-draft-card":""}" data-project="${escape(p.path)}">
     ${art(p)}
-    <span class="project-info"><strong>${escape(p.name)}</strong><span>${escape(p.detail)}</span><small>${escape(date)}</small></span>
+    <span class="project-info"><strong>${escape(p.name)}</strong><span>${isDraft(p)?"Saved design · Open draft":escape(p.detail)}</span><small>${escape(date)}</small></span>
   </button>`;
 }
-function cards(rows: Project[]) {
+function cards(rows: Project[],emptyMessage="No matching local projects. Check your repository path or generate an output with an existing pipeline.") {
   return rows.length ? `<div class="project-grid">${rows.map(card).join("")}</div>` :
-    '<div class="empty">No matching local projects. Check your repository path or generate an output with an existing pipeline.</div>';
+    '<div class="empty">'+escape(emptyMessage)+'</div>';
 }
 function settingsForm() {
   return `<section class="panel settings-panel"><h2>Workspace location</h2>
@@ -190,11 +202,13 @@ function content() {
   if (page==="Model Hub") return renderModelHub();
   if (page==="Settings") return (returnToCharacterSettings&&characterDesign&&characterRepository===settings.repository?'<div class="actions"><button data-action="return-character-settings">← Return to character design</button></div>':"")+renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">Project renderers open in the central Studio workspace.</p></section>`,settings.performance,settings.image_generation);
   if (page==="Job manager") return '<h1>Job manager</h1><section class="panel"><h2>Processing controller</h2><p>Not connected yet. Existing CLI pipelines continue to work independently. No jobs are simulated or started by Studio.</p></section>';
-  const rows = projects().filter(p=>(page==="Projects"||page==="Asset library"||p.kind===page)
+  const rows = projects().filter(p=>(page==="Projects"||page==="Asset library"||(page==="Characters"?characterMatches(p,characterFilter):p.kind===page))
     && (!search||[p.name,p.detail,p.path].join(" ").toLowerCase().includes(search.toLowerCase())));
+  const emptyMessage=page==="Characters"&&characterFilter==="drafts"?(search?"No saved drafts match this filter.":"No saved character drafts in this workspace. Click Create New, enter a name and positive prompt, then Save draft."):undefined;
   return `<h1>${escape(label(page))}</h1><p class="lead">${escape(descriptions[page]||"Browse all recognized local pipeline outputs.")}</p>
     <div class="actions"><input id="search" aria-label="Filter projects" placeholder="Filter projects…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button>${page==="Characters"?'<button class="primary" data-action="new-character">+ Create New</button><button data-action="image-generation-settings">Generation settings</button>'+ (characterDesign&&characterDirty&&characterRepository===settings.repository?'<button data-action="resume-character-design">Continue unsaved design</button>':""):""}</div>
-    <p class="muted">${rows.length} matching output${rows.length===1?"":"s"}</p>${cards(rows)}`;
+    ${page==="Characters"?characterTabs():""}
+    <p class="muted">${rows.length} matching ${page==="Characters"?(characterFilter==="drafts"?(rows.length===1?"draft":"drafts"):(rows.length===1?"character":"characters")):"output"+(rows.length===1?"":"s")}</p>${cards(rows,emptyMessage)}`;
 }
 function render() {
   // The editor owns its viewport lifecycle. Do not tear it down because
@@ -239,6 +253,16 @@ app.addEventListener("click",async event=>{
   if(target.dataset.action==="use-managed-workspace"){await initializeWorkspace(true);return;}
   if(target.dataset.action==="initialize-workspace"){await initializeWorkspace();return;}
   if(target.dataset.action==="new-character"){if(!busy)beginCharacter();return;}
+  if(target.dataset.characterFilter){
+    const filter=target.dataset.characterFilter;
+    if(page==="Characters"&&!busy&&(filter==="all"||filter==="drafts"||filter==="generated")){
+      characterFilter=filter;search="";render();
+    }return;
+  }
+  if(target.dataset.action==="show-character-drafts"){
+    if(!busy){characterEditorOpen=false;characterFilter="drafts";search="";page="Characters";await scan();}
+    return;
+  }
   if(target.dataset.action==="resume-character-design"){characterEditorOpen=true;render();return;}
   if(target.dataset.action==="close-character-design"){characterEditorOpen=false;render();return;}
   if(target.dataset.action==="apply-generation-defaults"){
@@ -369,7 +393,8 @@ app.addEventListener("submit",async event=>{
     try{
       characterDesign=await invoke<CharacterDesign>("save_character_design",{repository:characterRepository,design,update:characterSaved});
       characterSaved=true;characterDirty=false;characterSettingsFeedback="";busy=false;
-      await scan();message="Character design saved.";render();
+      characterFilter="drafts";search="";
+      await scan();message="Character design saved. Find it in Characters / Drafts.";render();
     }catch(e){error=String(e);busy=false;render();}
     return;
   }

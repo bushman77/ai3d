@@ -248,3 +248,13 @@ main.editor-main{padding:0;display:flex;flex-direction:column;overflow:hidden}
 @media(max-width:900px){.character-design-form{grid-template-columns:1fr}}
 .character-settings-feedback{margin:0;color:#a6d9b6;font-size:13px;line-height:1.5}
 .character-settings-feedback:empty{margin:0;display:none}
+
+/* Character library: separate designs from generated assets. */
+.character-library-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+.character-library-tabs button{display:flex;align-items:center;gap:9px;padding:8px 12px}
+.character-library-tabs button[aria-pressed="true"]{background:#304766;border-color:#6587ae;color:#edf5ff}
+.character-library-tabs button span{font-size:11px;color:inherit;opacity:.8}
+.character-library-links{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.character-draft-card{border-color:#806a47}
+.project-art.draft-art{background:radial-gradient(ellipse at 70% 0%,#625337,#302b28 60%,#272a32)}
+.project-art.draft-art>span:not(.preview-state){color:#e4c692}

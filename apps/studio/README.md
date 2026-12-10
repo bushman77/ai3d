@@ -908,3 +908,10 @@ The character editor explicitly reports whether applying saved generation
 settings changed the design or whether it already matches. A shortcut
 returns from generation settings to the current character without losing
 its prompt text. Applying settings does not start a job or persist a draft.
+
+Characters has All characters, Drafts and Generated library filters with
+workspace counts. Drafts display a distinct card without requesting a
+nonexistent thumbnail. Browse drafts in the editor returns to the saved
+library and refreshes the workspace scan. Saving reports the design path
+and selects Drafts as the next library view. Unsaved designs remain in
+session memory only; generated outputs remain in Generated.
