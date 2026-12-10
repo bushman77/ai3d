@@ -170,16 +170,36 @@ def inspect(repo):
     return dict(repo=repo, revision=info.sha, license=str(license_id or "Not declared"),
                 gated=bool(info.gated), files=files[:2000], truncated=len(files)>2000)
 
-def check_download_space(repo, name, revision, size, reserve_gib):
+def cache_destination(value):
+    if value:
+        require(isinstance(value, str) and len(value) <= 4096, "Invalid cache directory")
+        path = Path(value).expanduser()
+        require(path.is_absolute() and path.is_dir(), "Choose an existing absolute cache directory")
+    else:
+        from huggingface_hub import constants
+        path = Path(constants.HF_HUB_CACHE).expanduser()
+    path = path.resolve()
+    require(path != path.parent, "Choose a cache subdirectory rather than a drive root")
+    return path
+
+def set_download_directory(root, req):
+    value = req.get("path", "")
+    require(isinstance(value, str), "Invalid cache directory")
+    data = read_registry(root)
+    data["download_directory"] = str(cache_destination(value)) if value else ""
+    save_registry(root, data)
+    return {"download_directory": data["download_directory"]}
+
+def check_download_space(repo, name, revision, size, reserve_gib, destination=None):
     """Use the SDK's effective cache destination, not repository disk capacity."""
     from huggingface_hub import constants, try_to_load_from_cache
     require(isinstance(reserve_gib, (int, float)) and not isinstance(reserve_gib, bool)
             and math.isfinite(reserve_gib) and 0 <= reserve_gib <= 65536,
             "Invalid minimum free storage reserve")
-    cached = try_to_load_from_cache(repo, name, revision=revision, cache_dir=constants.HF_HUB_CACHE)
+    destination = cache_destination(str(destination)) if destination is not None else cache_destination("")
+    cached = try_to_load_from_cache(repo, name, revision=revision, cache_dir=str(destination))
     if isinstance(cached, str) and file_status(Path(cached))["bytes"] == size:
         return
-    destination = Path(constants.HF_HUB_CACHE).expanduser().resolve()
     existing = destination
     while not existing.exists() and existing != existing.parent:
         existing = existing.parent
@@ -196,6 +216,13 @@ def download(root, request):
     rev = request["revision"]
     require(isinstance(rev, str) and REVISION.fullmatch(rev), "Inspect the repository first")
     require(request.get("confirmed") is True, "Explicit download confirmation required")
+    chosen = request.get("destination", read_registry(root).get("download_directory", ""))
+    # Set the transfer backend before importing the SDK. Keep custom-cache
+    # downloads on that filesystem instead of an independent Xet cache.
+    if chosen:
+        destination = cache_destination(chosen)
+    else:
+        destination = None
     api, fetch = hub()
     info = api.model_info(repo, revision=rev, files_metadata=True, timeout=20)
     require(info.sha == rev, "Repository revision mismatch")
@@ -205,10 +232,19 @@ def download(root, request):
     data = read_registry(root)
     existing = next((m for m in data["models"] if m.get("repo")==repo and m.get("revision")==rev
                      and m.get("filename")==name), None)
-    if existing and file_status(Path(existing["path"]))["bytes"] == match.size:
+    if existing and file_status(Path(existing["path"]))["bytes"] == match.size and (
+            destination is None or Path(existing["path"]).resolve().is_relative_to(destination)):
         return existing
-    check_download_space(repo, name, rev, match.size, request.get("minimum_free_gib", 2.0))
-    path = Path(fetch(repo_id=repo, filename=name, revision=rev, endpoint=ENDPOINT))
+    reserve = request.get("minimum_free_gib", 2.0)
+    kwargs = {}
+    if destination is not None:
+        check_download_space(repo, name, rev, match.size, reserve, destination)
+        kwargs["cache_dir"] = str(destination)
+    else:
+        check_download_space(repo, name, rev, match.size, reserve)
+    path = Path(fetch(repo_id=repo, filename=name, revision=rev, endpoint=ENDPOINT, **kwargs))
+    if destination is not None:
+        require(path.resolve().is_relative_to(destination), "Download returned a path outside selected cache")
     require(path.is_file() and path.stat().st_size == match.size, "Downloaded file size mismatch")
     record = dict(id=existing["id"] if existing else uuid.uuid4().hex,
                   name=name, repo=repo, revision=rev, filename=name, path=str(path),
@@ -293,7 +329,8 @@ def inventory(root):
     except (OSError, ValueError, KeyError, TypeError) as exc:
         recipes, warning = [], f"Pipeline catalogue unavailable: {exc}. Existing models and Hub browsing remain available."
     return dict(catalogue=recipes, catalogue_warning=warning, models=data["models"], assignments=data["assignments"],
-                hub_available=importlib.util.find_spec("huggingface_hub") is not None)
+                hub_available=importlib.util.find_spec("huggingface_hub") is not None,
+                download_directory=data.get("download_directory", ""))
 
 def dispatch(root, req):
     action = req["action"]
@@ -301,6 +338,7 @@ def dispatch(root, req):
     if action=="search": return search(req["query"])
     if action=="inspect": return inspect(req["repo"])
     if action=="download": return download(root, req)
+    if action=="set_download_directory": return set_download_directory(root, req)
     if action=="register": return register(root, req)
     if action=="assign": return assign(root, req)
     if action=="declare": return declare(root, req)
@@ -310,6 +348,10 @@ def dispatch(root, req):
 if __name__=="__main__":
     try:
         request = json.load(sys.stdin)
+        if request.get("action") == "download":
+            # SDK constants and Xet flags are evaluated on import.
+            if request.get("destination", read_registry(Path.cwd()).get("download_directory", "")):
+                os.environ["HF_HUB_DISABLE_XET"] = "1"
         print(json.dumps(dispatch(Path.cwd(), request)))
     except Exception as exc:
         print(str(exc), file=sys.stderr)
