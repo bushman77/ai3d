@@ -33,6 +33,7 @@ struct Volume {
     filesystem: String,
     total_bytes: u64,
     available_bytes: u64,
+    storage_hint: Option<String>,
 }
 #[derive(Debug, Serialize)]
 struct Probe {
@@ -287,6 +288,18 @@ fn windows_gpus(warnings:&mut Vec<String>)->Vec<Gpu>{
 }
 #[cfg(windows)]
 fn windows_drives(warnings:&mut Vec<String>)->Vec<Drive>{
+    let modern=r#"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json -InputObject @(Get-Disk | Sort-Object Number | ForEach-Object { [pscustomobject]@{Number=$_.Number; FriendlyName=$_.FriendlyName; Manufacturer=$_.Manufacturer; BusType=[string]$_.BusType; Size=$_.Size} }) -Compress"#;
+    match powershell(modern){
+        Ok(v) if v.as_array().is_some_and(|rows|!rows.is_empty()&&rows.iter().all(|d|number(&d["Number"]).is_some()))=>{
+            return v.as_array().unwrap().iter().map(|d|Drive{
+                id:format!(r"\\.\PHYSICALDRIVE{}",number(&d["Number"]).unwrap()),
+                manufacturer:field(d,"Manufacturer"),model:field(d,"FriendlyName"),
+                transport:field(d,"BusType"),capacity_bytes:number(&d["Size"]),
+                source:"Windows Get-Disk (reported storage bus)"}).collect();
+        }
+        Ok(_)=>warnings.push("Get-Disk returned no usable disk rows; using legacy CIM interface labels.".into()),
+        Err(e)=>warnings.push(format!("Get-Disk unavailable; using legacy CIM interface labels: {e}")),
+    }
     let script=r#"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json -InputObject @(Get-CimInstance Win32_DiskDrive | Select-Object DeviceID,Manufacturer,Model,InterfaceType,Size) -Compress"#;
     match powershell(script){
         Ok(v)=>v.as_array().into_iter().flatten().map(|d|Drive{
@@ -295,6 +308,37 @@ fn windows_drives(warnings:&mut Vec<String>)->Vec<Drive>{
             source:"Windows CIM disk device (interface type may be generic)"}).collect(),
         Err(e)=>{warnings.push(format!("Windows disk inventory: {e}"));vec![]}
     }
+}
+// Never infer cloud backing from a drive letter alone.
+fn storage_hint(name:&str,filesystem:&str)->Option<String>{
+    let label=name.to_ascii_lowercase();
+    let fs=filesystem.to_ascii_lowercase();
+    if label.contains("google drive")||label.contains("googledrive")||fs.contains("drivefs")||fs.contains("google drive"){
+        Some("Possible Google Drive / cloud-backed volume".into())
+    }else if fs.starts_with("fuse.rclone")||fs.starts_with("fuse.gdrive"){
+        Some("Possible cloud-backed volume".into())
+    }else if ["cifs","smbfs","nfs","nfs4","sshfs","fuse.sshfs"].contains(&fs.as_str()){
+        Some("Network filesystem".into())
+    }else{None}
+}
+#[cfg(windows)]
+fn windows_volume_hints()->std::collections::BTreeMap<String,String>{
+    let script=r#"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json -InputObject @(Get-CimInstance Win32_LogicalDisk | Select-Object DeviceID,VolumeName,FileSystem,DriveType,ProviderName) -Compress"#;
+    let mut result=std::collections::BTreeMap::new();
+    if let Ok(v)=powershell(script){
+        for row in v.as_array().into_iter().flatten(){
+            if let Some(id)=field(row,"DeviceID"){
+                let name=field(row,"VolumeName").unwrap_or_default();
+                let provider=field(row,"ProviderName").unwrap_or_default();
+                let fs=field(row,"FileSystem").unwrap_or_default();
+                if let Some(hint)=storage_hint(&format!("{name} {provider}"),&fs)
+                    .or_else(||(number(&row["DriveType"])==Some(4)).then(||"Network / mapped volume".into())){
+                    result.insert(id.to_ascii_uppercase(),hint);
+                }
+            }
+        }
+    }
+    result
 }
 pub fn snapshot()->Hardware{
     let mut system=sysinfo::System::new();
@@ -313,9 +357,17 @@ pub fn snapshot()->Hardware{
         ("CPU inference","Requires a compatible inference executable"),
     ] {probes.push(Probe{name,status:"Not tested",evidence:evidence.into()});}
     let disks=sysinfo::Disks::new_with_refreshed_list();
-    let volumes=disks.list().iter().map(|d|Volume{name:d.name().to_string_lossy().into_owned(),
-        mount:d.mount_point().to_string_lossy().into_owned(),filesystem:d.file_system().to_string_lossy().into_owned(),
-        total_bytes:d.total_space(),available_bytes:d.available_space()}).collect();
+    #[cfg(windows)] let hints=windows_volume_hints();
+    let volumes=disks.list().iter().map(|d|{
+        let name=d.name().to_string_lossy().into_owned();
+        let mount=d.mount_point().to_string_lossy().into_owned();
+        let filesystem=d.file_system().to_string_lossy().into_owned();
+        #[allow(unused_mut)] let mut hint=storage_hint(&name,&filesystem);
+        #[cfg(windows)]{
+            if let Some(saved)=hints.get(&mount.trim_end_matches(['\\','/']).to_ascii_uppercase()){hint=Some(saved.clone());}
+        }
+        Volume{name,mount,filesystem,total_bytes:d.total_space(),available_bytes:d.available_space(),storage_hint:hint}
+    }).collect();
     if gpus.is_empty(){warnings.push("No hardware graphics adapter was identified. This does not prove that the system has no GPU.".into());}
     Hardware{schema:"ai3d.hardware.v1",captured_at_unix_ms:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis().min(u64::MAX as u128) as u64,os:sysinfo::System::long_os_version().unwrap_or_else(||std::env::consts::OS.into()),
         architecture:std::env::consts::ARCH,cpu:system.cpus().first().and_then(|c|nonempty(c.brand())),
@@ -416,6 +468,12 @@ mod tests {
         fs::write(&path,b"{}").unwrap();
         assert!(read_snapshot(&path).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[test] fn volume_hints_require_evidence(){
+        assert!(storage_hint("Google Drive","FAT32").unwrap().contains("Google Drive"));
+        assert!(storage_hint("Local disk","fuse.rclone").is_some());
+        assert!(storage_hint("G:","NTFS").is_none());
+        assert!(storage_hint("share","cifs").is_some());
     }
     #[test] fn ram_disks_are_not_storage_drives(){
         for name in ["zram0","/dev/zram12","ram0","/dev/ram15"] {
