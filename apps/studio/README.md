@@ -824,3 +824,14 @@ distinguish complete file-presence probes, missing files and runtime-managed
 weights without claiming functional readiness. Existing per-component
 locations, file probes and repository browsing remain unchanged. This is
 a presentation-only change; no models are loaded or downloaded.
+
+## UI-013D — Windows GUI startup
+
+The release Studio executable uses the Windows GUI subsystem so launching
+from the Start menu, desktop shortcut or Explorer does not allocate a
+console window. Debug builds retain their console for development.
+Existing background process launches use CREATE_NO_WINDOW and retain
+explicit stdout/stderr pipes (or a viewer log); the compute-probe child
+continues to communicate through redirected handles. Linux is unchanged.
+Rebuild the Windows installer and reinstall to apply the executable
+subsystem change; verify startup and background scans on Windows.

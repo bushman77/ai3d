@@ -1,3 +1,6 @@
+// Release installers are GUI applications on Windows. Keep debug builds console-enabled.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use serde::{Deserialize, Serialize};
 use std::{env, fs, path::{Path, PathBuf}};
 use tauri::Manager;
