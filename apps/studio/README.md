@@ -719,3 +719,20 @@ are not inferred from device presence. Renderer context evidence remains
 separate from compute diagnostics. A regression fixture covers the two-page-
 file example (4096 + 32768 MiB allocated, 89 + 58 MiB used), empty results,
 duplicate rows and invalid usage. Native Windows validation remains required.
+
+## UI-011A — World menu and overlay panels
+
+The shared terrain viewer now fills its available viewport in both Studio
+and standalone mode. Six menu buttons (View, Navigation, Camera, Streaming,
+Tools and Diagnostics) open one independently scrolling overlay at a time.
+All panels start closed. Clicking the active menu, Close or Escape closes
+it without rebuilding the renderer. Walking actions also dismiss the panel.
+The tile overview, inspection, native edge comparison and probe results
+remain accessible in Diagnostics; the compact status bar shows the current
+terrain summary and renderer status. Existing control IDs, event handlers,
+world data and camera state are retained; only the former Hide diagnostics
+button behavior is replaced by the Diagnostics panel toggle. No new authoring
+capabilities are implied. The overlay pattern is the intended design for
+other Studio editors, but this milestone applies to the world viewer only.
+Static layout regression tests check panel defaults and control placement.
+Native WebKitGTK/WebView2 interaction and viewport sizing still need testing.

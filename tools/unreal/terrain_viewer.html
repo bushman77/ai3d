@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI3D | Terrain diagnostics</title>
+<title>AI3D | World workspace</title>
 <style>
 :root{color-scheme:dark;font:14px system-ui;color:#e5e9ef;background:#111820}
 *{box-sizing:border-box}body{margin:0}header{padding:18px 24px;border-bottom:1px solid #384450;display:flex;align-items:center;gap:16px;flex-wrap:wrap}h1{font-size:20px;margin:0}h2{font-size:16px;margin:0 0 12px}small,.muted{color:#a1b0bc}
@@ -27,18 +27,70 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;color:#c
 #scene3d:fullscreen{overflow:auto;background:#19232d;padding:8px}#scene3d:fullscreen #terrain3d{height:calc(100dvh - 105px)}
 #scene3d.view-only #terrain3d{height:calc(100dvh - 110px)}#scene3d.view-only .diagnostic-controls{display:none}#scene3d.view-only:fullscreen #terrain3d{height:calc(100dvh - 80px)}
 @media(max-width:850px){main{grid-template-columns:1fr}}
+
+/* UI-011A: a full-height workspace with independently scrolling overlays. */
+html,body{height:100%;overflow:hidden}
+body{background:#111820}
+[hidden]{display:none!important}
+#scene3d,#scene3d:fullscreen{position:relative;display:flex;flex-direction:column;width:100%;height:100%;min-height:0;margin:0;padding:0;border:0;border-radius:0;overflow:hidden;background:#111820}
+.world-menu-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 10px;border-bottom:1px solid #384450;background:#19232d;flex:none}
+.world-menu{font-size:13px;padding:6px 12px}
+.world-menu[aria-expanded="true"]{background:#34577f;border-color:#7596b8}
+.world-stage{position:relative;flex:1;min-width:0;min-height:0;overflow:hidden}
+#scene3d #terrain3d,#scene3d:fullscreen #terrain3d{width:100%;height:100%;min-height:0;border:0;display:block}
+.world-panel{position:absolute;z-index:10;top:8px;right:8px;bottom:8px;width:min(460px,calc(100% - 16px));display:flex;flex-direction:column;margin:0;padding:0;background:#19232d;border:1px solid #4a5b69;border-radius:8px;box-shadow:0 10px 28px #0008;overflow:hidden}
+.world-panel-heading{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid #384450;flex:none}
+.world-panel-heading h2{margin:0;font-size:15px}
+.world-panel-body{padding:12px;overflow:auto;overscroll-behavior:contain;min-height:0;flex:1}
+.world-panel-body .toolbar{align-items:center;gap:8px;margin:0 0 12px;padding:0 0 10px;border-bottom:1px solid #34414d}
+.world-panel-body label{display:flex;align-items:center;gap:5px;flex-wrap:wrap;max-width:100%}
+.world-panel-body input,.world-panel-body select,.world-panel-body button{max-width:100%;min-width:0}
+.world-panel-body select{width:auto}
+.world-panel-body .muted,.world-panel-body small{overflow-wrap:anywhere}
+.world-panel-body .toolbar>.muted{flex-basis:100%}
+.world-panel-body details{margin:8px 0}
+.world-panel-body .tile-diagnostics{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:12px}
+.tile-diagnostics section{padding:10px}
+#world-status{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:5px 10px;flex:none;border-top:1px solid #384450;background:#19232d;font-size:11px;line-height:1.4}
+#status3d{color:#e5e9ef}
+#summary{overflow-wrap:anywhere}
+#error{margin:0;padding:6px 10px;max-height:72px;overflow:auto;flex:none}
+#error:empty{display:none}
 </style>
-<header><h1>AI3D / Terrain diagnostics</h1><span class="muted" id="summary">Loading…</span></header>
-<div id="error" role="alert"></div>
-<section id="scene3d"><h2>Interactive 3D terrain</h2>
-<div class="toolbar">
+<section id="scene3d" aria-label="World editor"><nav class="world-menu-bar" aria-label="World editor controls"><button type="button" id="menu-view" class="world-menu" data-world-panel="view" aria-controls="panel-view" aria-expanded="false">View</button><button type="button" id="menu-navigation" class="world-menu" data-world-panel="navigation" aria-controls="panel-navigation" aria-expanded="false">Navigation</button><button type="button" id="menu-camera" class="world-menu" data-world-panel="camera" aria-controls="panel-camera" aria-expanded="false">Camera</button><button type="button" id="menu-streaming" class="world-menu" data-world-panel="streaming" aria-controls="panel-streaming" aria-expanded="false">Streaming</button><button type="button" id="menu-tools" class="world-menu" data-world-panel="tools" aria-controls="panel-tools" aria-expanded="false">Tools</button><button type="button" id="viewOnly3d" class="world-menu" data-world-panel="diagnostics" aria-controls="panel-diagnostics" aria-expanded="false">Diagnostics</button></nav><div id="error" role="alert"></div><div class="world-stage"><canvas id="terrain3d" tabindex="0" aria-label="Interactive three-dimensional terrain"></canvas>
+<section id="panel-view" class="world-panel" aria-labelledby="title-view" hidden><div class="world-panel-heading"><h2 id="title-view">View</h2><button type="button" data-close-panel aria-label="Close View panel">Close</button></div><div class="world-panel-body"><div class="toolbar">
 <label>Scope <select id="scope3d"><option value="world">Whole grid</option><option value="near">Selected + neighbors</option><option value="single">Selected tile</option></select></label>
 <label>Detail <select id="detail3d"><option value="normal">Normal</option><option value="high">High</option></select></label>
 <label>Vertical exaggeration <input id="height3d" type="range" min="1" max="12" step=".5" value="1"><span id="heightlabel">1×</span></label>
 <label><input type="checkbox" id="seams3d" checked> Mismatched edges</label>
-<button id="reset3d">Reset camera</button><button id="world3d">Fit whole grid</button><button id="full3d">Fullscreen</button><button id="savePreview3d">Capture preview</button><button id="viewOnly3d" aria-pressed="false">Hide diagnostics</button>
-<span class="muted" id="status3d">Loading…</span></div>
-<div class="diagnostic-controls"><details><summary>Tile elevation adjustments</summary><div class="toolbar" style="padding-top:6px">
+<button id="full3d">Fullscreen</button><button id="savePreview3d">Capture preview</button>
+</div>
+<div class="toolbar">
+<label><input type="checkbox" id="terrainVisible" checked> Terrain surface</label>
+<label id="visibilityControl" hidden><input type="checkbox" id="visibility3d"> Native visibility preview</label><span class="muted" id="visibilityStatus"></span>
+<label><input type="checkbox" id="environmentVisible" checked> Environmental geometry</label>
+<button id="fixture3d">Show original hoodoo test</button>
+<button id="environmentLoad">Load supplied environment</button>
+<button id="environmentFocus">Focus environment</button>
+<button id="environmentClear">Clear environment</button>
+<span class="muted" id="environmentStatus">No environmental layer loaded. Test geometry is original, not extracted game geometry.</span>
+</div>
+<div class="toolbar"><label>Perspective depth range <select id="depthRange"><option value="default">Original: 0.05–5000 m</option><option value="near">Near 0.5–5000 m</option><option value="indoor">Interior: 0.5–500 m</option><option value="custom">Custom clipping</option></select></label><label>Near (m) <input id="clipNear" type="number" min="0.01" max="100" step="any" value="0.05" style="width:80px"></label><label>Far (m) <input id="clipFar" type="number" min="0.02" max="50000" step="any" value="5000" style="width:90px"></label><label>Near clip <input id="clipNearSlider" type="range" min="-2" max="2" step="any" value="-1.30102999566" aria-label="Near clip distance logarithmic slider" style="width:160px"></label><label>Far clip <input id="clipFarSlider" type="range" min="-1.69897000434" max="4.69897000434" step="any" value="3.69897000434" aria-label="Far clip distance logarithmic slider" style="width:200px"></label><button id="applyClip">Apply clipping</button><button id="resetClip">Reset clipping</button><label><input type="checkbox" id="unlitDiagnostic"> Unlit mesh colors</label><span id="depthStatus" class="muted"></span></div>
+</div></section>
+<section id="panel-navigation" class="world-panel" aria-labelledby="title-navigation" hidden><div class="world-panel-heading"><h2 id="title-navigation">Navigation</h2><button type="button" data-close-panel aria-label="Close Navigation panel">Close</button></div><div class="world-panel-body"><div class="toolbar" id="poiControls" hidden><label>Find destination <input id="poiFilter" placeholder="station, dungeon, ecolab, cave..." style="width:200px"></label><select id="poiKind"><option value="facility">Facilities</option><option value="resource_actor">Resource actors</option><option value="resource_point">Resource clusters (provisional)</option><option value="">All</option></select><select id="poiSelect" style="max-width:420px"></select><button id="poiGo">Visit destination</button><button id="poiInspect" disabled>Go to world location</button><span id="poiStatus" class="muted"></span></div>
+<div class="toolbar" id="facilityControls" hidden><label>Isolated facility (diagnostic) <select id="facilitySelect"><option value="">Normal world streaming</option></select></label><button id="facilityFocus">Go to facility</button><label><input type="checkbox" id="facilityStable" checked> Keep whole facility loaded (bounded)</label><span id="facilityStatus" class="muted"></span></div>
+</div></section>
+<section id="panel-camera" class="world-panel" aria-labelledby="title-camera" hidden><div class="world-panel-heading"><h2 id="title-camera">Camera</h2><button type="button" data-close-panel aria-label="Close Camera panel">Close</button></div><div class="world-panel-body"><div class="toolbar"><button id="reset3d">Reset camera</button><button id="world3d">Fit whole grid</button></div><div class="toolbar"><label><input type="checkbox" id="freePivot" checked> Free camera pivot (no terrain lock)</label><label>Pivot Z (m) <input id="cameraZ" type="number" step="10" value="0" style="width:100px"></label><button id="cameraDown">Descend 50 m</button><button id="cameraUp">Ascend 50 m</button><button id="cameraLook" aria-pressed="false">Free look camera</button><span class="muted">Ctrl + left: orbit · Ctrl + right: stationary free look · Wheel: forward/back in free look · Shift + wheel: altitude</span></div>
+<div class="toolbar"><label>Camera X (m) <input id="jumpX" type="number" step="any" style="width:100px"></label><label>Y (m) <input id="jumpY" type="number" step="any" style="width:100px"></label><label>Z (m) <input id="jumpZ" type="number" step="any" style="width:100px"></label><button id="jumpCamera">Go to XYZ</button><button id="copyCameraXYZ">Use current XYZ</button><span id="jumpStatus" class="muted">Free-look inspection only</span></div>
+<div class="toolbar"><button id="walkStart">Walk from pivot</button><button id="walkSurface">Walk on surface</button><button id="walkStop" disabled>Exit walking</button><button id="walkRespawn" disabled>Respawn</button><label><input id="walkMeshes" type="checkbox" checked> Mesh colliders</label><span id="walkStatus" class="muted">WASD · mouse look · Esc unlocks mouse</span></div>
+<small>Click a tile to select it · Left drag to pan · Ctrl + left drag to orbit around the terrain under the cursor · Ctrl + right drag: stationary perspective look · Middle/right drag pans (moves eye in free look) · Wheel zooms in orbit / moves forward-back in free look · Select a tile below. Red = major edge mismatch, amber = small mismatch, yellow = selected tile outline. Temporary Z offsets and optional localized edge blending; original source unchanged. Gray seams = native check pending. Vertical exaggeration is visual only.</small>
+</div></section>
+<section id="panel-streaming" class="world-panel" aria-labelledby="title-streaming" hidden><div class="world-panel-heading"><h2 id="title-streaming">Streaming</h2><button type="button" data-close-panel aria-label="Close Streaming panel">Close</button></div><div class="world-panel-body"><div class="toolbar" id="worldPageControls" hidden><label>Environment cell <select id="worldCell"></select></label><label>Detail page <select id="worldPage"></select></label><button id="worldSelectedCell">Load selected terrain cell</button><button id="worldOverview">World overview</button><span class="muted" id="worldPageStatus"></span></div>
+<div class="toolbar"><label><input type="checkbox" id="autoStream"> Automatic geometry streaming</label><label><input type="checkbox" id="streamCandidates" checked> Include facility and underground geometry (provisional)</label><span id="streamStatus" class="muted"></span></div>
+<div class="toolbar"><label><input type="checkbox" id="autoNested" checked> Stream nearby dungeon interiors automatically</label><label><input type="checkbox" id="streamBlockedStations"> Include blocked Ecolab variants</label><span id="candidateStatus" class="muted">Waiting for facility/underground index</span><span id="supplementalStatus" class="muted"></span><span id="autoNestedStatus" class="muted"></span></div>
+<div class="toolbar" id="landscapeControls" hidden><label><input type="checkbox" id="streamLandscapes" checked> Additional block landscapes (independent preview)</label><span id="landscapeStatus" class="muted">Waiting for landscape index</span></div>
+</div></section>
+<section id="panel-tools" class="world-panel" aria-labelledby="title-tools" hidden><div class="world-panel-heading"><h2 id="title-tools">Tools</h2><button type="button" data-close-panel aria-label="Close Tools panel">Close</button></div><div class="world-panel-body"><div class="diagnostic-controls"><details><summary>Tile elevation adjustments</summary><div class="toolbar" style="padding-top:6px">
 <strong id="editTile">Select a tile</strong>
 <label>Z offset (m) <input id="offset3d" type="number" min="-2000" max="2000" step=".001" value="0" style="width:100px"></label>
 <label>Increment (m) <input id="step3d" type="number" min=".001" step="any" value="1" style="width:80px"></label>
@@ -71,37 +123,15 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;color:#c
 <small>Interior pass scans every native sample in the normalization scope, not just visible tiles. It locally averages steep regions and preserves exact tile edges; real cliffs may also be affected.</small>
 <div class="muted" id="normalStatus" aria-live="polite">Good edges anchor vertical alignment. Large ambiguous seams remain unresolved. Before = current manual edits.</div>
 </details></div>
-<div class="toolbar">
-<label><input type="checkbox" id="terrainVisible" checked> Terrain surface</label>
-<label id="visibilityControl" hidden><input type="checkbox" id="visibility3d"> Native visibility preview</label><span class="muted" id="visibilityStatus"></span>
-<label><input type="checkbox" id="environmentVisible" checked> Environmental geometry</label>
-<button id="fixture3d">Show original hoodoo test</button>
-<button id="environmentLoad">Load supplied environment</button>
-<button id="environmentFocus">Focus environment</button>
-<button id="environmentClear">Clear environment</button>
-<span class="muted" id="environmentStatus">No environmental layer loaded. Test geometry is original, not extracted game geometry.</span>
-</div>
-<div class="toolbar" id="worldPageControls" hidden><label>Environment cell <select id="worldCell"></select></label><label>Detail page <select id="worldPage"></select></label><button id="worldSelectedCell">Load selected terrain cell</button><button id="worldOverview">World overview</button><span class="muted" id="worldPageStatus"></span></div>
-<div class="toolbar"><label><input type="checkbox" id="autoStream"> Automatic geometry streaming</label><label><input type="checkbox" id="streamCandidates" checked> Include facility and underground geometry (provisional)</label><span id="streamStatus" class="muted"></span></div>
-<div class="toolbar"><label><input type="checkbox" id="autoNested" checked> Stream nearby dungeon interiors automatically</label><label><input type="checkbox" id="streamBlockedStations"> Include blocked Ecolab variants</label><span id="candidateStatus" class="muted">Waiting for facility/underground index</span><span id="supplementalStatus" class="muted"></span><span id="autoNestedStatus" class="muted"></span></div>
-<div class="toolbar" id="landscapeControls" hidden><label><input type="checkbox" id="streamLandscapes" checked> Additional block landscapes (independent preview)</label><span id="landscapeStatus" class="muted">Waiting for landscape index</span></div>
-<div class="toolbar" id="poiControls" hidden><label>Find destination <input id="poiFilter" placeholder="station, dungeon, ecolab, cave..." style="width:200px"></label><select id="poiKind"><option value="facility">Facilities</option><option value="resource_actor">Resource actors</option><option value="resource_point">Resource clusters (provisional)</option><option value="">All</option></select><select id="poiSelect" style="max-width:420px"></select><button id="poiGo">Visit destination</button><button id="poiInspect" disabled>Go to world location</button><span id="poiStatus" class="muted"></span></div>
-<div class="toolbar" id="facilityControls" hidden><label>Isolated facility (diagnostic) <select id="facilitySelect"><option value="">Normal world streaming</option></select></label><button id="facilityFocus">Go to facility</button><label><input type="checkbox" id="facilityStable" checked> Keep whole facility loaded (bounded)</label><span id="facilityStatus" class="muted"></span></div>
-<div class="toolbar"><label><input type="checkbox" id="freePivot" checked> Free camera pivot (no terrain lock)</label><label>Pivot Z (m) <input id="cameraZ" type="number" step="10" value="0" style="width:100px"></label><button id="cameraDown">Descend 50 m</button><button id="cameraUp">Ascend 50 m</button><button id="cameraLook" aria-pressed="false">Free look camera</button><span class="muted">Ctrl + left: orbit · Ctrl + right: stationary free look · Wheel: forward/back in free look · Shift + wheel: altitude</span></div>
-<div class="toolbar"><label>Camera X (m) <input id="jumpX" type="number" step="any" style="width:100px"></label><label>Y (m) <input id="jumpY" type="number" step="any" style="width:100px"></label><label>Z (m) <input id="jumpZ" type="number" step="any" style="width:100px"></label><button id="jumpCamera">Go to XYZ</button><button id="copyCameraXYZ">Use current XYZ</button><span id="jumpStatus" class="muted">Free-look inspection only</span></div>
-<div class="toolbar"><button id="walkStart">Walk from pivot</button><button id="walkSurface">Walk on surface</button><button id="walkStop" disabled>Exit walking</button><button id="walkRespawn" disabled>Respawn</button><label><input id="walkMeshes" type="checkbox" checked> Mesh colliders</label><span id="walkStatus" class="muted">WASD · mouse look · Esc unlocks mouse</span></div>
 <div class="toolbar" id="probeControls" hidden><label><input type="checkbox" id="spatialStream" checked> Local bounds streaming</label><button id="probeLocal">Inspect current position (P)</button><label>Radius (m) <input id="probeRadius" type="number" min="10" max="2000" value="256" style="width:80px"></label><button id="probeFloor">Find floor (all facility pages)</button><button id="probeFloorView" disabled>View nearest floor candidate</button><button id="probeSave" disabled>Save probe JSON</button><span id="probeStatus" class="muted"></span></div>
-<canvas id="terrain3d" tabindex="0" aria-label="Interactive three-dimensional terrain"></canvas>
-<div class="toolbar" id="isolateControls" hidden><label>Page <input id="isolatePage" placeholder="c0000p0000" style="width:110px"></label><label>Placement index <input id="isolateIndex" type="number" min="0" step="1" style="width:80px"></label><button id="isolateLoad">Isolate instance</button><label>Diagnostic render <select id="isolateMode"><option value="gpu">GPU instance transform</option><option value="cpu">CPU baked vertices</option><option value="normal">Normal scene</option></select></label><button id="isolateDown">Look straight down</button><button id="isolateClear">Exit isolation</button><span id="isolateStatus" class="muted"></span></div>
-<div class="toolbar"><label>Perspective depth range <select id="depthRange"><option value="default">Original: 0.05–5000 m</option><option value="near">Near 0.5–5000 m</option><option value="indoor">Interior: 0.5–500 m</option><option value="custom">Custom clipping</option></select></label><label>Near (m) <input id="clipNear" type="number" min="0.01" max="100" step="any" value="0.05" style="width:80px"></label><label>Far (m) <input id="clipFar" type="number" min="0.02" max="50000" step="any" value="5000" style="width:90px"></label><label>Near clip <input id="clipNearSlider" type="range" min="-2" max="2" step="any" value="-1.30102999566" aria-label="Near clip distance logarithmic slider" style="width:160px"></label><label>Far clip <input id="clipFarSlider" type="range" min="-1.69897000434" max="4.69897000434" step="any" value="3.69897000434" aria-label="Far clip distance logarithmic slider" style="width:200px"></label><button id="applyClip">Apply clipping</button><button id="resetClip">Reset clipping</button><label><input type="checkbox" id="unlitDiagnostic"> Unlit mesh colors</label><span id="depthStatus" class="muted"></span></div>
+</div></section>
+<section id="panel-diagnostics" class="world-panel" aria-labelledby="title-diagnostics" hidden><div class="world-panel-heading"><h2 id="title-diagnostics">Diagnostics</h2><button type="button" data-close-panel aria-label="Close Diagnostics panel">Close</button></div><div class="world-panel-body"><div class="toolbar" id="isolateControls" hidden><label>Page <input id="isolatePage" placeholder="c0000p0000" style="width:110px"></label><label>Placement index <input id="isolateIndex" type="number" min="0" step="1" style="width:80px"></label><button id="isolateLoad">Isolate instance</button><label>Diagnostic render <select id="isolateMode"><option value="gpu">GPU instance transform</option><option value="cpu">CPU baked vertices</option><option value="normal">Normal scene</option></select></label><button id="isolateDown">Look straight down</button><button id="isolateClear">Exit isolation</button><span id="isolateStatus" class="muted"></span></div>
 <details id="probeDetails" hidden><summary>Local world probe results</summary><div class="toolbar"><label>Intersecting mesh <select id="probeMeshSelect"></select></label><button id="probeHideMesh" disabled>Hide selected mesh group</button><button id="probeRestoreMesh">Restore all meshes</button><span id="probeMeshStatus" class="muted">Preview only: hides all instances of selected mesh in its page</span></div><pre id="probeText" style="white-space:pre-wrap;max-height:340px;overflow:auto"></pre></details>
-<small>Click a tile to select it · Left drag to pan · Ctrl + left drag to orbit around the terrain under the cursor · Ctrl + right drag: stationary perspective look · Middle/right drag pans (moves eye in free look) · Wheel zooms in orbit / moves forward-back in free look · Select a tile below. Red = major edge mismatch, amber = small mismatch, yellow = selected tile outline. Temporary Z offsets and optional localized edge blending; original source unchanged. Gray seams = native check pending. Vertical exaggeration is visual only.</small>
 <details class="diagnostic-controls"><summary>Native edge comparison (selected tile)</summary>
 <div class="toolbar"><label>Adjacent edge <select id="edge3d"></select></label><span id="edgeStats" class="muted"></span></div>
 <canvas id="edgeplot" aria-label="Overlaid native elevation profiles"></canvas>
 <small>Blue = selected tile · Orange = adjacent tile · same elevation axis and sample order.</small>
-</details></section>
-<main>
+</details><div class="tile-diagnostics">
 <section><h2>World overview (original source)</h2>
 <div class="toolbar"><label>Overlay <select id="mode"><option value="elevation">Elevation</option><option value="slope">Slope / steep jumps</option></select></label>
 <label><input id="seams" type="checkbox" checked> Seam errors</label><span class="muted" id="progress"></span></div>
@@ -118,7 +148,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace;color:#c
 <details><summary>Source metadata (serialized placement)</summary><pre id="metadata"></pre></details>
 <details><summary>Suspect tile candidate orientations and edge matches</summary><pre id="candidates"></pre></details>
 </section>
-</main>
+</div>
+</div></section></div><footer id="world-status"><span id="status3d" role="status">Loading…</span><span id="summary" class="muted">Loading…</span></footer></section>
 <script src="/terrain_viewer_3d.js"></script>
 <script>
 "use strict";
@@ -230,5 +261,38 @@ async function init(){
  await select(info.tiles.find(t=>key(t.x,t.y)===key(...info.summary.suspect))||info.tiles[0]);
  await overview();
 }
+
+function setupWorldPanels(){
+ const buttons=Array.from(document.querySelectorAll("[data-world-panel]"));
+ let active="";
+ function showPanel(id,restoreFocus=false){
+  const previous=buttons.find(b=>b.dataset.worldPanel===active);
+  active=id;
+  for(const button of buttons){
+   const open=button.dataset.worldPanel===active;
+   button.setAttribute("aria-expanded",String(open));
+   document.getElementById(button.getAttribute("aria-controls")).hidden=!open;
+  }
+  if(restoreFocus&&previous)previous.focus();
+  if(id==="diagnostics")requestAnimationFrame(()=>window.terrain3d?.drawProfile());
+ }
+ for(const button of buttons)button.addEventListener("click",()=>showPanel(active===button.dataset.worldPanel?"":button.dataset.worldPanel));
+ for(const button of document.querySelectorAll("[data-close-panel]"))button.addEventListener("click",()=>showPanel("",true));
+ document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&active&&!document.pointerLockElement&&!event.defaultPrevented){
+   event.preventDefault();showPanel("",true);
+  }
+ });
+ // The native edge canvas may have been drawn while its panel was hidden.
+ for(const detail of document.querySelectorAll("#panel-diagnostics details"))detail.addEventListener("toggle",()=>{
+  if(active==="diagnostics"&&detail.open)requestAnimationFrame(()=>window.terrain3d?.drawProfile());
+ });
+ // Walking requests keep their original event handlers; close the overlay
+ // after the click so the user's viewport is clear during exploration.
+ for(const id of ["walkStart","walkSurface"])document.getElementById(id).addEventListener("click",()=>showPanel(""));
+ showPanel("");
+}
+setupWorldPanels();
+
 init().catch(error);
 </script></html>

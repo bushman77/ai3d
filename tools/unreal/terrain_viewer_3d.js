@@ -901,7 +901,6 @@ class Terrain3D {
   this.el("environmentClear").onclick=()=>{this.stopStream();this.environmentGeneration++;this.clearEnvironment();this.el("environmentStatus").textContent="No environmental layer loaded.";this.draw();};
   this.el("reset3d").onclick=()=>{this.exitWalk();this.reset();this.draw();};
   this.el("world3d").onclick=()=>{this.exitWalk();const scope=this.el("scope3d");if(scope.value!=="world"){scope.value="world";this.load();}else{this.reset();this.draw();}};
-  this.el("viewOnly3d").onclick=()=>{const b=this.el("viewOnly3d"),active=this.el("scene3d").classList.toggle("view-only");b.setAttribute("aria-pressed",String(active));b.textContent=active?"Show diagnostics":"Hide diagnostics";};
   const capture=this.el("savePreview3d");
   if(capture)capture.onclick=()=>{
    try{
