@@ -140,7 +140,8 @@ class ModelHubTests(unittest.TestCase):
         from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            cached=root/"model.gguf"
+            (root/"new-cache").mkdir()
+            cached=root/"new-cache"/"model.gguf"
             cached.write_bytes(b"abc")
             lookup=Mock(return_value=None)
             fake=SimpleNamespace(constants=SimpleNamespace(HF_HUB_CACHE=str(root/"new-cache")),
@@ -152,6 +153,39 @@ class ModelHubTests(unittest.TestCase):
                 hub.check_download_space("owner/model","model.gguf","a"*40,3,0)
                 lookup.return_value=str(cached)
                 hub.check_download_space("owner/model","model.gguf","a"*40,3,2)
+
+    def test_selected_download_cache_and_reserve(self):
+        import sys
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            destination=root/"selected cache"
+            destination.mkdir()
+            default=root/"default cache"
+            default.mkdir()
+            fake=SimpleNamespace(constants=SimpleNamespace(HF_HUB_CACHE=str(default)),
+                                 try_to_load_from_cache=Mock(return_value=None))
+            rev="a"*40
+            info=SimpleNamespace(sha=rev,siblings=[SimpleNamespace(rfilename="model.gguf",size=3)])
+            req=dict(repo="owner/model",filename="model.gguf",revision=rev,bytes=3,confirmed=True)
+            api=Mock()
+            api.model_info.return_value=info
+            model=destination/"model.gguf"
+            model.write_bytes(b"abc")
+            fetch=Mock(return_value=str(model))
+            hub.set_download_directory(root,dict(path=str(destination)))
+            self.assertEqual(hub.read_registry(root)["download_directory"],str(destination.resolve()))
+            with patch.dict(sys.modules,{"huggingface_hub":fake}), patch.object(hub,"hub",return_value=(api,fetch)), patch.object(hub.shutil,"disk_usage",return_value=SimpleNamespace(free=2)) as usage:
+                with self.assertRaisesRegex(ValueError,"Insufficient free space"):
+                    hub.download(root,dict(req,minimum_free_gib=0))
+                fetch.assert_not_called()
+                usage.assert_called_once_with(destination.resolve())
+                usage.return_value=SimpleNamespace(free=3*1024**3)
+                result=hub.download(root,req)
+                self.assertEqual(fetch.call_args.kwargs["cache_dir"],str(destination.resolve()))
+                self.assertEqual(result["path"],str(model))
+            hub.set_download_directory(root,dict(path=""))
+            self.assertEqual(hub.read_registry(root)["download_directory"],"")
 
     def test_invalid_repository_and_path(self):
         for repo in ("../model","https://huggingface.co/a/b","a/b/c"):
