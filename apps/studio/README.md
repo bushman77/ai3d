@@ -945,3 +945,28 @@ rollback and editing after generation are future work. External CLI jobs
 are not covered by the Studio lock. Existing managed workspaces may retain
 older pipeline sources; use the updated development checkout until a safe
 managed-workspace migration is available.
+
+## Hardware-aware stage resource policy
+
+Settings / Performance enables the live RAM clamp by default. Existing
+settings migrate automatically. Global RAM/swap ceilings and per-engine
+ceilings are saved separately from character designs. The Linux worker
+refreshes /proc memory and swap counters before each stage and changes its
+own systemd scope's MemoryMax and MemorySwapMax, retaining scope-wide
+cancellation. The clamp reserves 2 GiB by default, limits nominal ZRAM
+allowance to half the effective RAM ceiling, and does not sum VRAM or
+shared GPU memory with RAM. Requested default RAM/swap GiB: Qwen 10/1,
+Hunyuan 12/4, Paint3D 12/8, Blender 10/4. These are ceilings, not verified
+minimum requirements; swap compression is workload-dependent. Policies
+are captured at job launch. Save changes and resume a paused/failed job.
+
+Model Hub uses the shared memory-envelope calculation for weight screening;
+its overhead allowances remain separate from stage execution limits. The
+VRAM preference is not an enforced GPU cap. Current GPU-dependent recipes
+require CPU offloading; disabling it blocks those stages. Job status
+records effective limits and sampled cgroup counters; peaks are scope
+lifetime peaks. If the guard blocks execution, completed stages remain
+intact. Systemd OOM reports are classified when the scope result or journal
+contains OOM evidence. Generation quality is not changed automatically.
+Native Linux runtime verification and GPU-specific parameter estimation
+remain necessary; Windows execution remains disabled.

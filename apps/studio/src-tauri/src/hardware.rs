@@ -36,6 +36,22 @@ struct Volume {
     storage_hint: Option<String>,
 }
 #[derive(Debug, Serialize)]
+struct SwapDevice {path:String, kind:&'static str, allocated_bytes:u64, used_bytes:u64}
+#[cfg(target_os="linux")]
+fn parse_linux_swaps(text:&str)->Result<Vec<SwapDevice>,String>{
+    let mut devices=Vec::new();
+    for row in text.lines().skip(1){
+        let parts:Vec<_>=row.split_whitespace().collect();
+        if parts.len()!=5{return Err("Invalid /proc/swaps row".into());}
+        let allocated=parts[2].parse::<u64>().map_err(|e|e.to_string())?.saturating_mul(1024);
+        let used=parts[3].parse::<u64>().map_err(|e|e.to_string())?.saturating_mul(1024).min(allocated);
+        let path=parts[0];
+        let kind=if Path::new(path).file_name().and_then(|p|p.to_str()).is_some_and(|p|p.starts_with("zram")){"compressed RAM (ZRAM)"}else{"non-ZRAM swap"};
+        devices.push(SwapDevice{path:path.into(),kind,allocated_bytes:allocated,used_bytes:used});
+    }
+    Ok(devices)
+}
+#[derive(Debug, Serialize)]
 struct PageFile {
     path: String,
     allocated_bytes: u64,
@@ -61,6 +77,7 @@ pub struct Hardware {
     swap_bytes: u64,
     free_swap_bytes: u64,
     page_files: Option<Vec<PageFile>>,
+    swap_devices: Option<Vec<SwapDevice>>,
     gpus: Vec<Gpu>,
     drives: Vec<Drive>,
     volumes: Vec<Volume>,
@@ -391,6 +408,11 @@ pub fn snapshot()->Hardware{
         .map(|(allocated,used)|(allocated,allocated-used))
         .unwrap_or((system.total_swap(),system.free_swap()));
     #[cfg(not(windows))] let (swap_bytes,free_swap_bytes)=(system.total_swap(),system.free_swap());
+    #[cfg(target_os="linux")]
+    let swap_devices=match fs::read_to_string("/proc/swaps").map_err(|e|e.to_string()).and_then(|s|parse_linux_swaps(&s)){
+        Ok(v)=>Some(v),Err(e)=>{warnings.push(format!("Swap devices unavailable: {e}"));None}
+    };
+    #[cfg(not(target_os="linux"))] let swap_devices:Option<Vec<SwapDevice>>=None;
     let mut probes=Vec::new();
     if gpus.iter().any(|g|g.vendor_id==0x10de){nvidia(&mut gpus,&mut probes);}
     for (name,evidence) in [
@@ -420,7 +442,7 @@ pub fn snapshot()->Hardware{
     Hardware{schema:"ai3d.hardware.v1",captured_at_unix_ms:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis().min(u64::MAX as u128) as u64,os:sysinfo::System::long_os_version().unwrap_or_else(||std::env::consts::OS.into()),
         architecture:std::env::consts::ARCH,cpu:system.cpus().first().and_then(|c|nonempty(c.brand())),
         physical_cores:system.physical_core_count(),logical_cores:system.cpus().len(),total_ram_bytes:system.total_memory(),available_ram_bytes:system.available_memory(),
-        swap_bytes,free_swap_bytes,page_files,gpus,drives,volumes,probes,warnings}
+        swap_bytes,free_swap_bytes,page_files,swap_devices,gpus,drives,volumes,probes,warnings}
 }
 // Machine-local cache; not part of a project or repository. Only fresh probes
 // may replace it. Consumers must distinguish a saved snapshot from live data.
@@ -506,7 +528,7 @@ mod tests {
         assert!(read_snapshot(&path).unwrap().is_none());
         let mut h=Hardware{schema:"ai3d.hardware.v1",captured_at_unix_ms:1234,os:"Test OS".into(),
             architecture:"x86_64",cpu:None,physical_cores:Some(2),logical_cores:4,total_ram_bytes:16*1024*1024*1024,
-            available_ram_bytes:10*1024*1024*1024,swap_bytes:0,free_swap_bytes:0,page_files:None,
+            available_ram_bytes:10*1024*1024*1024,swap_bytes:0,free_swap_bytes:0,page_files:None,swap_devices:None,
             gpus:vec![],drives:vec![],volumes:vec![],probes:vec![],warnings:vec![]};
         save_snapshot(&path,&h).unwrap();
         assert_eq!(read_snapshot(&path).unwrap().unwrap()["captured_at_unix_ms"],serde_json::json!(1234));
@@ -516,6 +538,13 @@ mod tests {
         fs::write(&path,b"{}").unwrap();
         assert!(read_snapshot(&path).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[cfg(target_os="linux")]
+    #[test] fn linux_swap_distinguishes_zram(){
+        let devices=parse_linux_swaps("Filename Type Size Used Priority\n/dev/zram0 partition 100 20 1000\n/dev/dm-0 partition 50 10 -1\n").unwrap();
+        assert_eq!(devices[0].kind,"compressed RAM (ZRAM)");
+        assert_eq!(devices[1].kind,"non-ZRAM swap");
+        assert_eq!(devices[1].allocated_bytes-devices[1].used_bytes,40*1024);
     }
     #[test] fn aggregates_multiple_page_files(){
         let rows=serde_json::json!([

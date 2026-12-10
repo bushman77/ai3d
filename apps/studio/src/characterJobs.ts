@@ -1,22 +1,32 @@
 import {invoke} from "@tauri-apps/api/core";
 export const stages=["reference","views","cutout","shape","paint-mesh","paint","texture-views","game","rig","report"] as const;
 const labels=["Reference","Multiview","Background removal","Shape","Paint mesh","Texture","HD texture views","Game mesh","Rigging","Quality report"];
-type Job={name:string;mode:string;phase:string;stage:string;completed:string[];message:string};
+type Resources={engine:string;ram_bytes:number;swap_bytes:number;available_ram_bytes:number;reserve_bytes:number;disk_swap_free_bytes:number;zram_free_bytes:number;scope_usage?:Record<string,number>};
+type Job={name:string;mode:string;phase:string;stage:string;completed:string[];message:string;resources?:Resources;live_usage?:Record<string,number>};
 type Snapshot={jobs:Job[];active:string|null;owned:string|null;preview:string|null;images:string[];log:string;supported:boolean};
 const empty=():Snapshot=>({jobs:[],active:null,owned:null,preview:null,images:[],log:"",supported:true});
 let snap=empty(),mode="guided",lastName="",targetName="",imageName="",pending=false,polling=false,epoch=0,notice="",loaded=false;
 const esc=(v:unknown)=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
+const gib=(v:number)=> (v/1073741824).toFixed(2)+" GiB";
+function resourceSummary(j:Job|undefined){
+  const r=j?.resources;if(!r)return "";
+  const usage=j?.live_usage||r.scope_usage||{};
+  return '<div class="character-resource-summary"><strong>'+esc(r.engine)+' · applied stage ceilings</strong><p>RAM '+gib(r.ram_bytes)+' · swap '+gib(r.swap_bytes)+'</p><small>Available RAM at preflight: '+gib(r.available_ram_bytes)+' · configured reserve: '+gib(r.reserve_bytes)+'</small>'+
+    (typeof usage["memory.current"]==="number"?'<p>Scope RAM '+gib(usage["memory.current"])+' / '+gib(r.ram_bytes)+(typeof usage["memory.swap.current"]==="number"?' · swap '+gib(usage["memory.swap.current"])+' / '+gib(r.swap_bytes):"")+'</p>':"")+
+    (typeof usage["memory.peak"]==="number"?'<small>Scope lifetime RAM peak: '+gib(usage["memory.peak"])+'</small>':"")+'</div>';
+}
 export function jobFor(name:string){return snap.jobs.find(j=>j.name===name);}
 export function jobLocked(name:string){return !!jobFor(name)||pending;}
 export function resetJobView(){snap=empty();epoch++;lastName="";targetName="";imageName="";notice="";loaded=false;mode="guided";}
 export function pipelinePanel(name:string,saved:boolean,dirty:boolean){
   const j=jobFor(name),running=j?.phase==="running",completed=j?.completed||[];
   const next=stages[completed.length];
-  const button=j?.phase==="awaiting_review"?"Approve & continue":j?.phase==="failed"||j?.phase==="cancelled"||j?.phase==="interrupted"?"Resume":mode==="automatic"?"Run entire remaining pipeline":mode==="manual"?"Run "+(next?labels[completed.length]:"stage"):next==="reference"?"Generate reference":"Continue to review";
+  const button=j?.phase==="awaiting_review"?"Approve & continue":j?.phase==="failed"||j?.phase==="cancelled"||j?.phase==="interrupted"||j?.phase==="resource_blocked"?"Resume":mode==="automatic"?"Run entire remaining pipeline":mode==="manual"?"Run "+(next?labels[completed.length]:"stage"):next==="reference"?"Generate reference":"Continue to review";
   return '<section class="panel character-job"><h2>Character pipeline</h2><label>Execution mode <select id="character-job-mode" '+(running||pending?'disabled':'')+'>'+
     [["manual","Manual — one stage"],["guided","Guided — review checkpoints"],["automatic","Automatic — all remaining stages"]].map(([v,l])=>'<option value="'+v+'" '+(mode===v?'selected':'')+'>'+l+'</option>').join("")+'</select></label>'+
-    '<div class="character-stage-list">'+stages.map((stage,i)=>'<div><span>'+String(i+1).padStart(2,"0")+' · '+labels[i]+'</span><small>'+ (completed.includes(stage)?"Completed":running&&j?.stage===stage?"Running":j?.phase==="failed"&&j.stage===stage?"Failed":"Pending")+'</small></div>').join("")+'</div>'+
+    '<div class="character-stage-list">'+stages.map((stage,i)=>'<div><span>'+String(i+1).padStart(2,"0")+' · '+labels[i]+'</span><small>'+ (completed.includes(stage)?"Completed":running&&j?.stage===stage?"Running":j?.phase==="failed"&&j.stage===stage?"Failed":j?.phase==="resource_blocked"&&j.stage===stage?"Resource blocked":"Pending")+'</small></div>').join("")+'</div>'+
     '<p role="status">'+esc(j?j.phase+" · "+j.message:!saved?"Save your design before generating.":dirty?"Save your changes before generating.":loaded?"Ready to generate.":"Checking generation status…")+'</p>'+
+    resourceSummary(j)+
     '<div class="actions"><button type="button" class="primary" data-action="run-character-job" '+(!saved||dirty||pending||!loaded||lastName!==name||!!snap.active||!next||!snap.supported||running?'disabled':'')+'>'+esc(button)+'</button>'+
     (running?'<button type="button" data-action="cancel-character-job" '+(pending||snap.owned!==name?'disabled':'')+'>Cancel</button>':'')+
     (completed.length?'<button type="button" data-action="inspect-character-assets">Inspect generated assets</button>':'')+'</div>'+
@@ -27,7 +37,7 @@ export function pipelinePanel(name:string,saved:boolean,dirty:boolean){
 }
 export function jobsPanel(){
   return '<h1>Job manager</h1><p class="lead">Real pipeline jobs in this workspace.</p>'+
-    (snap.jobs.length?snap.jobs.map(j=>'<section class="panel"><div class="section-head"><h2>'+esc(j.name)+'</h2><small>'+esc(j.phase)+'</small></div><p>'+esc(j.stage)+" · "+j.completed.length+' / 10 completed</p><p>'+esc(j.message)+'</p><div class="actions"><button data-open-character-job="'+esc(j.name)+'">Open character</button>'+
+    (snap.jobs.length?snap.jobs.map(j=>'<section class="panel"><div class="section-head"><h2>'+esc(j.name)+'</h2><small>'+esc(j.phase)+'</small></div><p>'+esc(j.stage)+" · "+j.completed.length+' / 10 completed</p><p>'+esc(j.message)+'</p>'+resourceSummary(j)+'<div class="actions"><button data-open-character-job="'+esc(j.name)+'">Open character</button>'+
     (j.phase==="running"&&snap.owned===j.name?'<button data-cancel-character-job="'+esc(j.name)+'">Cancel</button>':'')+'</div></section>').join(""):'<div class="empty">No generation jobs yet.</div>')+(notice?'<p role="status">'+esc(notice)+'</p>':'');
 }
 export function setJobMode(value:string){if(["manual","guided","automatic"].includes(value))mode=value;}

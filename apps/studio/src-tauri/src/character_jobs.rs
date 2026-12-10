@@ -43,7 +43,7 @@ fn reap(slot:&mut Option<Active>){
         s["unit"]=json!(a.unit);s["mode"]=json!(a.mode);
         let result=Command::new("systemctl").args(["--user","show",a.unit.as_str(),"--property=Result","--value"]).output().ok()
             .filter(|o|o.status.success()).map(|o|String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
-        let journal=Command::new("journalctl").args(["--user","-u",a.unit.as_str(),"-n","20","--no-pager","-o","cat"]).output().ok()
+        let journal=Command::new("journalctl").args(["--user","--user-unit",a.unit.as_str(),"-n","20","--no-pager","-o","cat"]).output().ok()
             .filter(|o|o.status.success()).map(|o|String::from_utf8_lossy(&o.stdout).to_ascii_lowercase()).unwrap_or_default();
         let oom=result=="oom-kill"||journal.contains("oom-kill")||journal.contains("oom killer");
         s["phase"]=json!("failed");s["message"]=json!(if oom{"Systemd reported an out-of-memory kill. Review the stage memory limits and available resources before resuming.".to_owned()}else{format!("Worker exited ({status}); inspect job log.")});s["updated"]=json!(now());
@@ -131,6 +131,22 @@ pub async fn cancel_character_job(name:String)->Result<(),String>{
     }).await.map_err(|e|e.to_string())?
 }
 pub fn stop_on_exit(){if let Ok(mut slot)=ACTIVE.try_lock(){if slot.is_some(){let _=stop(&mut slot,None);}}}
+fn scope_usage(unit:&str)->Option<Value>{
+    if !valid_unit(unit)||!cfg!(target_os="linux"){return None;}
+    let out=Command::new("systemctl").args(["--user","show",unit,"--property=ControlGroup","--value"]).output().ok()?;
+    if !out.status.success(){return None;}
+    let raw=String::from_utf8_lossy(&out.stdout);
+    let path=Path::new("/sys/fs/cgroup").join(raw.trim().strip_prefix('/')?);
+    let real=path.canonicalize().ok()?;
+    if !real.starts_with("/sys/fs/cgroup")||real.file_name()?.to_str()?!=unit{return None;}
+    let mut values=serde_json::Map::new();
+    for name in ["memory.current","memory.peak","memory.swap.current"]{
+        if let Ok(text)=fs::read_to_string(real.join(name)){
+            if let Ok(v)=text.trim().parse::<u64>(){values.insert(name.into(),json!(v));}
+        }
+    }
+    Some(Value::Object(values))
+}
 fn log_tail(dir:&Path)->String{
     let Ok(mut f)=fs::File::open(dir.join(LOG)) else{return String::new();};
     let len=f.metadata().map(|m|m.len()).unwrap_or(0);
@@ -186,6 +202,7 @@ pub async fn character_jobs_snapshot(app:tauri::AppHandle,name:Option<String>,im
                         s["phase"]=json!("interrupted");s["message"]=json!("Previous worker is no longer active; resume from saved checkpoints.");
                     }else if active.is_none(){active=s["name"].as_str().map(str::to_owned);}
                 }
+                if s["phase"]=="running"{if let Some(usage)=scope_usage(s["unit"].as_str().unwrap_or("")){s["live_usage"]=usage;}}
                 jobs.push(s);
             }
         }

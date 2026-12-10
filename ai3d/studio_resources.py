@@ -116,8 +116,17 @@ def apply_stage_limits(unit, stage, performance):
         raise ResourceBlocked("This pipeline recipe requires CPU offloading. Enable it in Performance or use another recipe.")
     if budget["ram_bytes"] < GIB:
         raise ResourceBlocked("Less than 1 GiB remains in the stage RAM budget after the resource clamp; free memory or adjust Performance.")
-    current = scope_usage().get("memory.current", 0)
-    if current >= budget["ram_bytes"]:
+    usage = scope_usage()
+    current = usage.get("memory.current", 0)
+    # A previous stage can leave reclaimable file cache in the same scope.
+    # Only exempt inactive file pages, never anonymous or active pages.
+    try:
+        row = next(s for s in Path("/proc/self/cgroup").read_text().splitlines() if s.startswith("0::"))
+        stat = (Path("/sys/fs/cgroup") / row[3:].lstrip("/") / "memory.stat").read_text()
+        inactive = next(int(s.split()[1]) for s in stat.splitlines() if s.startswith("inactive_file "))
+    except (OSError, ValueError, StopIteration):
+        inactive = 0
+    if max(0, current - inactive) >= budget["ram_bytes"]:
         raise ResourceBlocked("New RAM limit is below current scope usage; free memory before resuming.")
     try:
         subprocess.run(["systemctl", "--user", "set-property", "--runtime", unit,
