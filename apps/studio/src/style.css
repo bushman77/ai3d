@@ -218,3 +218,14 @@ main.editor-main{padding:0;display:flex;flex-direction:column;overflow:hidden}
 .pipeline-recipes{grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));align-items:start}
 .pipeline-recipes .hub-recipe{min-width:0}
 @media(max-width:900px){.pipeline-recipes{grid-template-columns:1fr}}
+
+/* UI-014A: distinguish local model inventory from remote discovery. */
+.pipeline-category h4{margin:14px 0 8px;font-size:13px}
+.pipeline-discovery{margin:14px 0 0;padding:12px 0;border-top:1px solid var(--line)}
+.pipeline-discovery .section-head{margin:0 0 8px}
+.pipeline-discovery .section-head h4{margin:0}
+.pipeline-discovery .hub-row{flex-wrap:wrap}
+.pipeline-discovery .hub-row>span{white-space:normal}
+.pipeline-setup{margin:12px 0;color:var(--muted)}
+.pipeline-setup>summary{cursor:pointer;color:var(--accent)}
+.pipeline-setup>.hub-catalogue{margin-top:10px}

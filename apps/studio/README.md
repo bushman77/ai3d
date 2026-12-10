@@ -835,3 +835,37 @@ explicit stdout/stderr pipes (or a viewer log); the compute-probe child
 continues to communicate through redirected handles. Linux is unchanged.
 Rebuild the Windows installer and reinstall to apply the executable
 subsystem change; verify startup and background scans on Windows.
+
+## UI-014A — Hardware-screened model discovery
+
+Pipeline models no longer displays missing recipe placeholders as installed
+models. A configured recipe is shown in local inventory only when its primary
+weight file is present; separately registered local weights with a declared
+role also appear. Missing recipes and runtime-managed configurations remain
+under Configure existing weights / recipes. All capability sections exist
+even on a fresh workstation.
+
+Find models for this machine requests the same fresh native hardware snapshot
+as Settings / Hardware and saved RAM/VRAM/offload budgets. The embedded
+Hugging Face helper queries category tags (and GGUF search for text/image
+categories; Paint3D name search for textures), includes configured recipe
+families, and inspects bounded repository metadata and actual weight-file
+sizes. One GPU is selected; dedicated memory is capped by measured free VRAM
+when available. Shared VRAM, page files and swap are excluded. A heuristic
+reserve of 25% or at least 1 GiB per pool is subtracted. Offload candidates
+are only potential fits; backend/model support is not verified. Missing or
+ambiguous metadata and oversized weights are hidden by default, with an
+explicit reveal action. The selected weight size is not the total model
+footprint, and 3D/texture models without an exact configured primary checkpoint
+are reported unknown. Model architecture, companion weights, activations,
+precision, resolution, runtime/backend compatibility and inference success
+are not established. Search covers at most eight repositories per category,
+not all of Hugging Face. Results are dated observations; refresh before
+changing decisions. Network errors are shown. No downloads run automatically.
+
+Inspect a candidate to review the pinned repository and selected file.
+Confirmed downloads continue through the existing license acknowledgement,
+revision and storage checks. The selected candidate's category is declared
+on newly registered GGUF/safetensors files. This does not replace recipe
+components or wire execution; configure exact companion files separately.
+Native and live provider testing remain necessary.

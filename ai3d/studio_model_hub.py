@@ -170,6 +170,143 @@ def inspect(repo):
     return dict(repo=repo, revision=info.sha, license=str(license_id or "Not declared"),
                 gated=bool(info.gated), files=files[:2000], truncated=len(files)>2000)
 
+
+# Discovery is intentionally a bounded weight-size screening pass, not a
+# model compatibility or peak-memory estimator. All hardware values come
+# from the native snapshot and saved performance settings.
+GIB = 1024 ** 3
+DISCOVERY = {
+    "image": ("text-to-image", "GGUF"),
+    "image_edit": ("image-to-image", "GGUF"),
+    "geometry": ("image-to-3d", None),
+    "texture": (None, "Paint3D"),
+    "reasoning": ("text-generation", "GGUF"),
+    "vision": ("image-text-to-text", "GGUF"),
+    "embedding": ("feature-extraction", "GGUF"),
+}
+
+def memory_budget(hardware, performance):
+    def nonnegative(value):
+        return value if type(value) is int and value >= 0 else 0
+    def limit(value, setting):
+        if isinstance(setting, (int, float)) and not isinstance(setting, bool) and math.isfinite(setting) and setting > 0:
+            return min(value, int(setting * GIB))
+        return value
+    ram = min(nonnegative(hardware.get("total_ram_bytes")), nonnegative(hardware.get("available_ram_bytes")))
+    ram = limit(ram, performance.get("ram_budget_gib"))
+    # Choose ONE adapter, not the sum of multiple devices or shared RAM.
+    adapters = []
+    for g in hardware.get("gpus", []):
+        dedicated = nonnegative(g.get("dedicated_bytes"))
+        free = g.get("free_dedicated_bytes")
+        usable = min(dedicated, nonnegative(free)) if type(free) is int else dedicated
+        adapters.append((limit(usable, performance.get("vram_budget_gib")), dedicated, str(g.get("name", "")), free is not None))
+    vram, dedicated, gpu, measured = max(adapters, default=(0, 0, "", False), key=lambda a: (a[0], a[1]))
+    # Reserve 25% and at least 1 GiB on each memory pool. These are
+    # screening assumptions, not measured inference overhead.
+    usable = lambda n: max(0, min(int(n * .75), n - GIB))
+    return dict(gpu=gpu, dedicated_bytes=dedicated, vram_bytes=vram, ram_bytes=ram,
+                gpu_weight_budget=usable(vram), cpu_weight_budget=usable(ram),
+                free_vram_measured=measured, allow_cpu_offload=performance.get("allow_cpu_offload") is True,
+                captured_at_unix_ms=hardware.get("captured_at_unix_ms"))
+
+def screen_weight(n, budget):
+    if type(n) is not int or n <= 0:
+        return "unknown"
+    if n <= budget["gpu_weight_budget"]:
+        return "gpu_candidate" if budget["free_vram_measured"] else "capacity_candidate"
+    if budget["allow_cpu_offload"] and n <= budget["gpu_weight_budget"] + budget["cpu_weight_budget"]:
+        return "offload_candidate"
+    return "oversize"
+
+def weight_candidates(files, role, recipe=None):
+    # Exact recipe primary checkpoint if available; no guess that all
+    # safetensors shards, adapters, VAEs or projectors are interchangeable.
+    primary = recipe["files"][0] if recipe and recipe["files"] else None
+    def primary_match(f):
+        if not primary:
+            return False
+        default = Path(primary["default_path"]).name
+        return PurePosixPath(f["name"]).name == default
+    exact = [f for f in files if primary_match(f)]
+    if role in ("image", "image_edit", "reasoning", "vision", "embedding"):
+        weights = []
+        for f in files:
+            name = PurePosixPath(f["name"]).name.lower()
+            if not name.endswith(".gguf") or re.search(r"\d{5}-of-\d{5}", name):
+                continue
+            if any(x in name for x in ("mmproj", "projector", "vae", "encoder", "lora", "adapter", "controlnet")):
+                continue
+            weights.append(f)
+        return sorted(weights, key=lambda f: (f["bytes"], f["name"]))
+    # For 3D/texture multi-file models, unknown is safer than treating the
+    # smallest auxiliary tensor file as a complete model.
+    if len(exact) == 1:
+        return exact
+    return []
+
+def discover_pipeline(root, req):
+    role = req.get("role")
+    require(role in DISCOVERY, "Unknown pipeline model category")
+    budget = memory_budget(req["hardware"], req["performance"])
+    api, _ = hub()
+    try:
+        recipes = [r for r in catalogue(root) if r["role"] == role]
+    except (OSError, ValueError, KeyError, TypeError):
+        recipes = []
+    known = {r["repo"]: r for r in recipes}
+    tag, term = DISCOVERY[role]
+    kwargs = dict(limit=6, sort="downloads", direction=-1, token=False)
+    if tag: kwargs["pipeline_tag"] = tag
+    if term: kwargs["search"] = term
+    # Include existing recipe families even when publisher tags are absent.
+    repos = list(known)
+    errors = []
+    try:
+        for model in api.list_models(**kwargs):
+            if model.id not in repos:
+                repos.append(model.id)
+    except Exception as exc:
+        errors.append("Category search: " + str(exc)[:250])
+    results = []
+    for repo in repos[:8]:
+        try:
+            info = api.model_info(repository(repo), files_metadata=True, timeout=12, token=False)
+            require(info.sha and REVISION.fullmatch(info.sha), "Missing pinned revision")
+            files = []
+            for f in info.siblings or []:
+                try:
+                    name = filename(f.rfilename)
+                except ValueError:
+                    continue
+                if type(f.size) is int and f.size > 0:
+                    files.append(dict(name=name, bytes=f.size))
+            recipe = known.get(repo)
+            weights = weight_candidates(files, role, recipe)
+            # Display a few variants, retaining both the smallest and the
+            # largest passing the weight screen, rather than downloading.
+            if weights:
+                fits = [f for f in weights if screen_weight(f["bytes"], budget) != "oversize"]
+                picks = [weights[0]]
+                if fits and fits[-1] not in picks: picks.append(fits[-1])
+                if weights[-1] not in picks: picks.append(weights[-1])
+            else:
+                picks = [None]
+            for f in picks:
+                component = None
+                if f and recipe and recipe["files"] and PurePosixPath(f["name"]).name == Path(recipe["files"][0]["default_path"]).name:
+                    component = recipe["files"][0]["component"]
+                results.append(dict(repo=repo, revision=info.sha, task=info.pipeline_tag or "",
+                                    filename=f["name"] if f else None, bytes=f["bytes"] if f else None,
+                                    fit=screen_weight(f["bytes"] if f else None, budget),
+                                    recipe=recipe["name"] if recipe else None, component=component,
+                                    gated=bool(info.gated)))
+        except Exception as exc:
+            errors.append(repo + ": " + str(exc)[:250])
+    return dict(role=role, budget=budget, candidates=results, errors=errors,
+                inspected=len(repos[:8]), note="Weight-size screen only. Companion files, model architecture, runtime/backend support, activations, resolution and offload compatibility are not validated.")
+
+
 def cache_destination(value):
     if value:
         require(isinstance(value, str) and len(value) <= 4096, "Invalid cache directory")
@@ -338,6 +475,7 @@ def dispatch(root, req):
     action = req["action"]
     if action=="inventory": return inventory(root)
     if action=="search": return search(req["query"])
+    if action=="discover_pipeline": return discover_pipeline(root, req)
     if action=="inspect": return inspect(req["repo"])
     if action=="download": return download(root, req)
     if action=="set_download_directory": return set_download_directory(root, req)

@@ -279,6 +279,15 @@ async fn browse_model_weight(app:tauri::AppHandle,suffix:String)->Result<Option<
 
 #[tauri::command]
 async fn model_hub(app: tauri::AppHandle, repository: String, mut request: serde_json::Value) -> Result<serde_json::Value, String> {
+    if request.get("action").and_then(|v|v.as_str()) == Some("discover_pipeline") {
+        let settings=load_settings(app.clone())?;
+        settings.performance.validate()?;
+        // Reuse the same native inventory as Settings / Hardware. Do not trust
+        // frontend-provided capacity, or sum shared VRAM and swap.
+        let hw=hardware::hardware_snapshot(app.clone()).await?;
+        request["hardware"]=serde_json::to_value(hw).map_err(|e|e.to_string())?;
+        request["performance"]=serde_json::to_value(&settings.performance).map_err(|e|e.to_string())?;
+    }
     if request.get("action").and_then(|v|v.as_str()) == Some("download") {
         let settings=load_settings(app.clone())?;
         settings.performance.validate()?;

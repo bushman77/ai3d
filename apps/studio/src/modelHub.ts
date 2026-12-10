@@ -71,7 +71,7 @@ async function refreshProviders(redraw:()=>void){
   finally{if(epoch===providerEpoch){providerBusy=false;redraw();}}
 }
 export function openModelHub(repository:string,redraw:()=>void){
-  if(root!==repository){if(busy)return;root=repository;data=null;results=[];current=null;loaded=false;error="";notice="";providers=null;providerBusy=false;providerEpoch++;capabilityCache.clear();detectionErrors.clear();modelTests.clear();}
+  if(root!==repository){if(busy)return;pipelineDiscovery.clear();showExcluded.clear();openedSetup.clear();candidateContext=null;root=repository;data=null;results=[];current=null;loaded=false;error="";notice="";providers=null;providerBusy=false;providerEpoch++;capabilityCache.clear();detectionErrors.clear();modelTests.clear();}
   void refreshProviders(redraw);
   if(!loaded&&!busy)void operation("Checking local models…",refresh,redraw);
 }
@@ -155,29 +155,66 @@ const pipelineCategories:readonly {role:Role;title:string;description:string}[]=
   {role:"vision",title:"Vision and image understanding",description:"Pipeline-specific visual analysis models."},
   {role:"embedding",title:"Embeddings",description:"Pipeline-specific vector representations."}
 ];
+type WeightFit="gpu_candidate"|"capacity_candidate"|"offload_candidate"|"oversize"|"unknown";
+type DiscoveryCandidate={repo:string;revision:string;task:string;filename:string|null;bytes:number|null;fit:WeightFit;recipe:string|null;component:string|null;gated:boolean};
+type MemoryBudget={gpu:string;dedicated_bytes:number;vram_bytes:number;ram_bytes:number;gpu_weight_budget:number;cpu_weight_budget:number;free_vram_measured:boolean;allow_cpu_offload:boolean;captured_at_unix_ms:number|null};
+type DiscoveryResult={role:Role;budget:MemoryBudget;candidates:DiscoveryCandidate[];errors:string[];inspected:number;note:string};
+const pipelineDiscovery=new Map<Role,DiscoveryResult>();
+const showExcluded=new Set<Role>();
+const openedSetup=new Set<string>();
+let candidateContext:{role:Role;candidate:DiscoveryCandidate}|null=null;
 let pipelineFilter:string="all";
+const weightGib=(n:number)=> (n/1073741824).toFixed(1)+" GiB";
+const fitLabels:Record<WeightFit,string>={gpu_candidate:"Within GPU weight budget",capacity_candidate:"Within nominal GPU capacity",offload_candidate:"Possible with CPU offload",oversize:"Exceeds weight budget",unknown:"Memory requirements unknown"};
+
 function recipeCard(r:Recipe){
     const count=r.files.filter(f=>f.present).length;
     return '<section class="panel hub-recipe"><div class="hub-row"><div><strong>'+esc(r.name)+'</strong><small>'+esc(roleName(r.role))+' · '+esc(r.backend)+'</small></div><span class="'+(r.files.length&&count===r.files.length?'found':'muted')+'">'+(r.files.length?count+'/'+r.files.length+' files found':'Runtime-managed')+'</span></div><p>'+esc(r.note)+'</p><details'+(r.files.some(f=>!f.present||f.overridden)?' open':'')+'><summary>Model files and locations</summary>'+r.files.map(componentRow).join("")+'</details><button data-hub="inspect" data-repo="'+esc(r.repo)+'"'+disabled()+'>Browse repository</button></section>';
 }
-function pipelineSection(title:string,description:string,recipes:Recipe[]){
-  const complete=recipes.filter(r=>r.files.length>0&&r.files.every(f=>f.present)).length;
-  const missing=recipes.filter(r=>r.files.some(f=>!f.present)).length;
-  const runtimeManaged=recipes.filter(r=>r.files.length===0).length;
-  const counts=[recipes.length+" "+(recipes.length===1?"model":"models"),complete?complete+" with files found":"",missing?missing+" with missing files":"",runtimeManaged?runtimeManaged+" runtime-managed":""].filter(Boolean).join(" · ");
-  return '<section class="pipeline-category"><div class="pipeline-category-heading"><div><h3>'+esc(title)+'</h3><p class="muted">'+esc(description)+'</p></div><small>'+esc(counts)+'</small></div><div class="hub-catalogue pipeline-recipes">'+recipes.map(recipeCard).join("")+'</div></section>';
+function localRecipe(r:Recipe){
+  // A shared encoder/VAE alone must not make two diffusion recipes appear installed.
+  return r.files.length>0&&r.files[0].present;
+}
+function categoryDiscovery(role:Role){
+  const result=pipelineDiscovery.get(role);
+  const showAll=showExcluded.has(role);
+  const local=(data?.models||[]).filter(m=>m.role===role&&m.file?.present&&m.source!=="server");
+  const candidates=(result?.candidates||[]).filter(c=>!local.some(m=>m.repo===c.repo&&m.revision===c.revision&&m.path?.replace(/\\/g,"/").endsWith("/"+c.filename)));
+  const visible=candidates.filter(c=>showAll||c.fit==="gpu_candidate"||c.fit==="capacity_candidate"||c.fit==="offload_candidate");
+  const b=result?.budget;
+  return '<div class="pipeline-discovery"><div class="section-head"><h4>Available on Hugging Face</h4><button type="button" data-hub="pipeline-discover" data-type="'+esc(role)+'"'+disabled()+'>'+(result?"Refresh hardware & search":"Find models for this machine")+'</button></div>'+
+    (b?'<p class="muted">'+esc(b.gpu||"No dedicated GPU detected")+' · '+weightGib(b.dedicated_bytes)+' dedicated VRAM · '+weightGib(b.ram_bytes)+' available RAM within budget · '+weightGib(b.gpu_weight_budget)+' GPU weight limit'+(b.allow_cpu_offload?' · '+weightGib(b.cpu_weight_budget)+' additional CPU weight allowance':' · CPU offload disabled')+(b.free_vram_measured?'':' · free VRAM unknown; nominal capacity only')+'</p><small>Hardware observed '+esc(b.captured_at_unix_ms?new Date(b.captured_at_unix_ms).toLocaleString():"unknown")+' · excludes shared VRAM, swap and page files · reserves 25% or at least 1 GiB per memory pool.</small>':'')+
+    (result?'<p class="muted">'+esc(result.note)+'</p><div class="actions"><button data-hub="pipeline-show-excluded" data-type="'+esc(role)+'" aria-pressed="'+String(showAll)+'">'+(showAll?"Hide oversized / unknown":"Show oversized / unknown ("+(candidates.length-candidates.filter(c=>c.fit!=="oversize"&&c.fit!=="unknown").length)+")")+'</button></div>'+
+      (result.errors.length?'<details><summary>'+result.errors.length+' search / inspection errors</summary>'+result.errors.map(e=>'<p class="muted">'+esc(e)+'</p>').join("")+'</details>':'')+
+      (visible.length?'<div class="hub-catalogue pipeline-recipes">'+visible.map(c=>'<section class="panel hub-recipe"><div class="hub-row"><div><strong>'+esc(c.recipe||c.repo)+'</strong><small>'+esc(c.repo)+'</small></div><span class="muted">'+esc(fitLabels[c.fit])+'</span></div>'+
+        '<p class="path">'+esc(c.filename||"No unambiguous supported single weight candidate")+'</p><p>'+esc(c.bytes===null?"Size unknown":weightGib(c.bytes)+" weight file")+(c.gated?' · gated':'')+'</p><small>Not installed · runtime compatibility unverified</small><button data-hub="pipeline-candidate" data-type="'+esc(role)+'" data-index="'+result.candidates.indexOf(c)+'"'+disabled()+'>Inspect repository</button></section>').join("")+'</div>':'<p class="muted">No matching weight candidates passed the screen. Show oversized / unknown to review other results.</p>')+
+      '<small>Inspected up to '+result.inspected+' repositories. Search is not exhaustive.</small>':'<p class="muted">Search this category using a fresh local hardware snapshot. No model weights are downloaded during discovery.</p>')+'</div>';
+}
+function pipelineSection(role:Role,title:string,description:string,recipes:Recipe[]){
+  const installed=recipes.filter(localRecipe);
+  const registered=(data?.models||[]).filter(m=>m.role===role&&m.file?.present&&m.source!=="server"&&!installed.some(r=>r.files.some(f=>f.path===m.path)));
+  const setup=recipes.filter(r=>!localRecipe(r));
+  const counts=installed.length+registered.length;
+  return '<section class="pipeline-category"><div class="pipeline-category-heading"><div><h3>'+esc(title)+'</h3><p class="muted">'+esc(description)+'</p></div><small>'+counts+' local '+(counts===1?"entry":"entries")+'</small></div>'+
+    '<h4>Local models</h4>'+
+    (installed.length?'<div class="hub-catalogue pipeline-recipes">'+installed.map(recipeCard).join("")+'</div>':'')+
+    (registered.length?'<section class="panel">'+registered.map(modelRow).join("")+'</section>':'')+
+    (!counts?'<p class="muted">No local model weights detected in this category.</p>':'')+
+    (setup.length?'<details class="pipeline-setup" '+(openedSetup.has(role)?"open":"")+' data-pipeline-setup="'+esc(role)+'"><summary>Configure existing weights / recipes ('+setup.length+')</summary><p class="muted">These are expected recipe configurations, not installed models. Runtime-managed cache completeness is not checked.</p><div class="hub-catalogue pipeline-recipes">'+setup.map(recipeCard).join("")+'</div></details>':'')+
+    categoryDiscovery(role)+'</section>';
 }
 function overview(){
   const catalogue=data?.catalogue||[];
-  const groups=pipelineCategories.map(c=>({...c,recipes:catalogue.filter(r=>r.role===c.role)})).filter(c=>c.recipes.length);
+  const groups=pipelineCategories.map(c=>({...c,recipes:catalogue.filter(r=>r.role===c.role)}));
   const other=catalogue.filter(r=>!pipelineCategories.some(c=>c.role===r.role));
-  const filters=[{role:"all",title:"All types",count:catalogue.length},...groups.map(c=>({role:c.role,title:c.title,count:c.recipes.length})),...(other.length?[{role:"other",title:"Other / unclassified",count:other.length}]:[])];
+  const filters=[{role:"all",title:"All types"},...groups.map(c=>({role:c.role,title:c.title}))];
   const active=filters.some(f=>f.role===pipelineFilter)?pipelineFilter:"all";
-  return '<h2>Pipeline models by capability</h2><p class="muted">Specialized model weights for production workflows. Language server models are listed separately in Provider models. <button data-hub="tab" data-tab="providers">View provider models</button></p><p class="muted">Locate existing weights on any drive or enter an absolute path. Defaults come from config/default.json. File counts indicate presence only, not verified compatibility or readiness. Studio path overrides do not change current CLI profiles.</p>'+
+  return '<h2>Pipeline models by capability</h2><p class="muted">Local models are shown only when weights are detected. Discover available Hugging Face candidates by category, screened against this machine’s hardware. Provider-managed language models remain in Provider models.</p>'+
     (data?.catalogue_warning?'<p class="notice" role="status">'+esc(data.catalogue_warning)+'</p>':"")+
-    (catalogue.length?'<div class="pipeline-filters" role="group" aria-label="Filter pipeline model types">'+filters.map(f=>'<button type="button" data-hub="pipeline-filter" data-type="'+esc(f.role)+'" aria-pressed="'+String(f.role===active)+'">'+esc(f.title)+' <small>'+f.count+'</small></button>').join("")+'</div>'+
-      groups.filter(c=>active==="all"||active===c.role).map(c=>pipelineSection(c.title,c.description,c.recipes)).join("")+
-      (other.length&&(active==="all"||active==="other")?pipelineSection("Other / unclassified","Recipes without a recognized capability category.",other):""):'<p class="muted">No pipeline model recipes are available in the current catalogue.</p>');
+    '<div class="pipeline-filters" role="group" aria-label="Filter pipeline model types">'+filters.map(f=>'<button type="button" data-hub="pipeline-filter" data-type="'+esc(f.role)+'" aria-pressed="'+String(f.role===active)+'">'+esc(f.title)+'</button>').join("")+'</div>'+
+    groups.filter(c=>active==="all"||active===c.role).map(c=>pipelineSection(c.role,c.title,c.description,c.recipes)).join("")+
+    (other.length&&active==="all"?'<section class="pipeline-category"><h3>Other / unclassified recipes</h3>'+other.filter(localRecipe).map(recipeCard).join("")+'<details><summary>Configure other recipes</summary>'+other.filter(r=>!localRecipe(r)).map(recipeCard).join("")+'</details></section>':"")+
+    ((data?.models||[]).some(m=>m.file?.present&&!m.role)?'<p class="muted">Some local downloads have no declared category. <button data-hub="tab" data-tab="library">Classify in My models</button></p>':'');
 }
 function downloadLocation(){
   const path=data?.download_directory||"";
@@ -193,7 +230,7 @@ function browse(){
     (results.length?'<section class="panel"><h2>Search results</h2>'+results.map(r=>'<div class="hub-row"><div><strong>'+esc(r.repo)+'</strong><small>'+esc(r.task||"Unspecified task")+' · '+r.downloads.toLocaleString()+' downloads</small></div><button data-hub="inspect" data-repo="'+esc(r.repo)+'"'+disabled()+'>Inspect</button></div>').join("")+'</section>':'')+
     (info?'<section class="panel"><h2>'+esc(info.repo)+'</h2><p>Revision <code>'+esc(info.revision)+'</code></p><p>Declared license: '+esc(info.license)+(info.gated?' · Access gated; authorize via Hugging Face first.':'')+'</p><p class="muted">Choose an individual file. Downloaded weights are not automatically runnable models. Companion files and compatible runtimes may be required. Review the repository model card and license before use.</p>'+
     '<label for="hub-file-select">File ('+info.files.length+(info.truncated?'+':'')+' listed)</label><select id="hub-file-select" class="hub-select"'+disabled()+'><option value="">Select a weight or configuration file</option>'+info.files.map(f=>'<option value="'+esc(f.name)+'"'+(f.name===selectedFile?' selected':'')+'>'+esc(f.name)+' · '+size(f.bytes)+'</option>').join("")+'</select>'+
-    (file?'<div class="hub-confirm"><p><strong>'+size(file.bytes)+'</strong> · exact revision</p><p class="path">Destination: '+esc(data?.download_directory||"Default Hugging Face cache")+'</p><label><input type="checkbox" id="hub-confirm"> I reviewed the license and want to download this file.</label><button class="primary" data-hub="download"'+disabled()+'>Download selected file</button></div>':'')+'</section>':'');
+    (file?'<div class="hub-confirm"><p><strong>'+size(file.bytes)+'</strong> · exact revision</p>'+(candidateContext&&candidateContext.candidate.filename===file.name?'<p class="muted">Download as a '+esc(roleName(candidateContext.role))+' candidate; category is a declaration, not compatibility validation.</p>':'')+'<p class="path">Destination: '+esc(data?.download_directory||"Default Hugging Face cache")+'</p><label><input type="checkbox" id="hub-confirm"> I reviewed the license and want to download this file.</label><button class="primary" data-hub="download"'+disabled()+'>Download selected file</button></div>':'')+'</section>':'');
 }
 function library(){
   return '<h2>Registered models</h2><section class="panel">'+(data?.models.length?data.models.map(modelRow).join(""):'<p>No models registered yet. Download a file or register an existing local model or inference server.</p>')+'</section>'+
@@ -212,11 +249,32 @@ export function renderModelHub(){
     (data&&!data.hub_available?'<div class="notice">Hugging Face support is not installed in the selected Python environment. See apps/studio/README.md for setup. Local discovery and registration still work.</div>':'')+
     (tab==="providers"?providerModels():!data?'<p class="muted">Model inventory not loaded.</p>':tab==="overview"?overview():tab==="browse"?browse():tab==="library"?library():assignments());
 }
-async function inspectRepo(repo:string){tab="browse";current=null;selectedFile="";current=await request<Repository>({action:"inspect",repo});}
+async function inspectRepo(repo:string){candidateContext=null;tab="browse";current=null;selectedFile="";current=await request<Repository>({action:"inspect",repo});}
 export async function handleHubClick(target:HTMLElement,redraw:()=>void){
   const action=target.dataset.hub;
   if(action==="tab"){tab=target.dataset.tab as Tab;redraw();if(tab==="providers"&&!providers)void refreshProviders(redraw);return;}
   if(action==="pipeline-filter"){pipelineFilter=target.dataset.type||"all";redraw();return;}
+  if(action==="pipeline-show-excluded"){const role=target.dataset.type as Role;if(showExcluded.has(role))showExcluded.delete(role);else showExcluded.add(role);redraw();return;}
+  if(action==="pipeline-discover"){
+    const role=target.dataset.type as Role;if(!pipelineCategories.some(c=>c.role===role)||busy)return;
+    await operation("Reading hardware and searching "+roleName(role)+" models…",async()=>{
+      const result=await request<DiscoveryResult>({action:"discover_pipeline",role});
+      pipelineDiscovery.set(role,result);notice="Search finished. Weight-size estimates are not functional compatibility tests.";
+    },redraw);return;
+  }
+  if(action==="pipeline-candidate"){
+    if(busy)return;
+    const role=target.dataset.type as Role,candidate=pipelineDiscovery.get(role)?.candidates[Number(target.dataset.index)];
+    if(!candidate)return;
+    await operation("Inspecting candidate repository…",async()=>{
+      candidateContext=null;await inspectRepo(candidate.repo);
+      if(!current)return;
+      if(current.revision!==candidate.revision){notice="Repository revision changed; review the files again. Previous hardware estimate no longer applies.";return;}
+      if(candidate.filename&&current.files.some(f=>f.name===candidate.filename&&f.bytes===candidate.bytes)){
+        selectedFile=candidate.filename;candidateContext={role,candidate};
+      }
+    },redraw);return;
+  }
   if(action==="refresh-providers"){if(!busy)await refreshProviders(redraw);return;}
   if(busy)return;
   if(action==="detect-capability"||action==="detect-all-capabilities"){
@@ -280,8 +338,14 @@ export async function handleHubClick(target:HTMLElement,redraw:()=>void){
     const info=current,file=info?.files.find(f=>f.name===selectedFile);
     if(!info||!file||!document.querySelector<HTMLInputElement>("#hub-confirm")?.checked){error="Confirm the selected download first.";redraw();return;}
     await operation("Downloading "+file.name+" · "+size(file.bytes)+" (progress reporting not yet connected)…",async()=>{
-      await request({action:"download",repo:info.repo,revision:info.revision,filename:file.name,bytes:file.bytes,confirmed:true,destination:data?.download_directory||""});
-      await refresh();tab="library";notice="File downloaded and registered. Assign a capability before using it.";
+      const context=candidateContext&&candidateContext.candidate.filename===file.name&&candidateContext.candidate.revision===info.revision?candidateContext:null;
+      const model=await request<Model>({action:"download",repo:info.repo,revision:info.revision,filename:file.name,bytes:file.bytes,confirmed:true,destination:data?.download_directory||""});
+      if(context&&!model.role&&/\.(gguf|safetensors)$/i.test(file.name)){
+        await request({action:"declare",id:model.id,role:context.role});
+      }
+      await refresh();candidateContext=null;
+      if(context){pipelineFilter=context.role;tab="overview";notice="Weight downloaded and registered. Additional files or runtime configuration may still be required.";}
+      else{tab="library";notice="File downloaded and registered. Assign a capability before using it.";}
     },redraw);
   }
 }
