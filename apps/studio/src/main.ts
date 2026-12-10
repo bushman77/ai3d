@@ -285,7 +285,7 @@ app.addEventListener("click",async event=>{
     if(!characterDesign||busy)return;
     const name=characterDesign.name;await scan();
     const p=projects().find(p=>p.kind==="Characters"&&p.name===name&&p.evidence!=="character_design.json");
-    if(p){characterEditorOpen=false;selected=p;render();}else{error="No generated assets are available yet.";render();}return;
+    if(p){characterEditorOpen=false;characterFilter="all";search="";selected=p;render();}else{error="No generated assets are available yet.";render();}return;
   }
   if(target.dataset.action==="apply-generation-defaults"){
     if(characterDesign&&!busy&&!jobLocked(characterDesign.name)&&characterRepository===settings.repository){

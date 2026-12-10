@@ -2,8 +2,8 @@ import {invoke} from "@tauri-apps/api/core";
 export const stages=["reference","views","cutout","shape","paint-mesh","paint","texture-views","game","rig","report"] as const;
 const labels=["Reference","Multiview","Background removal","Shape","Paint mesh","Texture","HD texture views","Game mesh","Rigging","Quality report"];
 type Job={name:string;mode:string;phase:string;stage:string;completed:string[];message:string};
-type Snapshot={jobs:Job[];active:string|null;preview:string|null;images:string[];log:string;supported:boolean};
-const empty=():Snapshot=>({jobs:[],active:null,preview:null,images:[],log:"",supported:true});
+type Snapshot={jobs:Job[];active:string|null;owned:string|null;preview:string|null;images:string[];log:string;supported:boolean};
+const empty=():Snapshot=>({jobs:[],active:null,owned:null,preview:null,images:[],log:"",supported:true});
 let snap=empty(),mode="guided",lastName="",targetName="",imageName="",pending=false,polling=false,epoch=0,notice="",loaded=false;
 const esc=(v:unknown)=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
 export function jobFor(name:string){return snap.jobs.find(j=>j.name===name);}
@@ -18,16 +18,17 @@ export function pipelinePanel(name:string,saved:boolean,dirty:boolean){
     '<div class="character-stage-list">'+stages.map((stage,i)=>'<div><span>'+String(i+1).padStart(2,"0")+' · '+labels[i]+'</span><small>'+ (completed.includes(stage)?"Completed":running&&j?.stage===stage?"Running":j?.phase==="failed"&&j.stage===stage?"Failed":"Pending")+'</small></div>').join("")+'</div>'+
     '<p role="status">'+esc(j?j.phase+" · "+j.message:!saved?"Save your design before generating.":dirty?"Save your changes before generating.":loaded?"Ready to generate.":"Checking generation status…")+'</p>'+
     '<div class="actions"><button type="button" class="primary" data-action="run-character-job" '+(!saved||dirty||pending||!loaded||lastName!==name||!!snap.active||!next||!snap.supported||running?'disabled':'')+'>'+esc(button)+'</button>'+
-    (running?'<button type="button" data-action="cancel-character-job" '+(pending||snap.active!==name?'disabled':'')+'>Cancel</button>':'')+
+    (running?'<button type="button" data-action="cancel-character-job" '+(pending||snap.owned!==name?'disabled':'')+'>Cancel</button>':'')+
     (completed.length?'<button type="button" data-action="inspect-character-assets">Inspect generated assets</button>':'')+'</div>'+
     (!snap.supported?'<p class="muted">Windows execution is not enabled yet.</p>':'')+
+    (running&&snap.owned!==name?'<p class="muted">This scope is owned by another Studio session; cancel it from that session or via systemctl.</p>':'')+
     (notice?'<p role="status">'+esc(notice)+'</p>':'')+
     (snap.log&&lastName===name?'<details data-job-log><summary>Generation log (recent)</summary><pre class="character-job-log">'+esc(snap.log)+'</pre></details>':'')+'</section>';
 }
 export function jobsPanel(){
   return '<h1>Job manager</h1><p class="lead">Real pipeline jobs in this workspace.</p>'+
     (snap.jobs.length?snap.jobs.map(j=>'<section class="panel"><div class="section-head"><h2>'+esc(j.name)+'</h2><small>'+esc(j.phase)+'</small></div><p>'+esc(j.stage)+" · "+j.completed.length+' / 10 completed</p><p>'+esc(j.message)+'</p><div class="actions"><button data-open-character-job="'+esc(j.name)+'">Open character</button>'+
-    (j.phase==="running"&&snap.active===j.name?'<button data-cancel-character-job="'+esc(j.name)+'">Cancel</button>':'')+'</div></section>').join(""):'<div class="empty">No generation jobs yet.</div>')+(notice?'<p role="status">'+esc(notice)+'</p>':'');
+    (j.phase==="running"&&snap.owned===j.name?'<button data-cancel-character-job="'+esc(j.name)+'">Cancel</button>':'')+'</div></section>').join(""):'<div class="empty">No generation jobs yet.</div>')+(notice?'<p role="status">'+esc(notice)+'</p>':'');
 }
 export function setJobMode(value:string){if(["manual","guided","automatic"].includes(value))mode=value;}
 export function setJobImage(value:string){imageName=value;snap.preview=null;epoch++;}
@@ -37,7 +38,7 @@ export function previewOptions(name:string){
 }
 export async function pollJobs(name:string|null,redraw:()=>void){
   const requested=name||"";
-  if(requested!==targetName){targetName=requested;imageName="";loaded=false;epoch++;}
+  if(requested!==targetName){targetName=requested;imageName="";loaded=false;epoch++;notice="";}
   if(pending||polling)return;
   polling=true;const id=++epoch;
   try{

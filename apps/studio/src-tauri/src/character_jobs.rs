@@ -129,11 +129,13 @@ fn preview(dir:&Path,state:&Value,image_name:Option<&str>)->Option<String>{
         let final_name=name=="01_reference.png"||["left","back","right"].iter().any(|v|name==format!("01_view_{v}.png"))||
             ["front","left","back","right"].iter().any(|v|name==format!("01_hd_{v}.png"));
         let live=name.starts_with(prefix)&&name.ends_with(".preview.png")&&running;
+        let image_stage=if name.starts_with("01_view_"){"views"}else if name.starts_with("01_hd_"){"texture-views"}else{"reference"};
+        let completed=state["completed"].as_array().is_some_and(|v|v.iter().any(|s|s.as_str()==Some(image_stage)));
         if let Some(requested)=image_name{
             if name!=requested||!final_name{return None;}
         }else if running{
             if !live{return None;}
-        }else if !name.starts_with(prefix)||!final_name{return None;}
+        }else if !name.starts_with(prefix)||!final_name||!completed{return None;}
         let meta=e.metadata().ok()?;
         if !e.file_type().ok()?.is_file()||meta.len()>32*1024*1024{return None;}
         Some((meta.modified().ok()?,e.path()))
@@ -156,13 +158,15 @@ pub async fn character_jobs_snapshot(app:tauri::AppHandle,name:Option<String>,im
     tauri::async_runtime::spawn_blocking(move||{
         let root=checked_root(&load_settings(app)?.repository)?;
         let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
-        let active=slot.as_ref().map(|a|a.name.clone());
+        let mut active=slot.as_ref().map(|a|a.name.clone());
         let mut jobs=vec![];let mut warnings=vec![];
         for dir in super::folders(&root.join("outputs"),&mut warnings){
             if let Some(mut s)=read_state(&dir){
                 let is_active=slot.as_ref().is_some_and(|a|a.root==root&&s["unit"].as_str()==Some(a.unit.as_str()));
-                if s["phase"]=="running"&&!is_active&&!scope_active(s["unit"].as_str().unwrap_or("")){
-                    s["phase"]=json!("interrupted");s["message"]=json!("Previous worker is no longer active; resume from saved checkpoints.");
+                if s["phase"]=="running"&&!is_active{
+                    if !scope_active(s["unit"].as_str().unwrap_or("")){
+                        s["phase"]=json!("interrupted");s["message"]=json!("Previous worker is no longer active; resume from saved checkpoints.");
+                    }else if active.is_none(){active=s["name"].as_str().map(str::to_owned);}
                 }
                 jobs.push(s);
             }
@@ -187,9 +191,9 @@ pub async fn character_jobs_snapshot(app:tauri::AppHandle,name:Option<String>,im
                 if has(stage){images.extend(files.into_iter().filter(|f|dir.join(f).is_file()).map(str::to_owned));}
             }
             let requested=image_name.as_deref().filter(|n|images.iter().any(|v|v==n));
-            let frame=if state.is_null(){None}else{preview(&dir,&state,requested)};
+            let frame=if state.is_null(){None}else{preview(&dir,&state,requested).or_else(||if state["phase"]!="running"&&has("reference"){preview(&dir,&state,Some("01_reference.png"))}else{None})};
             (frame,log_tail(&dir),images)
         }else{(None,String::new(),vec![])};
-        Ok(json!({"jobs":jobs,"active":active,"preview":frame,"images":images,"log":log,"warnings":warnings,"supported":cfg!(target_os="linux")}))
+        Ok(json!({"jobs":jobs,"active":active,"owned":slot.as_ref().map(|a|a.name.clone()),"preview":frame,"images":images,"log":log,"warnings":warnings,"supported":cfg!(target_os="linux")}))
     }).await.map_err(|e|e.to_string())?
 }

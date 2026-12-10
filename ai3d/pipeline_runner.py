@@ -59,7 +59,9 @@ class Runner:
             except (OSError, ValueError):
                 pass
         protected = os.environ.get("AI3D_STUDIO_PROTECTED_STAGES", "").split(",")
-        if any(stage and (label == stage or label.startswith(stage + "-")) for stage in protected):
+        if any(stage and (label == stage or label.startswith(stage + "-") or
+                          (stage == "texture-views" and label.startswith("texture-cutout-")))
+               for stage in protected):
             raise RuntimeError(f"Completed stage {label} no longer matches its checkpoint. "
                                "Refusing to overwrite an approved output.")
         print(f"\n[RUN] {label}", flush=True)

@@ -15,3 +15,7 @@ class CharacterJobTests(unittest.TestCase):
     def test_invalid_sequence(self):
         with self.assertRaises(ValueError):
             selected_stages(["shape"], "manual")
+
+    def test_all_completed(self):
+        for mode in ("manual", "guided", "automatic"):
+            self.assertEqual(selected_stages(list(STAGES), mode), [])

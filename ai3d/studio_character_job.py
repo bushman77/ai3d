@@ -61,6 +61,8 @@ def run_job(root, name, mode, unit, runtimes):
     import fcntl
     from ai3d.output import run_directory
     home = run_directory(name, root / "outputs")
+    if home.is_symlink() or not home.is_dir():
+        raise RuntimeError("Character design directory is missing or linked")
     state_path = home / STATE
     lock_path = root / "outputs" / ".studio" / "generation.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -113,6 +115,18 @@ def run_job(root, name, mode, unit, runtimes):
                         path.unlink(missing_ok=True)
                 print("[STUDIO STAGE] " + stage, flush=True)
                 generate([*args, "--stop-after", stage])
+                # The existing runner checks nonempty artifacts. Verify the
+                # fixed image outputs have PNG framing before recording success.
+                expected = {"reference": ["01_reference.png"],
+                            "views": ["01_view_left.png", "01_view_back.png", "01_view_right.png"],
+                            "texture-views": ["01_hd_front.png", "01_hd_left.png", "01_hd_back.png", "01_hd_right.png"]}
+                for filename in expected.get(stage, []):
+                    with (home / filename).open("rb") as image:
+                        if image.read(8) != b"\x89PNG\r\n\x1a\n":
+                            raise RuntimeError("Invalid PNG output: " + filename)
+                        image.seek(-12, os.SEEK_END)
+                        if image.read(12) != b"\x00\x00\x00\x00IEND\xaeB\x60\x82":
+                            raise RuntimeError("Incomplete PNG output: " + filename)
                 completed.append(stage)
                 update("running", stage, "Stage completed")
             if len(completed) == len(STAGES):
