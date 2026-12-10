@@ -14,8 +14,9 @@ type Inventory = {catalogue:Recipe[];catalogue_warning?:string|null;models:Model
 type Result = {repo:string;task:string;downloads:number};
 type Repository = {repo:string;revision:string;license:string;gated:boolean;files:{name:string;bytes:number}[];truncated:boolean};
 type Tab = "overview"|"providers"|"browse"|"library"|"assignments";
-type Provider={id:string;name:string;endpoint:string;status:string;models:string[];evidence:string};
-type ProviderSnapshot={preference:{engine:string};engines:Provider[]};
+type Provider={id:string;name:string;endpoint:string;status:string;models:string[];evidence:string;executable?:string|null};
+type ImageRuntime={id:string;name:string;path:string|null;version:string|null;status:string;evidence:string};
+type ProviderSnapshot={preference:{engine:string};engines:Provider[];image_runtime?:ImageRuntime};
 type Capability={provider:string;endpoint:string;model:string;observed_at:number;family:string|null;quantization:string|null;parameter_size:string|null;capabilities:string[];roles:string[];evidence:string;residency:string|null;size_vram:number|null;digest:string|null};
 type ModelTest={role:string;success:boolean;evidence:string;elapsed_ms:number};
 let providers:ProviderSnapshot|null=null,providerBusy=false,providerError="",providerEpoch=0;
@@ -102,13 +103,27 @@ function capabilitySummary(e:Provider,model:string){
     (failure?'<small class="capability-error">Latest detection failed: '+esc(failure)+(c?' · Prior observation shown above.':'')+'</small>':'')+
     (test?'<small class="'+(test.success?'found':'capability-error')+'">'+esc(test.success?"Smoke test responded":"Smoke test failed")+' · '+esc(roleName(test.role as Role))+' · '+(test.elapsed_ms/1000).toFixed(1)+' s · '+esc(test.evidence)+'</small>':'')+'</div>';
 }
+function imageRuntimeCard(){
+  const runtime=providers?.image_runtime;
+  const recipes=(data?.catalogue||[]).filter(r=>r.backend==="stable-diffusion.cpp");
+  const status=runtime?.status||(providerBusy?"Detecting…":"Not checked");
+  const verified=runtime?.status==="Version detected";
+  return '<section class="panel"><div class="hub-row"><div><strong>stable-diffusion.cpp</strong><small>Image inference runtime · standalone CLI</small><small>Image generation / image editing</small></div><span class="'+(verified?'found':'muted')+'">'+esc(status)+'</span></div>'+
+    (runtime?.path?'<p class="path">'+esc(runtime.path)+'</p>':'')+
+    (runtime?.version?'<p>Reported: '+esc(runtime.version)+'</p>':'')+
+    (runtime?'<p class="muted">'+esc(runtime.evidence)+'</p>':'')+
+    '<p class="muted">Unlike a language model server, sd-cli does not need a running API. Model weights and companion files are configured in Pipeline models. Detection does not generate an image or validate model compatibility.</p>'+
+    (recipes.length?recipes.map(r=>{const n=r.files.filter(f=>f.present).length;return '<div class="hub-row"><div><strong>'+esc(r.name)+'</strong><small>'+esc(roleName(r.role))+'</small></div><span class="'+(r.files.length&&n===r.files.length?'found':'muted')+'">'+n+'/'+r.files.length+' files found</span></div>';}).join(""):'<p class="muted">'+(data?'No image recipes in the current catalogue.':'Pipeline inventory not loaded.')+'</p>')+
+    '<div class="actions"><button data-hub="tab" data-tab="overview">Configure pipeline models</button><button data-hub="refresh-providers"'+(busy||providerBusy?' disabled':'')+'>Detect runtime</button></div>'+
+    '<p class="muted">Configure the sd-cli executable or view release candidates in Settings / Dependencies. Image generation testing and runtime execution through Studio are not connected here yet.</p></section>';
+}
 function providerModels(){
-  const engines=(providers?.engines||[]).filter(e=>e.status==="API responding"||e.id===providers?.preference.engine);
+  const engines=(providers?.engines||[]).filter(e=>e.status==="API responding"||e.executable||e.id===providers?.preference.engine);
   const blocked=Boolean(busy)||providerBusy;
   const buttonDisabled=blocked?' disabled':'';
-  return '<div class="section-head"><h2>Models reported by local inference providers</h2><div class="actions"><button data-hub="refresh-providers"'+buttonDisabled+'>Detect providers</button><button data-hub="detect-all-capabilities"'+buttonDisabled+'>Detect all capabilities</button></div></div>'+
+  return '<div class="section-head"><h2>Local AI providers and runtimes</h2><div class="actions"><button data-hub="refresh-providers"'+buttonDisabled+'>Detect providers</button><button data-hub="detect-all-capabilities"'+buttonDisabled+'>Detect all capabilities</button></div></div>'+
     '<p class="muted">Capability detection reads provider metadata without starting inference. Test model sends a small fixed prompt or embedding request and may load a large model. Cached observations are dated, not live measurements. Pipeline model files remain separate.</p>'+
-    (providerBusy?'<p role="status">Querying local inference servers…</p>':'')+
+    (providerBusy?'<p role="status">Checking local inference servers and image runtime…</p>':'')+
     (providerError?'<p role="alert" class="notice error">'+esc(providerError)+'</p>':'')+
     (!engines.length&&!providerBusy?'<p>No responding local provider detected. Start your existing server and choose Detect providers, or configure its port in Settings.</p>':'')+
     engines.map(e=>'<section class="panel"><div class="hub-row"><div><strong>'+esc(e.name)+(e.id===providers?.preference.engine?' · Default':'')+'</strong><small>'+esc(e.endpoint)+'</small></div><span>'+esc(e.status)+'</span></div>'+
@@ -127,6 +142,7 @@ function providerModels(){
       '<button type="button" data-hub="detect-capability"'+attrs+buttonDisabled+'>Detect</button>'+
       '<button type="button" data-hub="test-model"'+attrs+buttonDisabled+'>Test model</button></form></div>';
     }).join(""):'<p>No model IDs currently reported.</p>')+'</section>').join("")+
+    imageRuntimeCard()+
     '<p class="muted">Reported roles are suggested from metadata. Manual declarations remain available and require confirmation if not advertised. Text and embedding smoke tests are available; image/vision, tool-use and reasoning quality tests are not yet implemented. Register a model for each desired role, then choose defaults in Assignments.</p>';
 }
 function overview(){

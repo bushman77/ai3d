@@ -40,7 +40,7 @@ struct Engine{
     evidence:String,
 }
 #[derive(Serialize)]
-pub struct Snapshot{preference:Preference,engines:Vec<Engine>}
+pub struct Snapshot{preference:Preference,engines:Vec<Engine>,image_runtime:crate::dependencies::ImageRuntime}
 static LOCK:std::sync::Mutex<()>=std::sync::Mutex::new(());
 fn path(app:&tauri::AppHandle)->Result<PathBuf,String>{
     Ok(app.path().app_config_dir().map_err(|e|e.to_string())?.join("inference.json"))
@@ -137,7 +137,8 @@ pub async fn inference_snapshot(app:tauri::AppHandle)->Result<Snapshot,String>{
             probe(&client,"lmstudio","LM Studio",preference.lmstudio_port,locate(&["lms"],&lm)),
             probe(&client,"compatible","Other OpenAI-compatible server",preference.compatible_port,None),
         ];
-        Ok(Snapshot{preference,engines})
+        let image_runtime=crate::dependencies::image_runtime(&root,&overrides);
+        Ok(Snapshot{preference,engines,image_runtime})
     }).await.map_err(|e|e.to_string())?
 }
 // Capability observations are distinct from user-declared assignments.

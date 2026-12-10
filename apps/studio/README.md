@@ -795,3 +795,20 @@ backend-specific inference binaries require additional install recipes.
 Missing unsupported entries are labeled rather than given a fake
 installation action. Native release installation on both operating
 systems and new Rust regression tests require local verification.
+
+## UI-013B — Image runtime visibility in Model Hub
+
+Provider models and Settings / Inference providers now include a separate
+stable-diffusion.cpp image runtime card, even if the executable is missing
+or no model files have been configured. Discovery uses the same sd-cli
+probe and path override as Dependencies, including configured sd_cli,
+workspace build/runtime directories, home build directory and PATH.
+The card shows executable status and reported version; Model Hub also
+shows file-presence counts for stable-diffusion.cpp catalogue recipes
+and links to Pipeline models. This is standalone CLI discovery, not an
+OpenAI-compatible language server. It is not selectable as the default
+LLM/VLM provider and does not participate in text/embedding tests or
+server capability detection. No image generation is invoked. Installed
+but offline LLM/VLM executables are also retained in Provider models.
+Image generation tests, runtime installation, and execution routing are
+separate work. Native validation remains required.

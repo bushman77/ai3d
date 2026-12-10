@@ -349,6 +349,23 @@ fn source_file(mut d:Dependency,path:PathBuf)->Dependency{
     }
     d
 }
+// Share the same image-runtime discovery between Dependencies and Model Hub.
+fn sd_dependency(root:&Path,config:&Value,overrides:&Overrides)->Dependency{
+    let mut candidates=vec![configured(root,config,"sd_cli","stable-diffusion.cpp/build/bin/sd-cli")];
+    candidates.extend(local_exe(&root.join("stable-diffusion.cpp/build/bin"),"sd-cli"));
+    candidates.extend(local_exe(&root.join("runtimes/stable-diffusion.cpp"),"sd-cli"));
+    candidates.extend(local_exe(&home().join("stable-diffusion.cpp/build/bin"),"sd-cli"));
+    probe(item("sd","stable-diffusion.cpp","AI engines","Image generation and editing",Some("https://github.com/leejet/stable-diffusion.cpp/releases")),&["sd-cli"],&candidates,&["--version"],overrides)
+}
+#[derive(Serialize)]
+pub(crate) struct ImageRuntime{
+    id:String,name:String,path:Option<String>,version:Option<String>,status:String,evidence:String,
+}
+pub(crate) fn image_runtime(root:&Path,overrides:&Overrides)->ImageRuntime{
+    let config=fs::read(root.join("config/default.json")).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);
+    let d=sd_dependency(root,&config,overrides);
+    ImageRuntime{id:d.id,name:d.name,path:d.path,version:d.version,status:d.status,evidence:d.evidence}
+}
 fn collect(root:&Path,overrides:&Overrides)->DependencyProfile{
     let mut warnings=vec![];
     let config=match fs::read(root.join("config/default.json")).ok().and_then(|b|serde_json::from_slice::<Value>(&b).ok()){
@@ -395,10 +412,7 @@ fn collect(root:&Path,overrides:&Overrides)->DependencyProfile{
 
     entries.push(probe(item("llama","llama.cpp","AI engines","Optional local LLM/VLM server",Some("https://github.com/ggml-org/llama.cpp/releases")),&["llama-server"],&llama_candidates(root),&["--version"],overrides));
     entries.push(probe(item("ollama","Ollama","AI engines","Optional local LLM/VLM server",Some("https://ollama.com/download")),&["ollama"],&ollama_candidates(),&["--version"],overrides));
-    let mut sd=vec![configured(root,&config,"sd_cli","stable-diffusion.cpp/build/bin/sd-cli")];
-    sd.extend(local_exe(&root.join("stable-diffusion.cpp/build/bin"),"sd-cli"));
-    sd.extend(local_exe(&root.join("runtimes/stable-diffusion.cpp"),"sd-cli"));
-    entries.push(probe(item("sd","stable-diffusion.cpp","AI engines","Image generation and editing",Some("https://github.com/leejet/stable-diffusion.cpp/releases")),&["sd-cli"],&sd,&["--version"],overrides));
+    entries.push(sd_dependency(root,&config,overrides));
     let h=configured(root,&config,"hunyuan","Hunyuan3D-2");
     let p=configured(root,&config,"aigamekit","AiGameKit").join("Paint3D");
     entries.push(inspect_python(item("hunyuan","Hunyuan3D environment","Python environments","Shape generation and background removal",Some("https://github.com/Tencent-Hunyuan/Hunyuan3D-2")),&python_paths(&h.join(".venv")),&[],
