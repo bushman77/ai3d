@@ -14,10 +14,6 @@ import tempfile
 from urllib.parse import urlsplit
 import uuid
 
-# Native Studio embeds the shared resource source before this isolated helper.
-if "memory_envelope" not in globals():
-    from ai3d.studio_resources import memory_envelope
-
 ROLES = ("reasoning", "vision", "image", "image_edit", "geometry", "texture", "embedding")
 ALLOWED_SUFFIXES = {".gguf", ".safetensors", ".json", ".txt", ".model", ".bin", ".ckpt"}
 REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
@@ -190,7 +186,12 @@ DISCOVERY = {
 }
 
 def memory_budget(hardware, performance):
-    envelope = memory_envelope(hardware, performance, screening=True)
+    # Native Studio embeds the trusted resource policy. Imported CLI modules
+    # resolve it normally; isolated inventory needs no repository imports.
+    calculate = globals().get("memory_envelope")
+    if calculate is None:
+        from ai3d.studio_resources import memory_envelope as calculate
+    envelope = calculate(hardware, performance, screening=True)
     # Weight screening has a separate allowance for activation/runtime overhead.
     usable = lambda n: max(0, min(int(n * .75), n - GIB))
     return dict(envelope, gpu_weight_budget=usable(envelope["vram_bytes"]),

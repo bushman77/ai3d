@@ -94,6 +94,28 @@ class ModelHubTests(unittest.TestCase):
             self.assertEqual(data["models"], [])
             self.assertFalse(hub.registry_path(root).exists())
 
+    def test_embedded_resource_helper_transport_without_workspace(self):
+        import subprocess
+        import sys
+        from ai3d import studio_resources
+        helper = Path(studio_resources.__file__).read_text(encoding="utf-8") + "\n" + Path(hub.__file__).read_text(encoding="utf-8")
+        bootstrap = 'import io,json,sys; payload=json.load(sys.stdin); sys.stdin=io.StringIO(json.dumps(payload["request"])); exec(compile(payload["source"], "<embedded model hub>", "exec"), {"__name__":"__main__"})'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Check the same isolated stdin transport used by native Studio.
+            result = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", bootstrap],
+                cwd=root, input=json.dumps(dict(source=helper, request=dict(action="inventory"))),
+                text=True, capture_output=True, check=True, timeout=15)
+            self.assertEqual(json.loads(result.stdout)["models"], [])
+            # Exercise the embedded shared policy without a network request.
+            source = helper + '\nprint(json.dumps(memory_budget({"total_ram_bytes": 15*GIB, "available_ram_bytes": 10*GIB}, {"system_ram_reserve_gib": 2})))\n'
+            result = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", bootstrap],
+                cwd=root, input=json.dumps(dict(source=source, request=dict(action="inventory"))),
+                text=True, capture_output=True, check=True, timeout=15)
+            budget = json.loads(result.stdout.splitlines()[-1])
+            self.assertEqual(budget["ram_bytes"], 8 * 1024**3)
+            self.assertFalse(hub.registry_path(root).exists())
+
     def test_local_and_server_registration_and_role_assignment(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

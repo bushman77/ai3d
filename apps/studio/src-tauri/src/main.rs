@@ -457,10 +457,14 @@ async fn model_hub(app: tauri::AppHandle, repository: String, mut request: serde
         let python=dependencies::model_hub_python(&app,&root)?;
         let root_path=display_path(&root);
         let helper=concat!(include_str!(concat!(env!("OUT_DIR"),"/studio_resources.py")),"\n",include_str!(concat!(env!("OUT_DIR"),"/studio_model_hub.py")));
-        let input = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
-        if input.len() > 65536 { return Err("Model Hub request too large".into()); }
+        let request_bytes = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
+        if request_bytes.len() > 65536 { return Err("Model Hub request too large".into()); }
+        // Keep the trusted embedded source off the Windows command line
+        // (CreateProcess has a finite UTF-16 command-line length).
+        let input=serde_json::to_vec(&serde_json::json!({"source":helper,"request":request})).map_err(|e|e.to_string())?;
+        let bootstrap=r#"import io,json,sys; payload=json.load(sys.stdin); sys.stdin=io.StringIO(json.dumps(payload["request"])); exec(compile(payload["source"], "<embedded model hub>", "exec"), {"__name__":"__main__"})"#;
         let mut cmd=Command::new(python);
-        cmd.args(["-I","-X","utf8","-c",helper]).current_dir(root_path)
+        cmd.args(["-I","-X","utf8","-c",bootstrap]).current_dir(root_path)
             .env("PYTHONUTF8","1").env("HF_HUB_DISABLE_PROGRESS_BARS","1");
         #[cfg(windows)] {
             use std::os::windows::process::CommandExt;
