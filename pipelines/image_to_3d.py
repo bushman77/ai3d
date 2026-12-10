@@ -83,6 +83,10 @@ def arguments(argv: list[str] | None = None, *, prog: str | None = None) -> argp
     p.add_argument("--set", action="append", default=[], metavar="SECTION.KEY=VALUE",
                    help="Override one setting, e.g. --set shape.steps=50 (repeatable)")
     p.add_argument("--seed", type=int, help="Overrides config seed")
+    p.add_argument("--preview-mode", choices=("none", "proj", "tae", "vae"), default="none",
+                   help="Optional sd-cli intermediate previews (requires backend support)")
+    p.add_argument("--preview-interval", type=int, default=2,
+                   help="Preview every N denoiser steps (positive integer)")
     p.add_argument("--no-retopo", action="store_true", help="Old behaviour: decimate only")
     p.add_argument("--no-rig", action="store_true", help="Skip the rig stage")
     p.add_argument("--paint-debug", action="store_true",
@@ -156,8 +160,19 @@ class Plan:
                 "(--no-views, --no-rig, --image instead of --prompt-file).")
 
 
+def with_image_preview(cmd, output, mode, interval):
+    """Keep preview images separate from final pipeline artifacts."""
+    if mode == "none":
+        return cmd
+    preview = output.with_name(output.stem + ".preview.png")
+    return [*cmd, "--preview", mode, "--preview-interval", str(interval),
+            "--preview-path", str(preview)]
+
+
 def main(argv: list[str] | None = None, *, prog: str | None = None):
     a = arguments(argv, prog=prog)
+    if not 1 <= a.preview_interval <= 150:
+        raise ValueError("Preview interval must be between 1 and 150 steps")
     cfg = settings(a)
     if not (a.image or a.prompt_file or a.painted_mesh):
         raise RuntimeError("Provide --image, --prompt-file or --painted-mesh")
@@ -265,6 +280,7 @@ def main(argv: list[str] | None = None, *, prog: str | None = None):
             cmd[cmd.index("-o"):cmd.index("-o")] = ["--vae-tiling"]
             if negative:
                 cmd[cmd.index("-o"):cmd.index("-o")] = ["-n", negative]
+            cmd = with_image_preview(cmd, reference, a.preview_mode, a.preview_interval)
             runner.run_cmd("reference", [prompt, *plan.qwen.values()], [reference],
                            {"reference": R, "seed": ref_seed}, cmd, cwd=plan.sd_cli.parent)
         if not wants("views"):
@@ -300,6 +316,7 @@ def main(argv: list[str] | None = None, *, prog: str | None = None):
                 vae_tiling=V["vae_tiling"], width=view_w, height=view_h,
                 ram_limit=cfg["reference"]["ram_limit"],
                 swap_limit=cfg["reference"]["swap_limit"], **plan.edit)
+            cmd = with_image_preview(cmd, out, a.preview_mode, a.preview_interval)
             runner.run_cmd(f"views-{angle}", [reference, *plan.edit.values()], [out],
                            # vae_tiling changes memory use, not the picture: leave it out
                            # so --resume keeps views generated before it existed
@@ -406,6 +423,7 @@ def main(argv: list[str] | None = None, *, prog: str | None = None):
                 vae_tiling=TV["vae_tiling"], width=hd_w, height=hd_h,
                 ram_limit=cfg["reference"]["ram_limit"],
                 swap_limit=cfg["reference"]["swap_limit"], **plan.edit)
+            cmd = with_image_preview(cmd, hd, a.preview_mode, a.preview_interval)
             runner.run_cmd(f"texture-views-{kind}", [image, *plan.edit.values()], [hd],
                            {"texture_views": TV, "seed": seed}, cmd, cwd=plan.sd_cli.parent)
             hd_cut = home / f"02_hd_cutout_{kind}.png"

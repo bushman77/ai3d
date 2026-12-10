@@ -41,12 +41,54 @@ impl Performance {
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+struct ImageGeneration {
+    width: u32,
+    height: u32,
+    steps: u32,
+    cfg_scale: f64,
+    seed: u32,
+    preview_mode: String,
+    preview_interval: u32,
+}
+impl Default for ImageGeneration {
+    fn default() -> Self {
+        Self { width: 512, height: 768, steps: 16, cfg_scale: 2.5, seed: 42,
+               preview_mode: "proj".into(), preview_interval: 2 }
+    }
+}
+impl ImageGeneration {
+    fn validate(&self) -> Result<(), String> {
+        if [self.width,self.height].iter().any(|n| !(64..=2048).contains(n) || *n % 16 != 0) {
+            return Err("Image width and height must be multiples of 16 between 64 and 2048.".into());
+        }
+        if !(1..=150).contains(&self.steps) {
+            return Err("Sampling steps must be between 1 and 150.".into());
+        }
+        if !self.cfg_scale.is_finite() || !(0.0..=20.0).contains(&self.cfg_scale) {
+            return Err("CFG scale must be between 0 and 20.".into());
+        }
+        if self.seed > 2147483647 {
+            return Err("Seed must be between 0 and 2147483647.".into());
+        }
+        if !matches!(self.preview_mode.as_str(), "none"|"proj"|"tae"|"vae") {
+            return Err("Unknown image preview mode.".into());
+        }
+        if !(1..=150).contains(&self.preview_interval) {
+            return Err("Preview interval must be between 1 and 150 steps.".into());
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Settings {
     repository: String,
     #[serde(default)]
     last_project: Option<String>,
     #[serde(default)]
     performance: Performance,
+    #[serde(default)]
+    image_generation: ImageGeneration,
 }
 #[derive(Debug, Serialize)]
 struct Project {
@@ -78,7 +120,7 @@ fn default_settings() -> Settings {
     let cwd = env::current_dir().unwrap_or_default();
     let root = cwd.ancestors().find(|p| p.join("ai3d/cli.py").is_file())
         .map(Path::to_path_buf).unwrap_or_else(|| home.join("ai3d"));
-    Settings { repository: root.to_string_lossy().into_owned(), last_project: None, performance: Performance::default() }
+    Settings { repository: root.to_string_lossy().into_owned(), last_project: None, performance: Performance::default(), image_generation: ImageGeneration::default() }
 }
 // Preserve canonical paths for filesystem operations, but render ordinary
 // drive/UNC paths for people and subprocess compatibility.
@@ -118,6 +160,7 @@ fn load_settings(app: tauri::AppHandle) -> Result<Settings, String> {
 #[tauri::command]
 fn save_settings(app: tauri::AppHandle, mut settings: Settings) -> Result<Settings, String> {
     settings.performance.validate()?;
+    settings.image_generation.validate()?;
     settings.repository = display_path(&checked_root(&settings.repository)?);
     let path = settings_path(&app)?;
     let parent = path.parent().ok_or("Missing settings directory")?;
@@ -340,6 +383,25 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn image_generation_defaults_migrate_existing_settings() {
+        let old:Settings=serde_json::from_str(r#"{"repository":"ai3d"}"#).unwrap();
+        assert_eq!(old.image_generation.preview_mode,"proj");
+        assert_eq!(old.image_generation.preview_interval,2);
+        assert_eq!(old.image_generation.width,512);
+        assert!(old.image_generation.validate().is_ok());
+        let saved=serde_json::to_string(&old).unwrap();
+        let restored:Settings=serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.image_generation.height,768);
+    }
+    #[test]
+    fn image_generation_rejects_invalid_settings() {
+        let mut g=ImageGeneration::default();
+        g.preview_interval=0;assert!(g.validate().is_err());
+        g.preview_interval=2;g.preview_mode="bad".into();assert!(g.validate().is_err());
+        g.preview_mode="none".into();g.width=513;assert!(g.validate().is_err());
+        g.width=512;g.cfg_scale=f64::NAN;assert!(g.validate().is_err());
+    }
     #[cfg(windows)]
     #[test]
     fn ordinary_windows_paths_for_display(){

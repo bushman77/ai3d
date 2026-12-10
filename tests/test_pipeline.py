@@ -30,6 +30,21 @@ class PipelineTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_opt_in_image_previews_use_distinct_paths(self):
+        prompt = self.dir / "prompt.txt"
+        prompt.write_text("A pilot.")
+        args = ("--name", "preview", "--prompt-file", str(prompt),
+                "--output-dir", str(self.outputs), "--dry-run")
+        self.assertNotIn("--preview-path", run(*args))
+        text = run(*args, "--preview-mode", "proj", "--preview-interval", "2")
+        self.assertIn("--preview proj --preview-interval 2", text)
+        for name in ("01_reference", "01_view_left", "01_view_back",
+                     "01_view_right", "01_hd_front"):
+            self.assertIn(name + ".preview.png", text)
+        self.assertFalse(self.outputs.exists())
+        with self.assertRaisesRegex(ValueError, "Preview interval"):
+            run(*args, "--preview-interval", "0")
+
     def test_stage_order(self):
         self.assertEqual(STAGES, ("reference", "views", "cutout", "shape", "paint-mesh",
                                   "paint", "texture-views", "game", "rig", "report"))

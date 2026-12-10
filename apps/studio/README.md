@@ -872,3 +872,24 @@ revision and storage checks. The selected candidate's category is declared
 on newly registered GGUF/safetensors files. This does not replace recipe
 components or wire execution; configure exact companion files separately.
 Native and live provider testing remain necessary.
+
+## UI-015A — Image generation settings foundation
+
+Settings / Image generation (also accessible from Characters / Generation
+settings) stores reference width, height, steps, CFG scale, seed, preview
+mode and update interval in the Studio application settings. Older settings
+files load the existing pipeline defaults and projection preview every two
+steps. Restore defaults fills the form; Save persists it.
+
+The independent CLI can opt into intermediate previews with
+`--preview-mode proj --preview-interval 2`. The reference, each generated
+view and each sharpened texture view have distinct `*.preview.png` paths
+in the run directory. CLI preview defaults to none to preserve existing
+behavior. The installed sd-cli must support the selected preview mode.
+Existing resume fingerprints are unchanged; cached stages do not generate
+new previews.
+
+This is the configuration and CLI foundation only. Studio does not yet
+launch jobs, watch intermediate files, implement cancellation or verify
+backend preview support. Saved GUI settings will be passed to the future
+job runner; they do not silently change independent CLI execution.

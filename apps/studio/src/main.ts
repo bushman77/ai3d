@@ -5,9 +5,9 @@ import { testCompute } from "./computeSettings";
 import { openInference, saveInference } from "./inferenceSettings";
 import { requestManagedInstall, cancelManagedInstall, confirmManagedInstall, requestPackageInstall, cancelPackageInstall, confirmPackageInstall, recordEntryToggle, saveInstallLocation, openDependencies, setDependencyFilter, setDependencyScope, recordDependencyToggle, configureDependency, findRuntimeRelease, closeRuntimeRelease } from "./dependencySettings";
 import { openModelHub, renderModelHub, handleHubClick, handleHubChange, handleHubForm, recordPipelineSetupToggle } from "./modelHub";
-import { type Performance, defaultPerformance, initializeHardware, openSystemSettings, refreshHardware, selectSettingsSection, renderSystemSettings, parsePerformance } from "./systemSettings";
+import { type Performance, defaultPerformance, type ImageGeneration, defaultImageGeneration, parseImageGeneration, initializeHardware, openSystemSettings, refreshHardware, selectSettingsSection, renderSystemSettings, parsePerformance } from "./systemSettings";
 
-type Settings = { repository: string; last_project: string | null; performance: Performance };
+type Settings = { repository: string; last_project: string | null; performance: Performance; image_generation: ImageGeneration };
 type Project = { name: string; kind: string; detail: string; path: string; evidence: string; modified: number; has_preview:boolean; viewer_available:boolean };
 type Runtime = { name: string; location: string | null; detail: string };
 type Inventory = { projects: Project[]; runtimes: Runtime[]; warnings: string[] };
@@ -25,7 +25,7 @@ const descriptions: Record<string,string> = {
 };
 const app = document.querySelector<HTMLDivElement>("#app")!;
 let page: Page = "Home";
-let settings: Settings = {repository:"",last_project:null,performance:{...defaultPerformance}};
+let settings: Settings = {repository:"",last_project:null,performance:{...defaultPerformance},image_generation:{...defaultImageGeneration}};
 let inventory: Inventory | null = null;
 let selected: Project | null = null;
 let search = "";
@@ -153,12 +153,12 @@ function content() {
   if(selected)return `<section class="project-editor" data-editor-root="${escape(selected.path)}"></section>`;
   if (page==="Home") return home();
   if (page==="Model Hub") return renderModelHub();
-  if (page==="Settings") return renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">Project renderers open in the central Studio workspace.</p></section>`,settings.performance);
+  if (page==="Settings") return renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">Project renderers open in the central Studio workspace.</p></section>`,settings.performance,settings.image_generation);
   if (page==="Job manager") return '<h1>Job manager</h1><section class="panel"><h2>Processing controller</h2><p>Not connected yet. Existing CLI pipelines continue to work independently. No jobs are simulated or started by Studio.</p></section>';
   const rows = projects().filter(p=>(page==="Projects"||page==="Asset library"||p.kind===page)
     && (!search||[p.name,p.detail,p.path].join(" ").toLowerCase().includes(search.toLowerCase())));
   return `<h1>${escape(label(page))}</h1><p class="lead">${escape(descriptions[page]||"Browse all recognized local pipeline outputs.")}</p>
-    <div class="actions"><input id="search" aria-label="Filter projects" placeholder="Filter projects…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button></div>
+    <div class="actions"><input id="search" aria-label="Filter projects" placeholder="Filter projects…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button>${page==="Characters"?'<button data-action="image-generation-settings">Generation settings</button>':""}</div>
     <p class="muted">${rows.length} matching output${rows.length===1?"":"s"}</p>${cards(rows)}`;
 }
 function render() {
@@ -203,6 +203,16 @@ app.addEventListener("click",async event=>{
   if(starting)return;
   if(target.dataset.action==="use-managed-workspace"){await initializeWorkspace(true);return;}
   if(target.dataset.action==="initialize-workspace"){await initializeWorkspace();return;}
+  if(target.dataset.action==="image-generation-settings"){navigate("Settings");selectSettingsSection("Image generation",render,settings.repository);return;}
+  if(target.dataset.action==="reset-image-generation"){
+    if(busy)return;
+    const form=target.closest("form");
+    if(form)for(const [key,value] of Object.entries(defaultImageGeneration)){
+      const field=form.elements.namedItem(key);
+      if(field instanceof HTMLInputElement||field instanceof HTMLSelectElement)field.value=String(value);
+    }
+    return;
+  }
   if(target.dataset.action==="test-compute"){await testCompute(()=>{if(page==="Settings")render();});return;}
   if(target.dataset.action==="refresh-inference"){await openInference(settings.repository,()=>{if(page==="Settings")render();},true);return;}
   if(target.dataset.managedInstall){await requestManagedInstall(target.dataset.managedInstall,()=>{if(page==="Settings")render();});return;}
@@ -272,6 +282,12 @@ app.addEventListener("submit",async event=>{
   if(form.dataset.installLocation){event.preventDefault();await saveInstallLocation(form,settings.repository,()=>{if(page==="Settings")render();});return;}
   if(form.dataset.dependencyForm){event.preventDefault();await configureDependency(form,settings.repository,()=>{if(page==="Settings")render();});return;}
   if(form.dataset.hubForm){event.preventDefault();await handleHubForm(form,render);return;}
+  if(form.id==="image-generation-form"){
+    event.preventDefault();if(busy)return;
+    const image_generation=parseImageGeneration(form);busy=true;error="";message="";
+    try{settings=await invoke<Settings>("save_settings",{settings:{...settings,image_generation}});message="Image generation settings saved.";}
+    catch(e){error=String(e);}finally{busy=false;render();}return;
+  }
   if(form.id==="performance-form"){
     event.preventDefault();if(busy)return;
     const performance=parsePerformance(form);busy=true;error="";message="";

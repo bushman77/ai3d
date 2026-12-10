@@ -9,8 +9,10 @@ type Gpu={id:string;vendor:string;vendor_id:number;device_id:number;name:string;
 type Drive={id:string;manufacturer:string|null;model:string|null;transport:string|null;capacity_bytes:number|null;source:string};
 type Volume={name:string;mount:string;filesystem:string;total_bytes:number;available_bytes:number;storage_hint?:string|null};
 export type Hardware={schema:string;captured_at_unix_ms:number;os:string;architecture:string;cpu:string|null;physical_cores?:number|null;logical_cores:number;total_ram_bytes:number;available_ram_bytes:number;swap_bytes:number;free_swap_bytes:number;page_files?:{path:string;allocated_bytes:number;used_bytes:number}[]|null;gpus:Gpu[];drives:Drive[];volumes:Volume[];probes:{name:string;status:string;evidence:string}[];warnings:string[]};
-type Section="General"|"Hardware"|"Performance"|"Storage"|"Dependencies"|"Compute backends"|"Inference providers";
-const sections:Section[]=["General","Hardware","Storage","Dependencies","Compute backends","Inference providers","Performance"];
+export type ImageGeneration={width:number;height:number;steps:number;cfg_scale:number;seed:number;preview_mode:"none"|"proj"|"tae"|"vae";preview_interval:number};
+export const defaultImageGeneration:ImageGeneration={width:512,height:768,steps:16,cfg_scale:2.5,seed:42,preview_mode:"proj",preview_interval:2};
+type Section="General"|"Hardware"|"Performance"|"Storage"|"Dependencies"|"Compute backends"|"Inference providers"|"Image generation";
+const sections:Section[]=["General","Hardware","Storage","Dependencies","Compute backends","Inference providers","Image generation","Performance"];
 let section:Section="General", hw:Hardware|null=null, pending=false, problem="", freshness:"saved"|"current"="saved";
 export function getHardwareProfile(){return hw?{snapshot:hw,freshness}:null;}
 const e=(v:unknown)=>String(v??"Unknown").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
@@ -60,12 +62,25 @@ function storage(){
 function performance(p:Performance){
   return '<section class="panel"><h2>Resource policy</h2><p>Memory budgets are planning preferences, not enforced runtime limits. Blank means automatic. Shared GPU memory is not additional dedicated VRAM.</p><form id="performance-form" class="hub-form"><label>RAM budget (GiB)<input name="ram_budget_gib" type="number" min="0.25" max="65536" step="any" value="'+e(p.ram_budget_gib??"")+'" placeholder="Automatic"></label><label>Dedicated VRAM budget (GiB)<input name="vram_budget_gib" type="number" min="0.25" max="65536" step="any" value="'+e(p.vram_budget_gib??"")+'" placeholder="Automatic"></label><label class="setting-checkbox"><input name="allow_cpu_offload" type="checkbox" '+(p.allow_cpu_offload?"checked":"")+'> Consider CPU offloading where supported</label><label>Minimum free disk space after model download (GiB)<input name="minimum_free_gib" type="number" min="0" max="65536" step="any" required value="'+e(p.minimum_free_gib)+'"></label><p class="muted">The storage reserve is checked before new Hugging Face file downloads. Memory and offload preferences will guide a future compatibility estimator.</p><button type="submit" class="primary">Save resource policy</button></form></section>';
 }
-export function renderSystemSettings(general:string,p:Performance){
+function imageGeneration(g:ImageGeneration){
+  const number=(name:string,label:string,value:number,min:number,max:number,step:number)=>'<label>'+e(label)+'<input required type="number" name="'+name+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+e(value)+'"></label>';
+  const modes=[["none","Disabled — final image only"],["proj","Projection — lightweight (recommended)"],["tae","Tiny autoencoder — requires compatible decoder"],["vae","Full VAE — higher memory demand"]];
+  return '<section class="panel"><h2>Image generation defaults</h2><p class="muted">Saved Studio preferences for the character reference workflow. These do not start generation, modify existing projects or override independent CLI runs.</p><form id="image-generation-form" class="hub-form">'+
+    number("width","Reference width (px)",g.width,64,2048,16)+number("height","Reference height (px)",g.height,64,2048,16)+number("steps","Sampling steps",g.steps,1,150,1)+number("cfg_scale","CFG scale",g.cfg_scale,0,20,0.1)+number("seed","Seed",g.seed,0,2147483647,1)+
+    '<h3>Live preview</h3><label>Preview mode<select name="preview_mode">'+modes.map(([v,label])=>'<option value="'+v+'" '+(g.preview_mode===v?"selected":"")+'>'+e(label)+'</option>').join("")+'</select></label>'+
+    number("preview_interval","Update every N denoiser steps",g.preview_interval,1,150,1)+
+    '<p class="muted">Projection is the low-overhead starting point. Preview support depends on the installed sd-cli and model; TAE and VAE can increase resource use. A saved preference does not establish runtime compatibility. The Studio job runner and live viewport are not connected yet.</p><div class="actions"><button type="submit" class="primary">Save generation settings</button><button type="button" data-action="reset-image-generation">Restore defaults</button></div></form></section>';
+}
+export function parseImageGeneration(form:HTMLFormElement):ImageGeneration{
+  const d=new FormData(form);
+  return {width:Number(d.get("width")),height:Number(d.get("height")),steps:Number(d.get("steps")),cfg_scale:Number(d.get("cfg_scale")),seed:Number(d.get("seed")),preview_mode:String(d.get("preview_mode")) as ImageGeneration["preview_mode"],preview_interval:Number(d.get("preview_interval"))};
+}
+export function renderSystemSettings(general:string,p:Performance,g:ImageGeneration){
   return '<h1>Settings</h1><p class="lead">Manage your workstation and local development environment.</p><div class="hub-tabs">'+sections.map(s=>'<button data-settings-section="'+s+'" class="'+(section===s?"active":"")+'">'+s+'</button>').join("")+((section==="Hardware"||section==="Storage")?'<button class="settings-refresh" data-action="refresh-hardware" '+(pending?"disabled":"")+'>Refresh hardware</button>':'')+'</div>'+
     (pending&&(section==="Hardware"||section==="Storage")?'<div role="status" class="notice">Detecting hardware…</div>':'')+
     (hw&&(section==="Hardware"||section==="Storage")?'<p class="muted">'+(freshness==="saved"?"Saved profile · not refreshed this session":"Last detected")+' · '+e(new Date(hw.captured_at_unix_ms).toLocaleString())+' · available memory and disk space are snapshots, not live values.</p>':'')+(problem?'<div role="alert" class="notice error">'+e(problem)+'</div>':'')+
     ((section==="Hardware"||section==="Storage")?(hw?.warnings||[]).map(w=>'<div class="notice">'+e(w)+'</div>').join(""):"")+
-    (section==="General"?general:section==="Hardware"?hardware():section==="Storage"?storage():section==="Dependencies"?renderDependencies(false,hw?.gpus||[],!!hw&&freshness==="current"&&hw.gpus.length>0):section==="Compute backends"?renderCompute()+renderDependencies(true,hw?.gpus||[],!!hw&&freshness==="current"&&hw.gpus.length>0):section==="Inference providers"?renderInference():performance(p));
+    (section==="General"?general:section==="Hardware"?hardware():section==="Storage"?storage():section==="Dependencies"?renderDependencies(false,hw?.gpus||[],!!hw&&freshness==="current"&&hw.gpus.length>0):section==="Compute backends"?renderCompute()+renderDependencies(true,hw?.gpus||[],!!hw&&freshness==="current"&&hw.gpus.length>0):section==="Inference providers"?renderInference():section==="Image generation"?imageGeneration(g):performance(p));
 }
 export function parsePerformance(form:HTMLFormElement):Performance{
   const d=new FormData(form);
