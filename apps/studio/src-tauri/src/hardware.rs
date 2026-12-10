@@ -36,6 +36,12 @@ struct Volume {
     storage_hint: Option<String>,
 }
 #[derive(Debug, Serialize)]
+struct PageFile {
+    path: String,
+    allocated_bytes: u64,
+    used_bytes: u64,
+}
+#[derive(Debug, Serialize)]
 struct Probe {
     name: &'static str,
     status: &'static str,
@@ -48,11 +54,13 @@ pub struct Hardware {
     os: String,
     architecture: &'static str,
     cpu: Option<String>,
+    physical_cores: Option<usize>,
     logical_cores: usize,
     total_ram_bytes: u64,
     available_ram_bytes: u64,
     swap_bytes: u64,
     free_swap_bytes: u64,
+    page_files: Option<Vec<PageFile>>,
     gpus: Vec<Gpu>,
     drives: Vec<Drive>,
     volumes: Vec<Volume>,
@@ -340,6 +348,36 @@ fn windows_volume_hints()->std::collections::BTreeMap<String,String>{
     }
     result
 }
+#[cfg(any(windows,test))]
+fn parse_page_files(value:&Value)->Result<Vec<PageFile>,String>{
+    let rows=value.as_array().ok_or("Expected page file list")?;
+    let mut files=Vec::new();
+    let mut names=std::collections::BTreeSet::new();
+    for row in rows{
+        let path=field(row,"Name").ok_or("Missing page file name")?;
+        if !names.insert(path.to_ascii_lowercase()){return Err("Duplicate page file entry".into());}
+        let allocated=number(&row["AllocatedBaseSize"]).and_then(|v|v.checked_mul(1024*1024)).ok_or("Invalid allocated page file size")?;
+        let used=number(&row["CurrentUsage"]).and_then(|v|v.checked_mul(1024*1024)).ok_or("Invalid page file usage")?;
+        if used>allocated{return Err("Page file usage exceeds allocation".into());}
+        files.push(PageFile{path,allocated_bytes:allocated,used_bytes:used});
+    }
+    page_file_totals(&files).ok_or("Page file total overflow")?;
+    Ok(files)
+}
+#[cfg(any(windows,test))]
+fn page_file_totals(files:&[PageFile])->Option<(u64,u64)>{
+    files.iter().try_fold((0u64,0u64),|(allocated,used),f|Some((
+        allocated.checked_add(f.allocated_bytes)?,
+        used.checked_add(f.used_bytes)?)))
+}
+#[cfg(windows)]
+fn windows_page_files(warnings:&mut Vec<String>)->Option<Vec<PageFile>>{
+    let script=r#"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json -InputObject @(Get-CimInstance Win32_PageFileUsage | Select-Object Name,AllocatedBaseSize,CurrentUsage) -Compress"#;
+    match powershell(script).and_then(|v|parse_page_files(&v)){
+        Ok(files)=>Some(files),
+        Err(e)=>{warnings.push(format!("Windows page file usage unavailable: {e}"));None}
+    }
+}
 pub fn snapshot()->Hardware{
     let mut system=sysinfo::System::new();
     system.refresh_memory();system.refresh_cpu_all();
@@ -347,6 +385,12 @@ pub fn snapshot()->Hardware{
     #[cfg(target_os="linux")] let (mut gpus,drives)=(linux_gpus(&mut warnings),linux_drives(&mut warnings));
     #[cfg(windows)] let (mut gpus,drives)=(windows_gpus(&mut warnings),windows_drives(&mut warnings));
     #[cfg(not(any(target_os="linux",windows)))] let (mut gpus,drives)=(Vec::<Gpu>::new(),Vec::<Drive>::new());
+    #[cfg(windows)] let page_files=windows_page_files(&mut warnings);
+    #[cfg(not(windows))] let page_files:Option<Vec<PageFile>>=None;
+    #[cfg(windows)] let (swap_bytes,free_swap_bytes)=page_files.as_deref().and_then(page_file_totals)
+        .map(|(allocated,used)|(allocated,allocated-used))
+        .unwrap_or((system.total_swap(),system.free_swap()));
+    #[cfg(not(windows))] let (swap_bytes,free_swap_bytes)=(system.total_swap(),system.free_swap());
     let mut probes=Vec::new();
     if gpus.iter().any(|g|g.vendor_id==0x10de){nvidia(&mut gpus,&mut probes);}
     for (name,evidence) in [
@@ -355,7 +399,11 @@ pub fn snapshot()->Hardware{
         ("Vulkan","Requires a compute device enumeration and execution test"),
         ("SYCL","Requires a compatible runtime and device test"),
         ("CPU inference","Requires a compatible inference executable"),
-    ] {probes.push(Probe{name,status:"Not tested",evidence:evidence.into()});}
+    ] {
+        if name=="CUDA"&&!gpus.is_empty()&&gpus.iter().all(|g|g.vendor_id!=0&&g.vendor_id!=0x10de){
+            probes.push(Probe{name,status:"No NVIDIA GPU detected",evidence:"No NVIDIA adapter in the current hardware inventory; CUDA execution not tested.".into()});
+        }else{probes.push(Probe{name,status:"Not tested",evidence:evidence.into()});}
+    }
     let disks=sysinfo::Disks::new_with_refreshed_list();
     #[cfg(windows)] let hints=windows_volume_hints();
     let volumes=disks.list().iter().map(|d|{
@@ -371,8 +419,8 @@ pub fn snapshot()->Hardware{
     if gpus.is_empty(){warnings.push("No hardware graphics adapter was identified. This does not prove that the system has no GPU.".into());}
     Hardware{schema:"ai3d.hardware.v1",captured_at_unix_ms:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis().min(u64::MAX as u128) as u64,os:sysinfo::System::long_os_version().unwrap_or_else(||std::env::consts::OS.into()),
         architecture:std::env::consts::ARCH,cpu:system.cpus().first().and_then(|c|nonempty(c.brand())),
-        logical_cores:system.cpus().len(),total_ram_bytes:system.total_memory(),available_ram_bytes:system.available_memory(),
-        swap_bytes:system.total_swap(),free_swap_bytes:system.free_swap(),gpus,drives,volumes,probes,warnings}
+        physical_cores:system.physical_core_count(),logical_cores:system.cpus().len(),total_ram_bytes:system.total_memory(),available_ram_bytes:system.available_memory(),
+        swap_bytes,free_swap_bytes,page_files,gpus,drives,volumes,probes,warnings}
 }
 // Machine-local cache; not part of a project or repository. Only fresh probes
 // may replace it. Consumers must distinguish a saved snapshot from live data.
@@ -457,8 +505,8 @@ mod tests {
         let path=dir.join("hardware.json");
         assert!(read_snapshot(&path).unwrap().is_none());
         let mut h=Hardware{schema:"ai3d.hardware.v1",captured_at_unix_ms:1234,os:"Test OS".into(),
-            architecture:"x86_64",cpu:None,logical_cores:4,total_ram_bytes:16*1024*1024*1024,
-            available_ram_bytes:10*1024*1024*1024,swap_bytes:0,free_swap_bytes:0,
+            architecture:"x86_64",cpu:None,physical_cores:Some(2),logical_cores:4,total_ram_bytes:16*1024*1024*1024,
+            available_ram_bytes:10*1024*1024*1024,swap_bytes:0,free_swap_bytes:0,page_files:None,
             gpus:vec![],drives:vec![],volumes:vec![],probes:vec![],warnings:vec![]};
         save_snapshot(&path,&h).unwrap();
         assert_eq!(read_snapshot(&path).unwrap().unwrap()["captured_at_unix_ms"],serde_json::json!(1234));
@@ -468,6 +516,21 @@ mod tests {
         fs::write(&path,b"{}").unwrap();
         assert!(read_snapshot(&path).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[test] fn aggregates_multiple_page_files(){
+        let rows=serde_json::json!([
+            {"Name":r"C:\pagefile.sys","AllocatedBaseSize":4096,"CurrentUsage":89},
+            {"Name":r"H:\pagefile.sys","AllocatedBaseSize":32768,"CurrentUsage":58}
+        ]);
+        let files=parse_page_files(&rows).unwrap();
+        let (allocated,used)=page_file_totals(&files).unwrap();
+        assert_eq!(allocated,36*1024*1024*1024u64);
+        assert_eq!(used,147*1024*1024);
+        assert_eq!(allocated-used,36717*1024*1024u64);
+        assert_eq!(page_file_totals(&parse_page_files(&serde_json::json!([])).unwrap()),Some((0,0)));
+        assert!(parse_page_files(&serde_json::json!([{"Name":"bad","AllocatedBaseSize":1,"CurrentUsage":2}])).is_err());
+        assert!(parse_page_files(&serde_json::json!([{"Name":"bad","AllocatedBaseSize":1}])).is_err());
+        assert!(parse_page_files(&serde_json::json!([rows[0].clone(),rows[0].clone()])).is_err());
     }
     #[test] fn volume_hints_require_evidence(){
         assert!(storage_hint("Google Drive","FAT32").unwrap().contains("Google Drive"));
