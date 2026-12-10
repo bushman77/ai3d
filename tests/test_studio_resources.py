@@ -34,10 +34,11 @@ class StudioResourceTests(unittest.TestCase):
         self.assertEqual(m["available_ram_bytes"],50*1024)
         s=parse_swaps("Filename Type Size Used Priority\n/dev/zram0 partition 100 20 100\n/dev/dm-0 partition 50 10 -1\n")
         self.assertEqual(s,dict(disk_swap_free_bytes=40*1024,zram_free_bytes=80*1024))
+    @patch("ai3d.studio_resources.live_nvidia_memory",return_value=[])
     @patch("ai3d.studio_resources.scope_usage",return_value={"memory.current":100})
     @patch("ai3d.studio_resources.subprocess.run")
     @patch("ai3d.studio_resources.live_linux_memory")
-    def test_limits_applied_and_offload_block(self, live, run, usage):
+    def test_limits_applied_and_offload_block(self, live, run, usage, gpu):
         live.return_value=self.hardware()
         apply_stage_limits("test.scope","paint",self.policy())
         self.assertIn("MemoryMax="+str(8*GIB),run.call_args.args[0])

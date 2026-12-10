@@ -107,6 +107,7 @@ def run_job(root, name, mode, unit, runtimes, performance):
                     print("WARNING: Installed sd-cli lacks preview options; final image only.", flush=True)
             os.environ["AI3D_STUDIO_MANAGED_SCOPE"] = "1"
             for stage in stages:
+                state.pop("resources", None)
                 update("running", stage, "Checking live resources for " + stage)
                 budget = apply_stage_limits(unit, stage, performance)
                 state["resources"] = budget

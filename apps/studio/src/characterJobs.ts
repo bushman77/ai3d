@@ -1,7 +1,7 @@
 import {invoke} from "@tauri-apps/api/core";
 export const stages=["reference","views","cutout","shape","paint-mesh","paint","texture-views","game","rig","report"] as const;
 const labels=["Reference","Multiview","Background removal","Shape","Paint mesh","Texture","HD texture views","Game mesh","Rigging","Quality report"];
-type Resources={engine:string;ram_bytes:number;swap_bytes:number;available_ram_bytes:number;reserve_bytes:number;disk_swap_free_bytes:number;zram_free_bytes:number;scope_usage?:Record<string,number>};
+type Resources={engine:string;ram_bytes:number;swap_bytes:number;gpu?:string;vram_bytes?:number;free_vram_measured?:boolean;available_ram_bytes:number;reserve_bytes:number;disk_swap_free_bytes:number;zram_free_bytes:number;scope_usage?:Record<string,number>};
 type Job={name:string;mode:string;phase:string;stage:string;completed:string[];message:string;resources?:Resources;live_usage?:Record<string,number>};
 type Snapshot={jobs:Job[];active:string|null;owned:string|null;preview:string|null;images:string[];log:string;supported:boolean};
 const empty=():Snapshot=>({jobs:[],active:null,owned:null,preview:null,images:[],log:"",supported:true});
@@ -12,6 +12,7 @@ function resourceSummary(j:Job|undefined){
   const r=j?.resources;if(!r)return "";
   const usage=j?.live_usage||r.scope_usage||{};
   return '<div class="character-resource-summary"><strong>'+esc(r.engine)+' · applied stage ceilings</strong><p>RAM '+gib(r.ram_bytes)+' · swap '+gib(r.swap_bytes)+'</p><small>Available RAM at preflight: '+gib(r.available_ram_bytes)+' · configured reserve: '+gib(r.reserve_bytes)+'</small>'+
+    (r.free_vram_measured&&typeof r.vram_bytes==="number"?'<p>GPU screening envelope: '+esc(r.gpu)+' · '+gib(r.vram_bytes)+' (not a hard GPU cap)</p>':"")+
     (typeof usage["memory.current"]==="number"?'<p>Scope RAM '+gib(usage["memory.current"])+' / '+gib(r.ram_bytes)+(typeof usage["memory.swap.current"]==="number"?' · swap '+gib(usage["memory.swap.current"])+' / '+gib(r.swap_bytes):"")+'</p>':"")+
     (typeof usage["memory.peak"]==="number"?'<small>Scope lifetime RAM peak: '+gib(usage["memory.peak"])+'</small>':"")+'</div>';
 }

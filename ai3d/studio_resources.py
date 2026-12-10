@@ -74,6 +74,23 @@ def live_linux_memory():
     except (OSError, ValueError) as exc:
         raise ResourceBlocked("Could not read live memory/swap inventory: " + str(exc)) from exc
 
+def live_nvidia_memory():
+    """Refresh the same NVIDIA memory counters used by native inventory.
+    The best single adapter is an estimate, not a claim about CUDA ordinals.
+    """
+    try:
+        result = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total,memory.free",
+                                 "--format=csv,noheader,nounits"],
+                                check=True, capture_output=True, text=True, timeout=5)
+        gpus = []
+        for row in result.stdout.splitlines():
+            name, total, free = row.rsplit(",", 2)
+            gpus.append(dict(name=name.strip(), dedicated_bytes=int(total.strip())*1024**2,
+                             free_dedicated_bytes=int(free.strip())*1024**2))
+        return gpus
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+
 def stage_envelope(stage, hardware, performance):
     engine = STAGE_ENGINES[stage]
     default_ram, default_swap = ENGINE_DEFAULTS[engine]
@@ -109,6 +126,8 @@ def scope_usage():
 
 def apply_stage_limits(unit, stage, performance):
     hardware = live_linux_memory()
+    if stage in ("reference", "views", "shape", "paint", "texture-views"):
+        hardware["gpus"] = live_nvidia_memory()
     budget = stage_envelope(stage, hardware, performance)
     # Existing inference recipes rely on CPU offload. Refuse rather than
     # pretending a preference can disable their internal offload behavior.

@@ -65,7 +65,7 @@ pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String)->
         let dir=home(&root,&name);
         let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
         if slot.is_some(){return Err("Another character generation job is running.".into());}
-        if !root.join("ai3d/studio_character_job.py").is_file(){return Err("This workspace has an older pipeline. Select an updated AI3D checkout in Settings.".into());}
+        if !root.join("ai3d/studio_character_job.py").is_file()||!root.join("ai3d/studio_resources.py").is_file(){return Err("This workspace has an older pipeline. Select an updated AI3D checkout in Settings.".into());}
         if let Some(s)=read_state(&dir){
             if s["phase"]=="completed"{return Err("All stages completed.".into());}
             if s["phase"]=="running"&&scope_active(s["unit"].as_str().unwrap_or("")){return Err("This character already has a running job.".into());}
@@ -91,9 +91,9 @@ pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String)->
         // A small bootstrap scope contains only the lightweight Python controller.
         // The shared governor refreshes actual availability and sets per-stage caps
         // before any model is loaded. Do not use a stale inventory for startup.
-        let mut memory_info=sysinfo::System::new();memory_info.refresh_memory();
-        let total=memory_info.total_memory();
-        let available=memory_info.available_memory().min(total);
+        let hardware=serde_json::to_value(super::hardware::snapshot()).map_err(|e|e.to_string())?;
+        let total=hardware["total_ram_bytes"].as_u64().ok_or("Physical RAM detection unavailable")?;
+        let available=hardware["available_ram_bytes"].as_u64().ok_or("Available RAM detection unavailable")?.min(total);
         let reserve=(settings.performance.system_ram_reserve_gib*1073741824.0) as u64;
         let envelope=if settings.performance.hardware_clamp{available.saturating_sub(reserve)}else{total};
         let requested=settings.performance.ram_budget_gib.map(|v|(v*1073741824.0) as u64).unwrap_or(total);

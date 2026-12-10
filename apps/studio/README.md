@@ -970,3 +970,10 @@ intact. Systemd OOM reports are classified when the scope result or journal
 contains OOM evidence. Generation quality is not changed automatically.
 Native Linux runtime verification and GPU-specific parameter estimation
 remain necessary; Windows execution remains disabled.
+
+The native hardware inventory is refreshed at launch; the worker refreshes
+Linux RAM/swap and, where available, NVIDIA memory counters before GPU
+stages. The GPU figure is a one-adapter screening envelope, not a mapped
+CUDA device or enforced allocation limit. The worker reports the applied
+RAM/swap ceilings in the job record rather than modifying the quality
+profile or stage fingerprints.
