@@ -75,12 +75,13 @@ VIEW_PROMPTS = {
         "outfit, colours, body proportions and arm pose."
     ),
     "back": (
-        "Rear view of this exact same character, seen from directly behind. Her whole body "
-        "is turned away from the camera, not just her head: we see the back of her head, "
-        "the back of her neck, her shoulder blades and spine, her buttocks, the backs of her "
-        "knees and her heels. Her face, chest and toes are not visible; her feet point away "
-        "from the camera. Keep the identical hairstyle, outfit, colours, body proportions "
-        "and the same arm pose, arms mirrored as seen from behind."
+        "Strict orthographic rear view of this exact same character, seen from directly behind. "
+        "The entire head, neck, torso, hips, knees and feet all face directly away from the camera. "
+        "The head stays aligned with the spine and the body, never looking back over a shoulder. "
+        "Show only the back of the head and hair, the nape of the neck, shoulder blades, "
+        "back of the outfit, backs of the knees and heels. No face, eyes, nose, mouth, chest "
+        "or toes are visible; both feet point away from the camera. Preserve the identical "
+        "hairstyle, outfit, colours, proportions and arm pose as viewed from behind."
     ),
     "right": (
         "A strict 90-degree orthographic profile of this exact same character, viewed "
@@ -107,6 +108,16 @@ UPSCALE_PROMPT = (
     "the source. Never rotate or horizontally flip the character. Do not add, remove or move anything."
 )
 
+
+HD_ORIENTATION = {
+    "front": "Keep the head and torso facing directly toward the camera.",
+    "left": "Keep the whole body and head facing screen-left; the nose and toes point toward the left edge.",
+    "back": "Keep the whole head and body facing away; only the back of the head and heels are visible. No face or eyes.",
+    "right": "Keep the whole body and head facing screen-right; the nose and toes point toward the right edge.",
+}
+
+def upscale_view_prompt(angle: str) -> str:
+    return UPSCALE_PROMPT + " " + HD_ORIENTATION[angle]
 
 def view_prompt(angle: str) -> str:
     if angle not in VIEW_PROMPTS:

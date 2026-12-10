@@ -44,7 +44,7 @@ from ai3d.export.validation import readable_glb  # noqa: E402
 from ai3d.geometry.hunyuan import build_hunyuan_shape_command  # noqa: E402
 from ai3d.image.size import edit_dims, image_size  # noqa: E402
 from ai3d.image.qwen import (  # noqa: E402
-    UPSCALE_PROMPT, build_qwen_command, build_qwen_edit_command, split_prompt, view_prompt,
+    upscale_view_prompt, build_qwen_command, build_qwen_edit_command, split_prompt, view_prompt,
 )
 from ai3d.optimization.blender import build_finalize_command  # noqa: E402
 from ai3d.output import DEFAULT_OUTPUT_ROOT, run_directory  # noqa: E402
@@ -429,7 +429,7 @@ def main(argv: list[str] | None = None, *, prog: str | None = None):
         if TV["upscale"]:
             hd = home / f"01_hd_{kind}.png"
             cmd = build_qwen_edit_command(
-                plan.sd_cli, reference=image, prompt=UPSCALE_PROMPT, output=hd,
+                plan.sd_cli, reference=image, prompt=upscale_view_prompt(kind), output=hd,
                 size=TV["size"], steps=TV["steps"], cfg_scale=TV["cfg_scale"], seed=hd_seeds.get(kind, seed),
                 vae_tiling=TV["vae_tiling"], width=hd_w, height=hd_h,
                 ram_limit=cfg["reference"]["ram_limit"],

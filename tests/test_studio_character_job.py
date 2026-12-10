@@ -1,5 +1,5 @@
 import unittest
-from ai3d.studio_character_job import selected_stages, review_plan, STAGES
+from ai3d.studio_character_job import selected_stages, review_plan, validate_turnaround, STAGES
 
 class CharacterJobTests(unittest.TestCase):
     def test_manual(self):
@@ -46,3 +46,18 @@ class CharacterJobTests(unittest.TestCase):
             review_plan(list(STAGES[:2]), "automatic", {"phase":"view_review"}, "front")
         with self.assertRaises(ValueError):
             review_plan(list(STAGES[:3]), "automatic", {"phase":"view_review"}, "left")
+
+    def test_duplicate_turnaround_cannot_be_approved(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            filenames = ["01_reference.png", "01_view_left.png", "01_view_back.png", "01_view_right.png"]
+            # Minimal framing fixtures; native preview decoding separately
+            # requires valid image data in the real UI.
+            for i, name in enumerate(filenames):
+                (home / name).write_bytes(b"\x89PNG\r\n\x1a\n" + bytes([i]) + b"\x00\x00\x00\x00IEND\xaeB\x60\x82")
+            validate_turnaround(home, "views")
+            (home / filenames[3]).write_bytes((home / filenames[1]).read_bytes())
+            with self.assertRaisesRegex(RuntimeError, "Exact duplicate views"):
+                validate_turnaround(home, "views")

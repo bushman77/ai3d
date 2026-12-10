@@ -45,6 +45,21 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Preview interval"):
             run(*args, "--preview-interval", "0")
 
+    def test_hd_retry_changes_only_requested_seed(self):
+        import json
+        from unittest.mock import patch
+        home = self.outputs / "p"
+        home.mkdir(parents=True)
+        (home / "hd_view_seeds.json").write_text(json.dumps({"left": 17}))
+        with patch("pipelines.image_to_3d.secrets.randbelow", return_value=123456):
+            text = run("--name", "p", "--image", str(self.image), "--output-dir", str(self.outputs),
+                       "--redo-hd-view", "back", "--dry-run")
+        for angle, seed in (("front", 42), ("left", 17), ("back", 123456), ("right", 42)):
+            command = text.split("[PLAN] texture-views-" + angle)[1].split("[PLAN]")[0]
+            self.assertIn("--seed " + str(seed), command)
+        self.assertIn("No face or eyes", text.split("[PLAN] texture-views-back")[1].split("[PLAN]")[0])
+        self.assertEqual(json.loads((home / "hd_view_seeds.json").read_text()), {"left": 17})
+
     def test_stage_order(self):
         self.assertEqual(STAGES, ("reference", "views", "cutout", "shape", "paint-mesh",
                                   "paint", "texture-views", "game", "rig", "report"))

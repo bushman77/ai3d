@@ -1,5 +1,6 @@
 """Studio orchestration of the existing character pipeline, without GPU imports."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -62,6 +63,22 @@ def validate_png(path):
         if image.read(12) != b"\x00\x00\x00\x00IEND\xaeB\x60\x82":
             raise RuntimeError("Incomplete PNG output: " + path.name)
 
+def validate_turnaround(home, stage):
+    names = (["01_reference.png", "01_view_left.png", "01_view_back.png", "01_view_right.png"]
+             if stage == "views" else
+             ["01_hd_front.png", "01_hd_left.png", "01_hd_back.png", "01_hd_right.png"])
+    seen = {}
+    for filename in names:
+        path = home / filename
+        validate_png(path)
+        # Exact file duplicates are a cheap sanity check, not a semantic
+        # orientation classifier. Human inspection is still mandatory.
+        with path.open("rb") as image:
+            digest = hashlib.file_digest(image, "sha256").hexdigest()
+        if digest in seen:
+            raise RuntimeError(f"Exact duplicate views: {seen[digest]} and {filename}; regenerate one.")
+        seen[digest] = filename
+
 def write_json(path, data):
     fd, name = tempfile.mkstemp(prefix=".job-", dir=path.parent)
     try:
@@ -120,12 +137,14 @@ def run_job(root, name, mode, unit, runtimes, performance, review_action="contin
         # A positive UI approval is only valid when all required files still
         # have complete PNG framing. Runner fingerprint checks guard reuse.
         if review_action == "approve":
-            review_stage = completed[-1]
-            files = (["01_reference.png", "01_view_left.png", "01_view_back.png", "01_view_right.png"]
-                     if review_stage == "views" else
-                     ["01_hd_front.png", "01_hd_left.png", "01_hd_back.png", "01_hd_right.png"])
-            for filename in files:
-                validate_png(home / filename)
+            try:
+                validate_turnaround(home, completed[-1])
+            except (OSError, RuntimeError) as exc:
+                # Retain the review and reject approval without marking the
+                # checkpoint failed or overwriting any of its images.
+                old.update(unit=unit, mode=mode, phase="view_review", message=str(exc), updated=int(time.time()))
+                write_json(state_path, old)
+                return
         state = {"name": name, "mode": mode, "unit": unit, "completed": completed, "review_approved": approvals}
         def update(phase, stage, message):
             state.update(phase=phase, stage=stage, message=message, updated=int(time.time()))

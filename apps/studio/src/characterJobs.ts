@@ -28,6 +28,7 @@ export function turnaroundReview(name:string){
   const hd=j.stage==="texture-views";
   const frames=r?.frames||[];
   const disabled=pending||!!snap.active||!snap.supported;
+  const ready=frames.length===4&&frames.every(f=>!!f.image);
   const names=["front","left","back","right"];
   return '<section class="panel turnaround-review"><h2>'+ (hd?"HD texture turnaround review":"Character turnaround review")+'</h2>'+
     '<p>Generation is paused. Check that the same character, clothing and pose appear in every image. The front must face forward; left must face screen-left; back must show the back of the head and heels; right must face screen-right. Head and body must agree.</p>'+
@@ -37,13 +38,13 @@ export function turnaroundReview(name:string){
       return '<div class="turnaround-card"><strong>'+["Front","Left profile","Rear","Right profile"][i]+'</strong>'+
         (frame&&/^data:image\/jpeg;base64,/.test(frame)?'<button type="button" class="turnaround-image" data-review-image="'+file+'" title="Inspect full preview"><img alt="'+angle+' character view" src="'+esc(frame)+'"></button>':'<div class="turnaround-missing">Preview unavailable</div>')+
         (hd||angle!=="front"?'<button type="button" data-redo-review-view="'+angle+'" '+(disabled?"disabled":"")+'>Regenerate '+angle+'</button>':'<small>Reference retained; use a new character version if the reference itself is wrong.</small>')+'</div>';
-    }).join("")+'</div><p class="muted">Only the rejected view is regenerated with a fresh seed. Check the complete set again before approval.</p></section>';
+    }).join("")+'</div><p class="muted">Only the rejected view is regenerated with a fresh seed. Check the complete set again before approval.</p><div class="actions"><button type="button" class="primary" data-action="run-character-job" '+(disabled||!ready?"disabled":"")+'>Approve all four views &amp; continue</button></div></section>';
 }
 export function pipelinePanel(name:string,saved:boolean,dirty:boolean){
   const j=jobFor(name),running=j?.phase==="running",completed=j?.completed||[];
   const next=stages[completed.length],reviewing=j?.phase==="view_review";
   const reviewReady=lastName===name&&snap.review?.frames?.length===4&&snap.review.frames.every(f=>!!f.image);
-  const button=reviewing?"Approve all four views & continue":j?.phase==="awaiting_review"?"Approve & continue":j?.phase==="failed"||j?.phase==="cancelled"||j?.phase==="interrupted"||j?.phase==="resource_blocked"?"Resume":mode==="automatic"?"Run entire remaining pipeline":mode==="manual"?"Run "+(next?labels[completed.length]:"stage"):next==="reference"?"Generate reference":"Continue to review";
+  const button=reviewing?"Approve all four views & continue":j?.phase==="awaiting_review"?"Approve & continue":j?.phase==="failed"||j?.phase==="cancelled"||j?.phase==="interrupted"||j?.phase==="resource_blocked"?"Resume":mode==="automatic"?"Run until next turnaround review":mode==="manual"?"Run "+(next?labels[completed.length]:"stage"):next==="reference"?"Generate reference":"Continue to review";
   return '<section class="panel character-job"><h2>Character pipeline</h2><label>Execution mode <select id="character-job-mode" '+(running||pending?'disabled':'')+'>'+
     [["manual","Manual — one stage"],["guided","Guided — review checkpoints"],["automatic","Automatic — pause for turnaround reviews"]].map(([v,l])=>'<option value="'+v+'" '+(mode===v?'selected':'')+'>'+l+'</option>').join("")+'</select></label>'+
     '<div class="character-stage-list">'+stages.map((stage,i)=>'<div><span>'+String(i+1).padStart(2,"0")+' · '+labels[i]+'</span><small>'+ (reviewing&&j?.stage===stage?"Review required":completed.includes(stage)?"Completed":running&&j?.stage===stage?"Running":j?.phase==="failed"&&j.stage===stage?"Failed":j?.phase==="resource_blocked"&&j.stage===stage?"Resource blocked":"Pending")+'</small></div>').join("")+'</div>'+
@@ -76,7 +77,7 @@ export async function pollJobs(name:string|null,redraw:()=>void){
   try{
     const result=await invoke<Snapshot>("character_jobs_snapshot",{name,imageName:imageName||null,reviewKey:requested===lastName?snap.review?.key||null:null});
     if(id!==epoch)return;
-    if(result.review&&!result.review.frames&&snap.review?.key===result.review.key){
+    if(result.review&&!result.review.frames&&snap.review&&snap.review.key===result.review.key){
       result.review.frames=snap.review.frames;
     }
     if(requested!==lastName){snap=result;lastName=requested;mode=(name?jobFor(name)?.mode:null)||"guided";}
