@@ -287,11 +287,12 @@ On Windows use `python scripts/ai3d-build.py`. Direct subcommands are
 - Windows x64: request a native NSIS setup .exe from the Linux menu.
   Requires authenticated GitHub CLI (`gh auth login`), Git push access,
   enabled Actions, and a clean main synchronized with origin.
-  Confirm BUILD to push a unique studio-build/windows/... request branch.
-  This branch points at the exact source commit; main is not modified by a build request.
-  The build-request branch uses a push trigger to keep the Windows build tied to the requested commit.
+  Confirm BUILD to dispatch the installer workflow on main with the exact
+  requested commit SHA. No temporary branches are created. The workflow
+  verifies that its event SHA matches the request before checking out source.
   Inspect the build with status, and download only a successful artifact
-  for the same local HEAD. The request branch remains on GitHub.
+  for the same local HEAD. Earlier push-triggered build artifacts remain
+  discoverable while retained.
 - Native Windows builds also work through the native menu command with
   Node.js, Rust MSVC, Python, Git and Tauri's Windows prerequisites.
 - Builds use an isolated git archive of committed apps/studio source;
@@ -623,3 +624,15 @@ Run the Studio test menu and rebuild installers. On each OS, locate a
 real existing compatible weight outside the default model directory,
 refresh the inventory, restart Studio and verify persistence. Reset the
 override and verify the original default path is displayed.
+
+## Main-branch installer dispatch
+
+The installer workflow uses workflow_dispatch instead of a push trigger.
+Menu option 3 runs gh workflow run studio-installers.yml --ref main with
+the expected_sha input, after checking that local main is clean and matches
+origin. The workflow checks main and the requested SHA before building.
+Use the Actions page's Run workflow button to request the current main
+commit manually (the expected_sha input may be left blank in that UI).
+Menu options 4 and 5 support direct dispatch runs and retained legacy build
+runs. Artifact verification still checks exact commit, platform, size and
+SHA-256. No new Git branches are required.

@@ -138,9 +138,11 @@ Node.js, Rust and native Tauri development prerequisites. See the
 | 5 | Build status |
 | 6 | Build installers on the current native OS |
 
-GitHub Windows build requests require authenticated GitHub CLI, push access
-and a clean local `main` synchronized with origin. The manager creates an
-explicit build-request branch for the exact commit. Installers are written
+GitHub Windows build requests require authenticated GitHub CLI, permission
+to run Actions and a clean local `main` synchronized with origin. The manager
+dispatches the installer workflow directly on `main`, with an expected commit
+SHA; no build-request branches are created. If main changes before dispatch,
+the workflow refuses to build the wrong revision. Installers are written
 under `dist/studio/<commit>/` with an integrity manifest. Artifacts are
 commit-specific; do not confuse a previous successful build with the latest
 source. CI artifacts expire after 14 days.

@@ -1,8 +1,13 @@
 name: AI3D Studio installers
 on:
-  push:
-    branches:
-      - 'studio-build/windows/**'
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: 'Expected main commit (optional in GitHub UI; supplied by build manager)'
+        required: false
+        type: string
+        default: ''
+run-name: Windows installer · ${{ github.sha }}
 permissions:
   contents: read
 jobs:
@@ -10,7 +15,21 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
+      - name: Verify requested source
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') {
+            throw 'Windows installer builds must run from main.'
+          }
+          if ($env:EXPECTED_SHA -and ($env:EXPECTED_SHA -cne $env:GITHUB_SHA)) {
+            throw 'Main moved since the build was requested. Synchronize and request again.'
+          }
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

@@ -12,13 +12,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import uuid
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "bushman77/ai3d"
 BRANCH = "main"
 WORKFLOW = "AI3D Studio installers"
+WORKFLOW_FILE = "studio-installers.yml"
 OUT = ROOT / "dist/studio"
 FILES = {
     "linux": {"ai3d-studio-linux-x64.deb", "ai3d-studio-linux-x64.AppImage"},
@@ -221,23 +221,26 @@ def request_windows():
     if git("rev-parse",f"origin/{BRANCH}")!=sha:
         raise RuntimeError("Synchronize your branch with origin before requesting CI.")
     print(f"Request native Windows x64 installer for {sha}.")
-    # workflow_dispatch requires the workflow on the default branch. Keep
-    # main untouched: a unique, explicit build-request ref triggers push CI.
-    answer=input("Create a remote build-request branch? Type BUILD: ").strip()
+    answer=input("Request Windows installer on main? Type BUILD: ").strip()
     if answer!="BUILD":
         print("Cancelled.");return
-    ref=f"studio-build/windows/{sha[:12]}-{uuid.uuid4().hex[:8]}"
-    run("git","push","origin",f"{sha}:refs/heads/{ref}")
-    print(f"Windows build requested via {ref}.")
-    print(f"https://github.com/{REPO}/actions")
+    run("gh","workflow","run",WORKFLOW_FILE,"--repo",REPO,"--ref",BRANCH,
+        "--raw-field",f"expected_sha={sha}")
+    print(f"Windows build requested on {BRANCH} for {sha}.")
+    print(f"https://github.com/{REPO}/actions/workflows/{WORKFLOW_FILE}")
     print("Use Build status, then Download Windows installer.")
 
-def runs():
+def runs(commit=None):
     gh_ready()
-    fields="databaseId,headSha,headBranch,workflowName,status,conclusion,createdAt"
-    data=json.loads(run("gh","run","list","--repo",REPO,"--limit","100","--json",fields,capture=True))
-    return [r for r in data if r.get("workflowName")==WORKFLOW
-            and r.get("headBranch","").startswith("studio-build/windows/")]
+    fields="databaseId,headSha,headBranch,workflowName,status,conclusion,createdAt,event"
+    args=["gh","run","list","--repo",REPO,"--workflow",WORKFLOW_FILE,"--limit","100","--json",fields]
+    if commit is not None:
+        args.extend(["--commit",commit])
+    data=json.loads(run(*args,capture=True))
+    return [r for r in data if r.get("workflowName")==WORKFLOW and (
+            (r.get("headBranch")==BRANCH and r.get("event")=="workflow_dispatch")
+            or (r.get("headBranch","").startswith("studio-build/windows/") and r.get("event")=="push"))
+            and (commit is None or r.get("headSha")==commit)]
 
 def status():
     sha=current_commit()
@@ -250,12 +253,12 @@ def status():
 
 def download_windows():
     sha=current_commit()
-    ready=next((r for r in runs() if r["headSha"]==sha and r["conclusion"]=="success"),None)
-    if not ready:
-        raise RuntimeError("No recent successful Windows build for this exact commit.")
     destination=OUT/sha/"ci-windows"
     if destination.exists():
         verify(destination,sha,"windows");print(f"Verified existing installer: {destination}");return
+    ready=next((r for r in runs(sha) if r["headSha"]==sha and r["status"]=="completed" and r["conclusion"]=="success"),None)
+    if not ready:
+        raise RuntimeError("No recent successful Windows build for this exact commit.")
     destination.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".download-",dir=destination.parent) as temp:
         folder=Path(temp)/"installers";folder.mkdir()
