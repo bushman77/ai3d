@@ -114,23 +114,32 @@ class ModelHubTests(unittest.TestCase):
 
     def test_download_pins_revision_and_checks_size(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp); path=root/"cached.gguf"; path.write_bytes(b"abc")
+            root=Path(tmp); path=root/"models"/"cached.gguf"
             rev="a"*40
             info=SimpleNamespace(sha=rev,siblings=[SimpleNamespace(rfilename="model.gguf",size=3)])
             req=dict(repo="owner/model",filename="model.gguf",revision=rev,bytes=3,confirmed=True)
             from unittest.mock import Mock
-            api=Mock();api.model_info.return_value=info;fetch=Mock(return_value=str(path))
+            api=Mock();api.model_info.return_value=info
+            def write_weight(**kwargs):
+                self.assertTrue(path.parent.is_dir())
+                path.write_bytes(b"abc")
+                return str(path)
+            fetch=Mock(side_effect=write_weight)
             with patch.object(hub,"hub",return_value=(api,fetch)), patch.object(hub,"check_download_space") as check:
                 with self.assertRaises(ValueError):
                     hub.download(root, dict(req,confirmed=False))
                 with self.assertRaises(ValueError):
                     hub.download(root, dict(req,bytes=4))
+                self.assertFalse(path.parent.exists())
+                self.assertEqual(hub.inventory(root)["default_download_directory"],str(path.parent.resolve()))
+                self.assertFalse(path.parent.exists())
                 m=hub.download(root,req)
+                self.assertEqual(fetch.call_args.kwargs["cache_dir"],str(path.parent.resolve()))
                 self.assertEqual(m["revision"],rev)
                 self.assertEqual(fetch.call_args.kwargs["revision"],rev)
                 self.assertEqual(hub.download(root,req)["id"],m["id"])
                 self.assertEqual(fetch.call_count,1)
-                check.assert_called_once_with("owner/model","model.gguf",rev,3,2.0)
+                check.assert_called_once_with("owner/model","model.gguf",rev,3,2.0,path.parent.resolve())
                 hub.declare(root,dict(id=m["id"],role="reasoning"))
                 hub.assign(root,dict(role="reasoning",id=m["id"]))
                 self.assertEqual(hub.read_registry(root)["assignments"]["reasoning"],m["id"])
@@ -186,6 +195,9 @@ class ModelHubTests(unittest.TestCase):
                 self.assertEqual(result["path"],str(model))
             hub.set_download_directory(root,dict(path=""))
             self.assertEqual(hub.read_registry(root)["download_directory"],"")
+            self.assertEqual(hub.inventory(root)["default_download_directory"],str((root/"models").resolve()))
+            self.assertTrue(model.exists())
+            self.assertFalse((root/"models").exists())
 
     def test_invalid_repository_and_path(self):
         for repo in ("../model","https://huggingface.co/a/b","a/b/c"):

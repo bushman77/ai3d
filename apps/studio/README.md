@@ -97,7 +97,7 @@ default configuration and local files without loading models. Discover searches
 Hugging Face public metadata or accepts an exact owner/model repository ID.
 Inspect shows declared license, gated status, commit revision and supported
 file sizes. Select one file and explicitly confirm before downloading.
-Downloads use the normal Hugging Face cache, reuse cached files and pin the
+Downloads use the AI3D workspace models directory by default, reuse cached files and pin the
 inspected commit. Gated access requires the user to accept terms on Hugging
 Face and authenticate via the SDK's normal local login/token mechanism.
 Do not enter API secrets in Studio. No third-party model code is executed.
@@ -691,10 +691,11 @@ a guarantee of local storage availability.
 
 Model Hub / Discover allows an existing absolute Hugging Face cache
 subdirectory to be selected with a native folder picker or saved manually.
-The workspace registry remembers this preference. Use default resets it.
+The workspace registry remembers this preference. Use AI3D default resets it to
+<workspace>/models, which is created on a confirmed download if missing.
 Downloads pass the chosen cache_dir to the SDK and check the resolved
 filesystem immediately before transfer, including the resource-policy
-reserve. Custom-cache downloads request that the SDK disable Xet to avoid
+reserve. All Model Hub downloads request that the SDK disable Xet to avoid
 an independent Xet cache. SDK version behavior and native transfers require
 validation. Existing weights are not moved or deleted; choosing a different
 cache may download another copy. This does not reconfigure Ollama's storage.
@@ -863,8 +864,10 @@ are not established. Search covers at most eight repositories per category,
 not all of Hugging Face. Results are dated observations; refresh before
 changing decisions. Network errors are shown. No downloads run automatically.
 
-Inspect a candidate to review the pinned repository and selected file.
-Confirmed downloads continue through the existing license acknowledgement,
+Select Install on a candidate with a known weight file to review its pinned
+revision, size and destination. Choose files for candidates without a unique
+weight. The confirmation includes a custom folder picker and a reset to the
+AI3D workspace models directory. Confirmed downloads continue through the existing license acknowledgement,
 revision and storage checks. The selected candidate's category is declared
 on newly registered GGUF/safetensors files. This does not replace recipe
 components or wire execution; configure exact companion files separately.

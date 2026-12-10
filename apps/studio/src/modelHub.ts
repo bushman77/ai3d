@@ -10,7 +10,7 @@ type FileProbe = {path:string; present:boolean; bytes:number|null};
 type Component = FileProbe & {component:string;label:string;suffix:string;default_path:string;overridden:boolean};
 type Recipe = {id:string;name:string;role:Role;backend:string;repo:string;files:Component[];note:string};
 type Model = {id:string;name:string;role:Role|null;source:string;path?:string;endpoint?:string;model?:string;file?:FileProbe;repo?:string;revision?:string;projector?:string;filename?:string};
-type Inventory = {catalogue:Recipe[];catalogue_warning?:string|null;models:Model[];assignments:Partial<Record<Role,string>>;hub_available:boolean;download_directory?:string};
+type Inventory = {catalogue:Recipe[];catalogue_warning?:string|null;models:Model[];assignments:Partial<Record<Role,string>>;hub_available:boolean;download_directory?:string;default_download_directory?:string};
 type Result = {repo:string;task:string;downloads:number};
 type Repository = {repo:string;revision:string;license:string;gated:boolean;files:{name:string;bytes:number}[];truncated:boolean};
 type Tab = "overview"|"providers"|"browse"|"library"|"assignments";
@@ -188,7 +188,7 @@ function categoryDiscovery(role:Role){
     (result?'<p class="muted">'+esc(result.note)+'</p><div class="actions"><button data-hub="pipeline-show-excluded" data-type="'+esc(role)+'" aria-pressed="'+String(showAll)+'">'+(showAll?"Hide oversized / unknown":"Show oversized / unknown ("+(candidates.length-candidates.filter(c=>c.fit!=="oversize"&&c.fit!=="unknown").length)+")")+'</button></div>'+
       (result.errors.length?'<details><summary>'+result.errors.length+' search / inspection errors</summary>'+result.errors.map(e=>'<p class="muted">'+esc(e)+'</p>').join("")+'</details>':'')+
       (visible.length?'<div class="hub-catalogue pipeline-recipes">'+visible.map(c=>'<section class="panel hub-recipe model-not-installed"><div class="hub-row"><div><strong>'+esc(c.recipe||c.repo)+'</strong><small>'+esc(c.repo)+'</small></div><span class="muted">'+esc(fitLabels[c.fit])+'</span></div>'+
-        '<p class="path">'+esc(c.filename||"No unambiguous supported single weight candidate")+'</p><p>'+esc(c.bytes===null?"Size unknown":weightGib(c.bytes)+" weight file")+(c.gated?' · gated':'')+'</p><small class="model-install-status">Not installed</small><small>Remote candidate · runtime compatibility unverified</small><button data-hub="pipeline-candidate" data-type="'+esc(role)+'" data-index="'+result.candidates.indexOf(c)+'"'+disabled()+'>Inspect repository</button></section>').join("")+'</div>':'<p class="muted">No matching weight candidates passed the screen. Show oversized / unknown to review other results.</p>')+
+        '<p class="path">'+esc(c.filename||"No unambiguous supported single weight candidate")+'</p><p>'+esc(c.bytes===null?"Size unknown":weightGib(c.bytes)+" weight file")+(c.gated?' · gated':'')+'</p><small class="model-install-status">Not installed</small><small>Remote candidate · runtime compatibility unverified</small><button class="primary" data-hub="pipeline-candidate" data-type="'+esc(role)+'" data-index="'+result.candidates.indexOf(c)+'"'+disabled()+'>'+(c.filename&&c.bytes!==null?"Install":"Choose files")+'</button></section>').join("")+'</div>':'<p class="muted">No matching weight candidates passed the screen. Show oversized / unknown to review other results.</p>')+
       '<small>Inspected up to '+result.inspected+' repositories. Search is not exhaustive.</small>':'<p class="muted">Search this category using a fresh local hardware snapshot. No model weights are downloaded during discovery.</p>')+'</div>';
 }
 function pipelineSection(role:Role,title:string,description:string,recipes:Recipe[]){
@@ -217,10 +217,11 @@ function overview(){
     (other.length&&active==="all"?'<section class="pipeline-category"><h3>Other / unclassified recipes</h3>'+other.filter(localRecipe).map(recipeCard).join("")+'<details><summary>Configure other recipes</summary>'+other.filter(r=>!localRecipe(r)).map(recipeCard).join("")+'</details></section>':"")+
     ((data?.models||[]).some(m=>m.file?.present&&!m.role)?'<p class="muted">Some local downloads have no declared category. <button data-hub="tab" data-tab="library">Classify in My models</button></p>':'');
 }
+function effectiveDownloadDirectory(){return data?.download_directory||data?.default_download_directory||"AI3D workspace / models";}
 function downloadLocation(){
   const path=data?.download_directory||"";
-  return '<section class="panel"><h2>Model download storage</h2><p class="muted">Choose an existing folder dedicated to Hugging Face downloads, preferably on a local SSD. This is a cache directory, not an Ollama blob directory. Existing models are not moved.</p>'+
-    '<form data-hub-form="set_download_directory" class="hub-form"><label>Cache directory<input name="path" value="'+esc(path)+'" placeholder="Default Hugging Face cache"'+disabled()+'></label><div class="actions"><button type="button" data-hub="browse-cache"'+disabled()+'>Choose folder…</button><button type="submit"'+disabled()+'>Save location</button><button type="button" data-hub="reset-cache"'+disabled()+'>Use default</button></div></form>'+
+  return '<section class="panel"><h2>Model download storage</h2><p class="muted">By default, models are stored in the selected AI3D workspace’s models directory. Choose a custom existing folder if desired. Existing models are not moved.</p>'+
+    '<form data-hub-form="set_download_directory" class="hub-form"><label>Cache directory<input name="path" value="'+esc(path)+'" placeholder="'+esc(data?.default_download_directory||"AI3D workspace / models")+'"'+disabled()+'></label><div class="actions"><button type="button" data-hub="browse-cache"'+disabled()+'>Choose folder…</button><button type="submit"'+disabled()+'>Save location</button><button type="button" data-hub="reset-cache"'+disabled()+'>Use AI3D default</button></div></form>'+
     '<p class="muted">Free space is checked on the selected filesystem immediately before download, including your configured storage reserve. Cloud-backed volumes may not report actual local storage capacity.</p></section>';
 }
 function browse(){
@@ -231,7 +232,7 @@ function browse(){
     (results.length?'<section class="panel"><h2>Search results</h2>'+results.map(r=>'<div class="hub-row"><div><strong>'+esc(r.repo)+'</strong><small>'+esc(r.task||"Unspecified task")+' · '+r.downloads.toLocaleString()+' downloads</small></div><button data-hub="inspect" data-repo="'+esc(r.repo)+'"'+disabled()+'>Inspect</button></div>').join("")+'</section>':'')+
     (info?'<section class="panel"><h2>'+esc(info.repo)+'</h2><p>Revision <code>'+esc(info.revision)+'</code></p><p>Declared license: '+esc(info.license)+(info.gated?' · Access gated; authorize via Hugging Face first.':'')+'</p><p class="muted">Choose an individual file. Downloaded weights are not automatically runnable models. Companion files and compatible runtimes may be required. Review the repository model card and license before use.</p>'+
     '<label for="hub-file-select">File ('+info.files.length+(info.truncated?'+':'')+' listed)</label><select id="hub-file-select" class="hub-select"'+disabled()+'><option value="">Select a weight or configuration file</option>'+info.files.map(f=>'<option value="'+esc(f.name)+'"'+(f.name===selectedFile?' selected':'')+'>'+esc(f.name)+' · '+size(f.bytes)+'</option>').join("")+'</select>'+
-    (file?'<div class="hub-confirm"><p><strong>'+size(file.bytes)+'</strong> · exact revision</p>'+(candidateContext&&candidateContext.candidate.filename===file.name?'<p class="muted">Download as a '+esc(roleName(candidateContext.role))+' candidate; category is a declaration, not compatibility validation.</p>':'')+'<p class="path">Destination: '+esc(data?.download_directory||"Default Hugging Face cache")+'</p><label><input type="checkbox" id="hub-confirm"> I reviewed the license and want to download this file.</label><button class="primary" data-hub="download"'+disabled()+'>Download selected file</button></div>':'')+'</section>':'');
+    (file?'<div class="hub-confirm"><p><strong>'+size(file.bytes)+'</strong> · exact revision</p>'+(candidateContext&&candidateContext.candidate.filename===file.name?'<p class="muted">Download as a '+esc(roleName(candidateContext.role))+' candidate; category is a declaration, not compatibility validation.</p>':'')+'<p class="path">Destination: '+esc(effectiveDownloadDirectory())+'</p><div class="actions"><button type="button" data-hub="browse-cache"'+disabled()+'>Choose custom location…</button><button type="button" data-hub="reset-cache"'+disabled()+'>Use AI3D default</button></div><label><input type="checkbox" id="hub-confirm"> I reviewed the license and want to download this file.</label><button class="primary" data-hub="download"'+disabled()+'>'+(candidateContext&&candidateContext.candidate.filename===file.name?"Install model":"Download selected file")+'</button></div>':'')+'</section>':'');
 }
 function library(){
   return '<h2>Registered models</h2><section class="panel">'+(data?.models.length?data.models.map(modelRow).join(""):'<p>No models registered yet. Download a file or register an existing local model or inference server.</p>')+'</section>'+
@@ -267,7 +268,7 @@ export async function handleHubClick(target:HTMLElement,redraw:()=>void){
     if(busy)return;
     const role=target.dataset.type as Role,candidate=pipelineDiscovery.get(role)?.candidates[Number(target.dataset.index)];
     if(!candidate)return;
-    await operation("Inspecting candidate repository…",async()=>{
+    await operation("Preparing model installation…",async()=>{
       candidateContext=null;await inspectRepo(candidate.repo);
       if(!current)return;
       if(current.revision!==candidate.revision){notice="Repository revision changed; review the files again. Previous hardware estimate no longer applies.";return;}
@@ -316,7 +317,7 @@ export async function handleHubClick(target:HTMLElement,redraw:()=>void){
       const path=action==="reset-cache"?"":await invoke<string|null>("browse_model_cache");
       if(path===null)return;
       await request({action:"set_download_directory",path});
-      await refresh();notice="Download cache location saved.";
+      await refresh();notice="Model download location saved.";
     },redraw);
   }
   if(action==="locate-component"){

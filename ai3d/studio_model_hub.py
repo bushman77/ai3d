@@ -323,6 +323,9 @@ def cache_destination(value):
     require(path != path.parent, "Choose a cache subdirectory rather than a drive root")
     return path
 
+def default_download_directory(root):
+    return (root / "models").resolve()
+
 def set_download_directory(root, req):
     value = req.get("path", "")
     require(isinstance(value, str), "Invalid cache directory")
@@ -359,12 +362,8 @@ def download(root, request):
     require(isinstance(rev, str) and REVISION.fullmatch(rev), "Inspect the repository first")
     require(request.get("confirmed") is True, "Explicit download confirmation required")
     chosen = request.get("destination", read_registry(root).get("download_directory", ""))
-    # Set the transfer backend before importing the SDK. Keep custom-cache
-    # downloads on that filesystem instead of an independent Xet cache.
-    if chosen:
-        destination = cache_destination(chosen)
-    else:
-        destination = None
+    require(isinstance(chosen, str), "Invalid cache directory")
+    destination = cache_destination(chosen) if chosen else default_download_directory(root)
     api, fetch = hub()
     info = api.model_info(repo, revision=rev, files_metadata=True, timeout=20)
     require(info.sha == rev, "Repository revision mismatch")
@@ -375,18 +374,16 @@ def download(root, request):
     existing = next((m for m in data["models"] if m.get("repo")==repo and m.get("revision")==rev
                      and m.get("filename")==name), None)
     if existing and file_status(Path(existing["path"]))["bytes"] == match.size and (
-            destination is None or Path(existing["path"]).resolve().is_relative_to(destination)):
+            Path(existing["path"]).resolve().is_relative_to(destination)):
         return existing
+    if not chosen:
+        destination.mkdir(parents=True, exist_ok=True)
+    destination = cache_destination(str(destination))
     reserve = request.get("minimum_free_gib", 2.0)
-    kwargs = {}
-    if destination is not None:
-        check_download_space(repo, name, rev, match.size, reserve, destination)
-        kwargs["cache_dir"] = str(destination)
-    else:
-        check_download_space(repo, name, rev, match.size, reserve)
-    path = Path(fetch(repo_id=repo, filename=name, revision=rev, endpoint=ENDPOINT, **kwargs))
-    if destination is not None:
-        require(path.resolve().is_relative_to(destination), "Download returned a path outside selected cache")
+    check_download_space(repo, name, rev, match.size, reserve, destination)
+    path = Path(fetch(repo_id=repo, filename=name, revision=rev, endpoint=ENDPOINT,
+                      cache_dir=str(destination)))
+    require(path.resolve().is_relative_to(destination), "Download returned a path outside selected cache")
     require(path.is_file() and path.stat().st_size == match.size, "Downloaded file size mismatch")
     record = dict(id=existing["id"] if existing else uuid.uuid4().hex,
                   name=name, repo=repo, revision=rev, filename=name, path=str(path),
@@ -473,7 +470,8 @@ def inventory(root):
         recipes, warning = [], f"Pipeline catalogue unavailable: {exc}. Existing models and Hub browsing remain available."
     return dict(catalogue=recipes, catalogue_warning=warning, models=data["models"], assignments=data["assignments"],
                 hub_available=importlib.util.find_spec("huggingface_hub") is not None,
-                download_directory=data.get("download_directory", ""))
+                download_directory=data.get("download_directory", ""),
+                default_download_directory=str(default_download_directory(root)))
 
 def dispatch(root, req):
     action = req["action"]
@@ -493,9 +491,9 @@ if __name__=="__main__":
     try:
         request = json.load(sys.stdin)
         if request.get("action") == "download":
-            # SDK constants and Xet flags are evaluated on import.
-            if request.get("destination", read_registry(Path.cwd()).get("download_directory", "")):
-                os.environ["HF_HUB_DISABLE_XET"] = "1"
+            # All downloads use a workspace or custom cache. Keep transfers on
+            # that filesystem instead of a separate Xet cache.
+            os.environ["HF_HUB_DISABLE_XET"] = "1"
         print(json.dumps(dispatch(Path.cwd(), request)))
     except Exception as exc:
         print(str(exc), file=sys.stderr)
