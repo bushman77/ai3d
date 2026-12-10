@@ -30,6 +30,9 @@ class StudioWorldLauncherTests(unittest.TestCase):
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             with opener.open(f"http://127.0.0.1:{port}/info", timeout=5) as response:
                 self.assertEqual(json.load(response), {"test": True})
+                csp = response.headers["Content-Security-Policy"]
+                self.assertIn("frame-ancestors tauri://localhost", csp)
+                self.assertNotIn("frame-ancestors *", csp)
             child.stdin.close()
             self.assertEqual(child.wait(timeout=5), 0)
         finally:

@@ -82,6 +82,112 @@ pub async fn choose_project_preview(app:tauri::AppHandle,project:String)->Result
     }).await.map_err(|e|e.to_string())?
 }
 
+// A bounded, project-relative file list. No arbitrary file reads or
+// external glTF resources are exposed to the frontend.
+const MAX_ASSET_BYTES:u64=128*1024*1024;
+#[derive(Serialize)]
+pub struct AssetFile{path:String,kind:&'static str,bytes:u64}
+fn asset_kind(path:&Path)->Option<&'static str>{
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str(){
+        "glb"=>Some("mesh"),"png"|"jpg"|"jpeg"=>Some("image"),_=>None,
+    }
+}
+fn asset_files(dir:&Path)->Result<Vec<AssetFile>,String>{
+    let mut stack=vec![(dir.to_path_buf(),0)];
+    let mut files=vec![];let mut visited=0;
+    while let Some((folder,depth))=stack.pop(){
+        for entry in fs::read_dir(folder).map_err(|e|e.to_string())?{
+            let entry=entry.map_err(|e|e.to_string())?;
+            visited+=1;
+            if visited>8192{return Err("Project asset inventory exceeds 8192 entries.".into());}
+            let path=entry.path();
+            let ty=entry.file_type().map_err(|e|e.to_string())?;
+            if ty.is_symlink(){continue;}
+            if ty.is_dir()&&depth<4{
+                if path.file_name().and_then(|s|s.to_str()).is_some_and(|s|!s.starts_with('.')){
+                    let canonical=path.canonicalize().map_err(|e|e.to_string())?;
+                    if canonical.starts_with(dir){stack.push((canonical,depth+1));}
+                }
+            }else if ty.is_file(){
+                if let Some(kind)=asset_kind(&path){
+                    if let Some(canonical)=contained_file(dir,&path){
+                        let bytes=fs::metadata(&canonical).map_err(|e|e.to_string())?.len();
+                        if bytes>0&&bytes<=MAX_ASSET_BYTES{
+                            files.push(AssetFile{path:canonical.strip_prefix(dir).map_err(|e|e.to_string())?.to_string_lossy().replace('\\',"/"),kind,bytes});
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let priority=|f:&AssetFile|{
+        let name=f.path.rsplit('/').next().unwrap_or("");
+        match name{"07_rigged.glb"=>0,"06_game.glb"=>1,"05_painted.glb"=>2,"03_shape.glb"=>3,"building.glb"|"settlement.glb"=>4,"near.glb"=>5,_ if f.kind=="mesh"=>6,"01_reference.png"=>7,_=>8}
+    };
+    files.sort_by(|a,b|priority(a).cmp(&priority(b)).then_with(||a.path.cmp(&b.path)));
+    files.truncate(512);
+    Ok(files)
+}
+fn asset_path(dir:&Path,relative:&str)->Result<PathBuf,String>{
+    let rel=Path::new(relative);
+    if relative.len()>4096||rel.is_absolute()||relative.contains('\\')||rel.components().any(|c|!matches!(c,std::path::Component::Normal(_))){
+        return Err("Expected a project-relative asset path.".into());
+    }
+    let file=contained_file(dir,&dir.join(rel)).ok_or("Asset is missing or outside project.")?;
+    if asset_kind(&file).is_none(){return Err("Only GLB and PNG/JPEG project assets can be opened.".into());}
+    Ok(file)
+}
+fn project_kind(root:&Path,dir:&Path)->Result<&'static str,String>{
+    if dir.starts_with(root.join("outputs/unreal"))&&super::world_index(dir){Ok("world")}
+    else if dir.starts_with(root.join("outputs/architecture")){Ok("architecture")}
+    else if dir.starts_with(root.join("outputs/eqemu")){Ok("export")}
+    else if dir.parent()==Some(root.join("outputs").as_path()){Ok("character")}
+    else{Err("Unsupported project type.".into())}
+}
+#[tauri::command]
+pub async fn project_assets(app:tauri::AppHandle,project:String)->Result<Vec<AssetFile>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let root=checked_root(&load_settings(app)?.repository)?;
+        let dir=project_dir(&root,&project)?;
+        let kind=project_kind(&root,&dir)?;
+        if ["world","export"].contains(&kind){return Ok(vec![]);}
+        asset_files(&dir)
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn read_project_asset(app:tauri::AppHandle,project:String,relative:String)->Result<tauri::ipc::Response,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let root=checked_root(&load_settings(app)?.repository)?;
+        let dir=project_dir(&root,&project)?;
+        let kind=project_kind(&root,&dir)?;
+        if ["world","export"].contains(&kind){return Err("Use the world or export viewer.".into());}
+        let file=asset_path(&dir,&relative)?;
+        // Decode and resize image files before returning them. GLB files
+        // are transferred as raw IPC bytes, not exposed via a file URL.
+        if asset_kind(&file)==Some("image"){
+            return thumbnail(&file).map(tauri::ipc::Response::new);
+        }
+        let mut data=vec![];
+        fs::File::open(file).map_err(|e|e.to_string())?.take(MAX_ASSET_BYTES+1).read_to_end(&mut data).map_err(|e|e.to_string())?;
+        if data.len() as u64>MAX_ASSET_BYTES||data.len()<12||&data[..4]!=b"glTF"{return Err("Unsupported or oversized GLB (128 MiB limit).".into());}
+        Ok(tauri::ipc::Response::new(data))
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn project_geometry(app:tauri::AppHandle,project:String)->Result<serde_json::Value,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let root=checked_root(&load_settings(app.clone())?.repository)?;
+        let dir=project_dir(&root,&project)?;
+        let kind=project_kind(&root,&dir)?;
+        let _guard=GENERATE_LOCK.lock().map_err(|_|"Preview generator unavailable")?;
+        let python=crate::dependencies::model_hub_python(&app,&root)?;
+        let output=crate::hardware::run(&python,&["-I","-X","utf8","-c",include_str!("project_preview.py"),&display_path(&dir),kind,"--geometry"],25)?;
+        let value:serde_json::Value=serde_json::from_str(&output).map_err(|e|e.to_string())?;
+        if let Some(error)=value["error"].as_str(){return Err(error.into());}
+        Ok(value)
+    }).await.map_err(|e|e.to_string())?
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Profile{
@@ -146,7 +252,6 @@ pub async fn open_world_viewer(app:tauri::AppHandle,project:String,authorized:bo
         let args=profile_args(&root,&dir)?;
         if let Some(s)=slot.as_mut(){
             if s.project==display_path(&dir)&&matches!(s.child.try_wait(),Ok(None)){
-                tauri_plugin_opener::open_url(&s.url,None::<&str>).map_err(|e|e.to_string())?;
                 return Ok(Viewer{project:s.project.clone(),url:s.url.clone()});
             }
         }
@@ -185,7 +290,6 @@ pub async fn open_world_viewer(app:tauri::AppHandle,project:String,authorized:bo
             _=>{let _=child.kill();let _=child.wait();return Err(format!("Viewer did not start. See {}",display_path(&logs.join("world-viewer.log"))));}
         };
         let url=format!("http://127.0.0.1:{port}/");
-        if let Err(e)=tauri_plugin_opener::open_url(&url,None::<&str>){let _=child.kill();let _=child.wait();return Err(e.to_string());}
         stop_session(&mut slot);
         let project=display_path(&dir);
         *slot=Some(Session{child,project:project.clone(),url:url.clone()});
@@ -200,6 +304,19 @@ pub async fn stop_world_viewer()->Result<(),String>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test] fn asset_paths_are_local_and_typed(){
+        let dir=std::env::temp_dir().join(format!("ai3d-asset-path-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir_all(&dir).unwrap();
+        let root=dir.canonicalize().unwrap();
+        fs::write(root.join("building.glb"),b"glTF").unwrap();
+        fs::write(root.join("private.txt"),b"not an asset").unwrap();
+        assert_eq!(asset_files(&root).unwrap().len(),1);
+        assert!(asset_path(&root,"building.glb").is_ok());
+        assert!(asset_path(&root,"private.txt").is_err());
+        assert!(asset_path(&root,"../building.glb").is_err());
+        assert!(asset_path(&root,&display_path(&root.join("building.glb"))).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test] fn refuses_to_guess_world_profiles(){
         let root=Path::new("/example");
         assert!(profile(root,&root.join("outputs/unreal/world019t_pages")).is_err());

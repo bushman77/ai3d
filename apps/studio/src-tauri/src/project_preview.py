@@ -234,7 +234,7 @@ def layout_points(root,path,schema):
                 result.append((x0+(x1-x0)*i/2,y0+(y1-y0)*j/2,z))
     return result
 
-def preview(root,kind):
+def geometry(root,kind):
     root=Path(root).resolve(strict=True)
     if kind=="world":points=world(root)
     elif kind=="export":points=eqg(root)
@@ -244,10 +244,17 @@ def preview(root,kind):
         points=layout_points(root,root/"pack.json","ai3d.settlement.game_pack.v1")
     elif kind in ("architecture","character"):points=glb(root,representative(root))
     else:raise ValueError("Unsupported project type")
-    return "data:image/png;base64,"+base64.b64encode(render(points,kind)).decode("ascii")
+    require(0<len(points)<=MAX_POINTS and all(vector(p) for p in points),"No valid sampled geometry")
+    return points
+
+def preview(root,kind):
+    return "data:image/png;base64,"+base64.b64encode(render(geometry(root,kind),kind)).decode("ascii")
 
 if __name__=="__main__":
     try:
-        print(json.dumps({"image":preview(sys.argv[1],sys.argv[2])}))
+        if sys.argv[3:]==["--geometry"]:
+            print(json.dumps({"points":geometry(sys.argv[1],sys.argv[2])},separators=(",",":")))
+        else:
+            print(json.dumps({"image":preview(sys.argv[1],sys.argv[2])}))
     except Exception as exc:
         print(json.dumps({"error":str(exc)[:1000]}))

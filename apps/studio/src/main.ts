@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
+import {mountProjectEditor} from "./projectEditor";
 import { testCompute } from "./computeSettings";
 import { openInference, saveInference } from "./inferenceSettings";
 import { requestPackageInstall, cancelPackageInstall, confirmPackageInstall, recordEntryToggle, saveInstallLocation, openDependencies, setDependencyFilter, setDependencyScope, recordDependencyToggle, configureDependency, findRuntimeRelease, closeRuntimeRelease } from "./dependencySettings";
@@ -30,7 +31,7 @@ let selected: Project | null = null;
 let search = "";
 let busy = false;
 let starting = true;
-let viewerBusy=false, activeViewer:{project:string;url:string}|null=null;
+let unmountEditor:(()=>void)|null=null;
 const previewCache=new Map<string,string|null>();
 const previewPending=new Set<string>();
 let previewEpoch=0, previewObserver:IntersectionObserver|null=null;
@@ -49,7 +50,8 @@ const webgl = (() => {
     return "WebGL2 context available";
   } catch { return "WebGL2 unavailable"; }
 })();
-function navigate(next: Page) { page = next; search = ""; selected = null; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
+function leaveEditor(){unmountEditor?.();unmountEditor=null;selected=null;}
+function navigate(next: Page) { leaveEditor();page = next; search = ""; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
 const previewFailures=new Map<string,string>();
 function art(p:Project){
   const preview=previewCache.get(p.path),generated=preview?.startsWith("data:image/png;base64,");
@@ -133,14 +135,6 @@ function settingsForm() {
     <input id="repository" name="repository" value="${escape(settings.repository)}" placeholder="/home/your-user/ai3d" required>
     <button type="submit" class="primary" ${busy?"disabled":""}>Save and scan</button></form><button data-action="initialize-workspace" ${busy?"disabled":""}>Retry automatic workspace setup</button><button data-action="use-managed-workspace" ${busy?"disabled":""}>Use bundled workspace</button></section>`;
 }
-function details(p: Project) {
-  return `<section class="panel"><div class="section-head"><h2>Selected project</h2><button data-action="clear">Close</button></div>
-    <div class="project-detail-preview">${art(p)}</div><h3>${escape(p.name)}</h3><p>${escape(p.detail)}</p><dl>
-    <dt>Directory</dt><dd class="path">${escape(p.path)}</dd>
-    <dt>Detected artifact</dt><dd>${escape(p.evidence)}</dd>
-    <dt>Availability</dt><dd>File detected; contents not fully validated</dd>
-    </dl><div class="actions">${p.kind==="Worlds"?`<button class="primary" data-action="open-world-viewer" ${viewerBusy||!p.viewer_available?"disabled":""}>${viewerBusy?"Starting viewer…":"Open world viewer"}</button>`:""}<button data-action="choose-project-preview" ${busy?"disabled":""}>${p.has_preview?"Change preview":"Choose screenshot"}</button><button data-action="copy">Copy project path</button></div>${p.kind==="Worlds"&&!p.viewer_available?`<p class="muted">Viewer profile missing or incomplete. Add a studio-viewer.json with matching terrain and spatial index files; no world data will be guessed.</p>`:p.kind==="Worlds"?`<p class="muted">Opens the existing terrain viewer in your default browser. Capture preview in the viewer, then choose the screenshot here.</p>`:`<p class="muted">Generated previews use sampled local geometry or layout data. Interactive viewers for this project type are not connected yet.</p>`}${activeViewer?`<p class="muted">Active viewer: ${escape(activeViewer.project)}</p><button data-action="stop-world-viewer" ${viewerBusy?"disabled":""}>Stop viewer</button>`:""}</section>`;
-}
 function home() {
   const last = projects().find(p => p.path===settings.last_project);
   const recent = [...(last?[last]:[]),...projects().filter(p=>p.path!==last?.path)].slice(0,6);
@@ -156,27 +150,37 @@ function home() {
     <div class="empty">Job execution is not connected in UI-001.</div>`;
 }
 function content() {
+  if(selected)return `<section class="project-editor" data-editor-root="${escape(selected.path)}"></section>`;
   if (page==="Home") return home();
   if (page==="Model Hub") return renderModelHub();
-  if (page==="Settings") return renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">World projects with matching viewer profiles can launch the existing terrain renderer.</p></section>`,settings.performance);
+  if (page==="Settings") return renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">Project renderers open in the central Studio workspace.</p></section>`,settings.performance);
   if (page==="Job manager") return '<h1>Job manager</h1><section class="panel"><h2>Processing controller</h2><p>Not connected yet. Existing CLI pipelines continue to work independently. No jobs are simulated or started by Studio.</p></section>';
   const rows = projects().filter(p=>(page==="Projects"||page==="Asset library"||p.kind===page)
     && (!search||[p.name,p.detail,p.path].join(" ").toLowerCase().includes(search.toLowerCase())));
   return `<h1>${escape(label(page))}</h1><p class="lead">${escape(descriptions[page]||"Browse all recognized local pipeline outputs.")}</p>
     <div class="actions"><input id="search" aria-label="Filter projects" placeholder="Filter projects…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button></div>
-    <p class="muted">${rows.length} matching output${rows.length===1?"":"s"}</p>${selected?details(selected):""}${cards(rows)}`;
+    <p class="muted">${rows.length} matching output${rows.length===1?"":"s"}</p>${cards(rows)}`;
 }
 function render() {
+  // The editor owns its viewport lifecycle. Do not tear it down because
+  // a preview, hardware probe or unrelated async operation finishes.
+  if(selected&&app.querySelector<HTMLElement>("[data-editor-root]")?.dataset.editorRoot===selected.path)return;
   app.innerHTML = `<div class="shell"><aside class="sidebar">
     <div class="brand"><span class="brand-mark">◇</span><div><strong>AI3D Studio</strong><small>DEVELOPMENT BUILD · 0.1</small></div></div>
     <div class="nav-label">WORKSPACES</div>
     <nav>${navigation.map(([name,icon],i)=>`${i===7?'<div class="nav-label system">SYSTEM</div>':""}<button data-page="${name}" class="${page===name?"active":""}" ${page===name?'aria-current="page"':""}><span class="nav-icon">${icon}</span>${label(name)}</button>`).join("")}</nav>
     <div class="sidebar-bottom"><small>Local workspace</small><span class="path">${escape(settings.repository||"No checkout selected")}</span></div>
-    </aside><div class="main"><header><span>Workspace <span class="muted">/</span> ${escape(label(page))}</span><span class="muted">${busy?"Scanning…":"Local mode"}</span></header>
-    <main>${error?`<div role="alert" class="notice error">${escape(error)} <button data-page="Settings">Settings</button></div>`:""}
-    ${message?`<div role="status" class="notice">${escape(message)}</div>`:""}
-    ${(inventory?.warnings||[]).map(w=>`<div class="notice">${escape(w)}</div>`).join("")}
-    ${content()}</main><footer><span>${escape(webgl)}</span><span>UI-008B · All workspace previews</span></footer></div></div>`;
+    </aside><div class="main"><header><span>Workspace <span class="muted">/</span> ${escape(label(page))}${selected?` / ${escape(selected.name)}`:""}</span><span class="muted">${busy?"Scanning…":"Local mode"}</span></header>
+    <main class="${selected?"editor-main":""}">${selected?"":error?`<div role="alert" class="notice error">${escape(error)} <button data-page="Settings">Settings</button></div>`:""}
+    ${!selected&&message?`<div role="status" class="notice">${escape(message)}</div>`:""}
+    ${selected?"":(inventory?.warnings||[]).map(w=>`<div class="notice">${escape(w)}</div>`).join("")}
+    ${content()}</main><footer><span>${escape(webgl)}</span><span>UI-010A · Embedded project workspace</span></footer></div></div>`;
+  if(selected){
+    previewObserver?.disconnect();
+    const p=selected;
+    unmountEditor=mountProjectEditor(app.querySelector<HTMLElement>("[data-editor-root]")!,p,()=>{previewCache.delete(p.path);previewFailures.delete(p.path);p.has_preview=true;});
+    return;
+  }
   hydratePreviews();
   const input = document.querySelector<HTMLInputElement>("#search");
   if (input) input.oninput = () => {
@@ -185,7 +189,7 @@ function render() {
   };
 }
 async function scan() {
-  if (busy) return;
+  if (busy||selected) return;
   busy=true;error="";message="";render();
   try {
     inventory=await invoke<Inventory>("scan_workspace",{repository:settings.repository});
@@ -227,39 +231,24 @@ app.addEventListener("click",async event=>{
   if(destination){navigate(destination);return;}
   const id=target.dataset.project;
   if(id){
+    if(busy||selected)return;
     const p=projects().find(item=>item.path===id);if(!p)return;
-    selected=p;page=p.kind as Page;search="";
-    try{settings=await invoke<Settings>("save_settings",{settings:{...settings,last_project:p.path}});}
-    catch(e){error=String(e);}
-    render();return;
+    selected=p;error="";message="";render();
+    const repository=settings.repository;
+    try{
+      const saved=await invoke<Settings>("save_settings",{settings:{...settings,last_project:p.path}});
+      if(settings.repository===repository&&selected===p)settings=saved;
+    }catch(e){console.warn("Could not save recent project",e);}
+    return;
   }
   switch(target.dataset.action){
-    case "open-world-viewer":if(selected?.viewer_available&&!viewerBusy){
-      if(!window.confirm("Open this local world in the terrain viewer? Confirm you have permission to inspect its data."))break;
-      viewerBusy=true;error="";message="Starting world viewer…";render();
-      try{activeViewer=await invoke<{project:string;url:string}>("open_world_viewer",{project:selected.path,authorized:true});message="World viewer opened: "+activeViewer.url;}
-      catch(e){error=String(e);message="";}finally{viewerBusy=false;render();}
-    }break;
-    case "stop-world-viewer":if(!viewerBusy){
-      viewerBusy=true;try{await invoke("stop_world_viewer");activeViewer=null;message="World viewer stopped.";}catch(e){error=String(e);}finally{viewerBusy=false;render();}
-    }break;
-    case "choose-project-preview":if(selected&&!busy){
-      const path=selected.path;
-      busy=true;error="";
-      try{const changed=await invoke<boolean>("choose_project_preview",{project:path});busy=false;if(changed){await scan();message="Project screenshot saved.";render();}}
-      catch(e){busy=false;error=String(e);render();}
-    }break;
+    case "close-editor":leaveEditor();render();break;
     case "scan":await scan();break;
-    case "clear":selected=null;render();break;
-    case "copy":if(selected){
-      try{await navigator.clipboard.writeText(selected.path);message="Project path copied.";}
-      catch{message="Clipboard unavailable. Select the displayed directory path manually.";}
-      render();
-    }break;
   }
 });
 app.addEventListener("change",event=>{
   const target=event.target;
+  if(target instanceof Element&&target.closest("[data-editor-root]"))return;
   if(target instanceof HTMLSelectElement){
     if(target.id==="dependency-filter"){setDependencyFilter(target.value,render);return;}
     if(target.id==="dependency-scope"){setDependencyScope(target.value,render);return;}

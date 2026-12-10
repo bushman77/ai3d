@@ -381,6 +381,9 @@ def serve(terrain,port,environment=None,world_pages=None,visibility=None,spatial
                 "Invalid environment preview schema")
     html=Path(__file__).with_name("terrain_viewer.html").read_bytes()
     js=Path(__file__).with_name("terrain_viewer_3d.js").read_bytes()
+    # The standalone browser version still disallows framing. Studio
+    # permits only its own packaged/dev origins to embed the local viewer.
+    ancestors = "tauri://localhost http://tauri.localhost https://tauri.localhost http://127.0.0.1:1420" if studio_session else "'none'"
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             # Local only; reject foreign Host headers (DNS rebinding).
@@ -398,7 +401,7 @@ def serve(terrain,port,environment=None,world_pages=None,visibility=None,spatial
                     self.send_header("Content-Length",str(len(data)))
                     self.send_header("Cache-Control","no-store")
                     self.send_header("X-Content-Type-Options","nosniff")
-                    self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'")
+                    self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; object-src 'none'; frame-ancestors "+ancestors)
                     self.end_headers()
                     self.wfile.write(data)
                 def send_json(obj):

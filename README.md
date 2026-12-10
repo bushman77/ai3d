@@ -39,7 +39,7 @@ Studio uses Tauri 2, Rust and a TypeScript/Vite frontend.
   display existing screenshots, generate bounded geometry/layout previews where
   supported, and choose custom project screenshots.
 - **World viewer:** launch the existing local terrain viewer for a world library
-  with a matching viewer profile. It currently opens in the default browser.
+  with a matching viewer profile, embedded in Studio's central workspace.
 - **Hardware and storage:** inspect CPU, RAM, graphics adapters, driver evidence
   and disk capacity; save resource-planning preferences.
 - **Dependency Manager:** discover installed tools, configure executable paths,
@@ -71,7 +71,8 @@ integration.
   repaired inside an existing virtual environment.
 - Device enumeration and file presence do not prove successful inference.
 - Generated previews may be sampled points or layout footprints rather than
-  textured scene renders. Non-world interactive editors are not yet connected.
+  textured scene renders. The embedded GLB viewer supports orbit, zoom and
+  animation playback; authoring controls and full EQG scene rendering are pending.
 
 ## Install AI3D Studio
 
@@ -196,7 +197,7 @@ python3 -m ai3d --help
 - Complete managed runtime installation and safe workspace updates.
 - Connect inference providers and model locations to actual processing jobs.
 - Validate Windows/Linux runtime behavior, GPU capabilities and model compatibility.
-- Integrate interactive editors and textured previews for all workspace categories.
+- Extend the shared embedded project workspace with editing tools, full export rendering and textured previews.
 - Improve native world export fidelity, coordinate calibration and game integration.
 
 ## Asset and model rights

@@ -636,3 +636,35 @@ commit manually (the expected_sha input may be left blank in that UI).
 Menu options 4 and 5 support direct dispatch runs and retained legacy build
 runs. Artifact verification still checks exact commit, platform, size and
 SHA-256. No new Git branches are required.
+
+## UI-010A — Embedded project workspace
+
+Opening any project card (including Home, Projects and Asset library)
+replaces the central browser with a full-size project viewport. The
+sidebar stays visible. Back to projects restores the source list.
+Navigation disposes the renderer and stops the Studio-owned world session;
+unrelated async updates do not recreate the active viewport.
+
+Worlds with a complete viewer profile embed the existing loopback terrain
+renderer in a sandboxed iframe. Studio no longer opens the default
+browser. The terrain server permits only the packaged Studio and local
+development origins to frame its Studio session; standalone sessions
+remain frame-denied. Native WebKitGTK and WebView2 embedding, pointer
+lock, fullscreen and screenshot download behavior still require testing.
+
+Characters and architecture enumerate bounded project-relative GLB and
+PNG/JPEG assets and open a representative GLB using bundled Three.js,
+with asset selection, orbit/pan/zoom, fit and animation playback. Image
+previews are resized JPEGs. No remote/external GLB resources are loaded.
+GLBs over 128 MiB, unsupported compression formats and malformed assets
+may not open. The Geometry overview button uses sampled coordinates
+from the existing preview helper; worlds without complete profiles and
+supported EQG exports default to this read-only point-cloud view. No
+full EQG material reconstruction, complete modular scene assembly,
+mesh editing or pipeline execution is implied. User files are not
+modified except when explicitly choosing a project screenshot.
+
+The implementation is shared by Windows and Linux and introduces a
+bundled Three.js dependency (no CDN at runtime). Verify on both native
+installed applications. Test switching between worlds and characters,
+back navigation, camera retention, and process cleanup.

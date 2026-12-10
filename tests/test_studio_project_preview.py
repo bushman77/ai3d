@@ -34,6 +34,7 @@ class ProjectPreviewTests(unittest.TestCase):
                 {"position_m": [0, 0, 0]}, {"position_m": [10, 20, 5]},
                 {"position_m": [30, 0, 0]}
             ]}))
+            self.assertEqual(preview.geometry(root,"world"), [(0,0,0),(10,20,5),(30,0,0)])
             first = self.assert_preview(preview.preview(root, "world"))
             page.write_text(json.dumps({"placements": [
                 {"position_m": [0, 0, 0]}, {"position_m": [10, 2, 5]},
