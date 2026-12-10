@@ -1,4 +1,8 @@
 import unittest
+from unittest.mock import patch
+from pathlib import Path
+from types import SimpleNamespace
+from ai3d.studio_model_hub import discover_pipeline
 from ai3d.studio_model_hub import GIB, memory_budget, screen_weight, weight_candidates
 
 class PipelineDiscoveryTests(unittest.TestCase):
@@ -30,6 +34,27 @@ class PipelineDiscoveryTests(unittest.TestCase):
         self.assertEqual(weight_candidates(rows,"geometry"),[])
         recipe={"files":[{"default_path":"models/model.safetensors"}]}
         self.assertEqual(weight_candidates(rows,"geometry",recipe),[rows[-1]])
+
+    def test_discovery_uses_category_and_pinned_file_sizes(self):
+        class FakeApi:
+            def list_models(self, **kwargs):
+                self.kwargs = kwargs
+                return [SimpleNamespace(id="test/model")]
+            def model_info(self, repo, **kwargs):
+                self.repo = repo
+                return SimpleNamespace(sha="a"*40, pipeline_tag="text-to-image", gated=False,
+                    siblings=[SimpleNamespace(rfilename="model-Q4.gguf", size=2*GIB),
+                              SimpleNamespace(rfilename="model-Q8.gguf", size=12*GIB),
+                              SimpleNamespace(rfilename="mmproj.gguf", size=GIB)])
+        api=FakeApi()
+        with patch("ai3d.studio_model_hub.hub",return_value=(api,None)), patch("ai3d.studio_model_hub.catalogue",return_value=[]):
+            result=discover_pipeline(Path("."),{"role":"image","hardware":{"total_ram_bytes":8*GIB,
+                "available_ram_bytes":4*GIB,"gpus":[{"dedicated_bytes":6*GIB,"free_dedicated_bytes":6*GIB}]},
+                "performance":{"allow_cpu_offload":False}})
+        self.assertEqual(api.kwargs["pipeline_tag"],"text-to-image")
+        self.assertEqual([c["fit"] for c in result["candidates"]],["gpu_candidate","oversize"])
+        self.assertEqual(result["candidates"][0]["revision"],"a"*40)
+        self.assertEqual(result["errors"],[])
 
 if __name__=="__main__":
     unittest.main()

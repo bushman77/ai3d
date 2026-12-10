@@ -290,6 +290,10 @@ def discover_pipeline(root, req):
                 picks = [weights[0]]
                 if fits and fits[-1] not in picks: picks.append(fits[-1])
                 if weights[-1] not in picks: picks.append(weights[-1])
+                if recipe and recipe["files"]:
+                    default = Path(recipe["files"][0]["default_path"]).name
+                    exact = next((f for f in weights if PurePosixPath(f["name"]).name == default), None)
+                    if exact and exact not in picks: picks.append(exact)
             else:
                 picks = [None]
             for f in picks:

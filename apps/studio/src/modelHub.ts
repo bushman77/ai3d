@@ -9,7 +9,7 @@ type Role = typeof roles[number][0];
 type FileProbe = {path:string; present:boolean; bytes:number|null};
 type Component = FileProbe & {component:string;label:string;suffix:string;default_path:string;overridden:boolean};
 type Recipe = {id:string;name:string;role:Role;backend:string;repo:string;files:Component[];note:string};
-type Model = {id:string;name:string;role:Role|null;source:string;path?:string;endpoint?:string;model?:string;file?:FileProbe;repo?:string;revision?:string;projector?:string};
+type Model = {id:string;name:string;role:Role|null;source:string;path?:string;endpoint?:string;model?:string;file?:FileProbe;repo?:string;revision?:string;projector?:string;filename?:string};
 type Inventory = {catalogue:Recipe[];catalogue_warning?:string|null;models:Model[];assignments:Partial<Record<Role,string>>;hub_available:boolean;download_directory?:string};
 type Result = {repo:string;task:string;downloads:number};
 type Repository = {repo:string;revision:string;license:string;gated:boolean;files:{name:string;bytes:number}[];truncated:boolean};
@@ -162,6 +162,7 @@ type DiscoveryResult={role:Role;budget:MemoryBudget;candidates:DiscoveryCandidat
 const pipelineDiscovery=new Map<Role,DiscoveryResult>();
 const showExcluded=new Set<Role>();
 const openedSetup=new Set<string>();
+export function recordPipelineSetupToggle(role:string,open:boolean){if(open)openedSetup.add(role);else openedSetup.delete(role);}
 let candidateContext:{role:Role;candidate:DiscoveryCandidate}|null=null;
 let pipelineFilter:string="all";
 const weightGib=(n:number)=> (n/1073741824).toFixed(1)+" GiB";
@@ -179,7 +180,7 @@ function categoryDiscovery(role:Role){
   const result=pipelineDiscovery.get(role);
   const showAll=showExcluded.has(role);
   const local=(data?.models||[]).filter(m=>m.role===role&&m.file?.present&&m.source!=="server");
-  const candidates=(result?.candidates||[]).filter(c=>!local.some(m=>m.repo===c.repo&&m.revision===c.revision&&m.path?.replace(/\\/g,"/").endsWith("/"+c.filename)));
+  const candidates=(result?.candidates||[]).filter(c=>!local.some(m=>m.repo===c.repo&&m.revision===c.revision&&m.filename===c.filename));
   const visible=candidates.filter(c=>showAll||c.fit==="gpu_candidate"||c.fit==="capacity_candidate"||c.fit==="offload_candidate");
   const b=result?.budget;
   return '<div class="pipeline-discovery"><div class="section-head"><h4>Available on Hugging Face</h4><button type="button" data-hub="pipeline-discover" data-type="'+esc(role)+'"'+disabled()+'>'+(result?"Refresh hardware & search":"Find models for this machine")+'</button></div>'+
@@ -187,7 +188,7 @@ function categoryDiscovery(role:Role){
     (result?'<p class="muted">'+esc(result.note)+'</p><div class="actions"><button data-hub="pipeline-show-excluded" data-type="'+esc(role)+'" aria-pressed="'+String(showAll)+'">'+(showAll?"Hide oversized / unknown":"Show oversized / unknown ("+(candidates.length-candidates.filter(c=>c.fit!=="oversize"&&c.fit!=="unknown").length)+")")+'</button></div>'+
       (result.errors.length?'<details><summary>'+result.errors.length+' search / inspection errors</summary>'+result.errors.map(e=>'<p class="muted">'+esc(e)+'</p>').join("")+'</details>':'')+
       (visible.length?'<div class="hub-catalogue pipeline-recipes">'+visible.map(c=>'<section class="panel hub-recipe"><div class="hub-row"><div><strong>'+esc(c.recipe||c.repo)+'</strong><small>'+esc(c.repo)+'</small></div><span class="muted">'+esc(fitLabels[c.fit])+'</span></div>'+
-        '<p class="path">'+esc(c.filename||"No unambiguous supported single weight candidate")+'</p><p>'+esc(c.bytes===null?"Size unknown":weightGib(c.bytes)+" weight file")+(c.gated?' · gated':'')+'</p><small>Not installed · runtime compatibility unverified</small><button data-hub="pipeline-candidate" data-type="'+esc(role)+'" data-index="'+result.candidates.indexOf(c)+'"'+disabled()+'>Inspect repository</button></section>').join("")+'</div>':'<p class="muted">No matching weight candidates passed the screen. Show oversized / unknown to review other results.</p>')+
+        '<p class="path">'+esc(c.filename||"No unambiguous supported single weight candidate")+'</p><p>'+esc(c.bytes===null?"Size unknown":weightGib(c.bytes)+" weight file")+(c.gated?' · gated':'')+'</p><small>Remote candidate · runtime compatibility unverified</small><button data-hub="pipeline-candidate" data-type="'+esc(role)+'" data-index="'+result.candidates.indexOf(c)+'"'+disabled()+'>Inspect repository</button></section>').join("")+'</div>':'<p class="muted">No matching weight candidates passed the screen. Show oversized / unknown to review other results.</p>')+
       '<small>Inspected up to '+result.inspected+' repositories. Search is not exhaustive.</small>':'<p class="muted">Search this category using a fresh local hardware snapshot. No model weights are downloaded during discovery.</p>')+'</div>';
 }
 function pipelineSection(role:Role,title:string,description:string,recipes:Recipe[]){

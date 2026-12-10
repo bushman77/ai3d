@@ -4,7 +4,7 @@ import {mountProjectEditor} from "./projectEditor";
 import { testCompute } from "./computeSettings";
 import { openInference, saveInference } from "./inferenceSettings";
 import { requestManagedInstall, cancelManagedInstall, confirmManagedInstall, requestPackageInstall, cancelPackageInstall, confirmPackageInstall, recordEntryToggle, saveInstallLocation, openDependencies, setDependencyFilter, setDependencyScope, recordDependencyToggle, configureDependency, findRuntimeRelease, closeRuntimeRelease } from "./dependencySettings";
-import { openModelHub, renderModelHub, handleHubClick, handleHubChange, handleHubForm } from "./modelHub";
+import { openModelHub, renderModelHub, handleHubClick, handleHubChange, handleHubForm, recordPipelineSetupToggle } from "./modelHub";
 import { type Performance, defaultPerformance, initializeHardware, openSystemSettings, refreshHardware, selectSettingsSection, renderSystemSettings, parsePerformance } from "./systemSettings";
 
 type Settings = { repository: string; last_project: string | null; performance: Performance };
@@ -260,6 +260,7 @@ app.addEventListener("change",event=>{
 });
 app.addEventListener("toggle",event=>{
   const target=event.target;
+  if(target instanceof HTMLDetailsElement&&target.isConnected&&target.dataset.pipelineSetup)recordPipelineSetupToggle(target.dataset.pipelineSetup,target.open);
   if(target instanceof HTMLDetailsElement&&target.isConnected&&target.dataset.dependencyEntry)recordEntryToggle(target.dataset.dependencyEntry,target.open);
   if(target instanceof HTMLDetailsElement&&target.isConnected&&target.dataset.dependencyCategory)
     recordDependencyToggle(target.dataset.dependencyCategory,target.open);
