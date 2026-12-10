@@ -700,3 +700,22 @@ validation. Existing weights are not moved or deleted; choosing a different
 cache may download another copy. This does not reconfigure Ollama's storage.
 Cloud-backed destinations may report virtual free space; a local SSD is
 recommended. Space checks cannot reserve disk capacity against other processes.
+
+## UI-010D — Hardware accounting
+
+Hardware displays physical cores separately from logical processors. Windows
+queries Win32_PageFileUsage, converts each page file's reported allocated
+size and current usage from MiB to bytes, and sums both values across all
+files. The display separates allocated, used and unused space and includes
+individual page files. A failed query or legacy cached profile leaves the
+per-file display unavailable rather than presenting an estimate as measured
+usage. Linux retains its sysinfo swap accounting. These are snapshots, not
+continuous telemetry.
+
+Dedicated and shared graphics memory remain separate. CUDA diagnostics
+report No NVIDIA GPU detected when the inventory contains known non-NVIDIA
+adapters only; this is not a CUDA execution test. Vulkan and HIP execution
+are not inferred from device presence. Renderer context evidence remains
+separate from compute diagnostics. A regression fixture covers the two-page-
+file example (4096 + 32768 MiB allocated, 89 + 58 MiB used), empty results,
+duplicate rows and invalid usage. Native Windows validation remains required.
