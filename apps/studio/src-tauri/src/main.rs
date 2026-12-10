@@ -3,6 +3,7 @@ use std::{env, fs, path::{Path, PathBuf}};
 use tauri::Manager;
 mod hardware;
 mod dependencies;
+mod managed_install;
 mod workspace;
 mod inference;
 mod compute;
@@ -318,7 +319,7 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![load_settings, save_settings, scan_workspace, model_hub, browse_model_weight, browse_model_cache, hardware::hardware_snapshot, hardware::hardware_cached, dependencies::dependencies_cached, dependencies::dependencies_snapshot, dependencies::configure_dependency, dependencies::install_python_package, dependencies::runtime_releases, workspace::initialize_workspace, dependencies::browse_dependency, dependencies::browse_install_location, dependencies::save_install_location, inference::inference_snapshot, inference::inference_preference, inference::save_inference_preference, inference::model_capabilities_cached, inference::detect_model_capability, inference::test_provider_model, compute::compute_snapshot, project_view::project_thumbnail, project_view::choose_project_preview, project_view::open_world_viewer, project_view::stop_world_viewer, project_view::project_assets, project_view::read_project_asset, project_view::project_geometry])
+        .invoke_handler(tauri::generate_handler![load_settings, save_settings, scan_workspace, model_hub, browse_model_weight, browse_model_cache, hardware::hardware_snapshot, hardware::hardware_cached, dependencies::dependencies_cached, dependencies::dependencies_snapshot, dependencies::configure_dependency, dependencies::install_python_package, dependencies::managed_install_plan, dependencies::install_managed_runtime, dependencies::runtime_releases, workspace::initialize_workspace, dependencies::browse_dependency, dependencies::browse_install_location, dependencies::save_install_location, inference::inference_snapshot, inference::inference_preference, inference::save_inference_preference, inference::model_capabilities_cached, inference::detect_model_capability, inference::test_provider_model, compute::compute_snapshot, project_view::project_thumbnail, project_view::choose_project_preview, project_view::open_world_viewer, project_view::stop_world_viewer, project_view::project_assets, project_view::read_project_asset, project_view::project_geometry])
         .build(tauri::generate_context!())
         .expect("Unable to start AI3D Studio")
         .run(|_,event|{if matches!(event,tauri::RunEvent::Exit){project_view::stop_on_exit();}});

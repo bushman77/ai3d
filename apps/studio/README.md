@@ -767,3 +767,31 @@ are displayed for the session. Pipeline execution routing, local
 standalone GGUF/Hugging Face metadata classification, and multimodal
 functional tests are still separate milestones. Native tests on both
 operating systems and real providers are required.
+
+## UI-013A — Managed portable dependency installation
+
+Settings / Dependencies now offers Install next to missing Git LFS and
+Ninja entries on Windows and Linux (x86-64 and ARM64 release selection).
+The native installer requires neither Python nor administrator privileges.
+It resolves the official latest stable GitHub release for the platform,
+requires a published SHA-256 digest and bounded archive size, presents
+the exact version, source, digest and destination, and requires confirmation.
+The selected runtime directory is respected, with a version-specific
+ai3d-<id>-<tag> subdirectory. Downloads are staged on the destination
+filesystem, size/hash checked, and only the expected regular executable
+is extracted; arbitrary archive paths and installer scripts are not used.
+Studio probes the version, registers the absolute executable path in its
+workspace runtime overrides, and rescans. An existing detected executable
+or existing version directory is never intentionally overwritten. Failed
+downloads or validation leave the staging directory cleaned up. Network
+or TLS failures and unavailable publisher digests fail closed.
+
+This is a Studio-managed portable binary, not a system-wide install.
+Git LFS still needs Git and explicit repository/user filter configuration
+when used outside Studio. The global PATH is unchanged and current CLI
+pipeline consumers do not automatically use the Studio overrides.
+Python, Git itself, Blender, GPU SDKs, Node/npm, Rust/Cargo, CMake and
+backend-specific inference binaries require additional install recipes.
+Missing unsupported entries are labeled rather than given a fake
+installation action. Native release installation on both operating
+systems and new Rust regression tests require local verification.

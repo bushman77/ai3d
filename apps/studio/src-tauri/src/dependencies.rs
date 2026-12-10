@@ -1,4 +1,4 @@
-//! Read-only dependency inventory. No installers, model loads or package upgrades.
+//! Dependency inventory and explicitly approved allowlisted runtime and package installation.
 use super::{checked_root, load_settings, locate};
 use crate::hardware::run;
 use serde::{Deserialize, Serialize};
@@ -476,7 +476,10 @@ pub fn configure_dependency(app:tauri::AppHandle,id:String,path:String)->Result<
         // could resolve to the system interpreter and lose virtualenv semantics.
         paths.insert(id,selected);
     }
-    let dest=override_path(&app)?;
+    write_overrides(&app,&root,paths)
+}
+fn write_overrides(app:&tauri::AppHandle,root:&Path,paths:Overrides)->Result<(),String>{
+    let dest=override_path(app)?;
     fs::create_dir_all(dest.parent().ok_or("No config directory")?).map_err(|e|e.to_string())?;
     let tmp=dest.with_extension("json.tmp");
     fs::write(&tmp,serde_json::to_vec_pretty(&RuntimePaths{repository:root.to_string_lossy().into_owned(),paths}).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
@@ -511,6 +514,52 @@ fn valid_destination(value:&str)->bool{
     value.len()<=4096&&p.is_absolute()&&p.parent().is_some()
         && !p.components().any(|c|matches!(c,std::path::Component::ParentDir))
         && (!p.exists()||p.is_dir())
+}
+fn managed_base(app:&tauri::AppHandle,id:&str)->Result<PathBuf,String>{
+    if !["git-lfs","ninja"].contains(&id){return Err("No managed installer recipe for this dependency".into());}
+    let locations=read_install_locations(app)?;
+    let base=locations.component_dirs.get(id).map(PathBuf::from)
+        .unwrap_or_else(||PathBuf::from(&locations.default_root).join(id));
+    if !valid_destination(&base.to_string_lossy()){return Err("Invalid managed installation directory".into());}
+    Ok(base)
+}
+fn ensure_missing(root:&Path,app:&tauri::AppHandle,id:&str)->Result<Overrides,String>{
+    let overrides=read_overrides(app,root)?;
+    let mut d=item(id,id,"System tools","Managed installation target",None);
+    resolve_executable(&mut d,&[id],&system_candidates(id,&overrides),&overrides);
+    if d.path.is_some(){return Err("An executable is already detected. Studio will not replace it automatically.".into());}
+    // A stale override must not cause a duplicate installation over a PATH executable.
+    if locate(&[id],&system_candidates(id,&Overrides::new())).is_some(){
+        return Err("An existing executable is available. Clear the stale override and rescan instead.".into());
+    }
+    Ok(overrides)
+}
+#[tauri::command]
+pub async fn managed_install_plan(app:tauri::AppHandle,id:String)->Result<crate::managed_install::Plan,String>{
+    let root=checked_root(&load_settings(app.clone())?.repository)?;
+    tauri::async_runtime::spawn_blocking(move||{
+        let _guard=LOCK.try_lock().map_err(|_|"Wait for the current dependency operation")?;
+        let base=managed_base(&app,&id)?;
+        ensure_missing(&root,&app,&id)?;
+        crate::managed_install::plan(&id,&base)
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn install_managed_runtime(app:tauri::AppHandle,approved:crate::managed_install::Plan,confirmed:bool)->Result<Value,String>{
+    if !confirmed{return Err("Confirm the installation plan first".into());}
+    let root=checked_root(&load_settings(app.clone())?.repository)?;
+    tauri::async_runtime::spawn_blocking(move||{
+        let _guard=LOCK.try_lock().map_err(|_|"Wait for the current dependency operation")?;
+        let base=managed_base(&app,&approved.id)?;
+        let mut overrides=ensure_missing(&root,&app,&approved.id)?;
+        let current=crate::managed_install::plan(&approved.id,&base)?;
+        if current!=approved{return Err("Release metadata or installation directory changed. Review a new plan.".into());}
+        let (exe,version)=crate::managed_install::install(&current)?;
+        let path=exe.to_str().ok_or("Invalid installed executable path")?.to_owned();
+        overrides.insert(current.id.clone(),path.clone());
+        write_overrides(&app,&root,overrides).map_err(|e|format!("Installed at {path}, but could not save executable override: {e}"))?;
+        Ok(serde_json::json!({"path":path,"version":version,"message":"Verified portable executable installed and registered. Global PATH and Git configuration were not modified."}))
+    }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
 pub async fn browse_install_location(app:tauri::AppHandle)->Result<Option<String>,String>{

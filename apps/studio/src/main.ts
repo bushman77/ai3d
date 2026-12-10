@@ -3,7 +3,7 @@ import "./style.css";
 import {mountProjectEditor} from "./projectEditor";
 import { testCompute } from "./computeSettings";
 import { openInference, saveInference } from "./inferenceSettings";
-import { requestPackageInstall, cancelPackageInstall, confirmPackageInstall, recordEntryToggle, saveInstallLocation, openDependencies, setDependencyFilter, setDependencyScope, recordDependencyToggle, configureDependency, findRuntimeRelease, closeRuntimeRelease } from "./dependencySettings";
+import { requestManagedInstall, cancelManagedInstall, confirmManagedInstall, requestPackageInstall, cancelPackageInstall, confirmPackageInstall, recordEntryToggle, saveInstallLocation, openDependencies, setDependencyFilter, setDependencyScope, recordDependencyToggle, configureDependency, findRuntimeRelease, closeRuntimeRelease } from "./dependencySettings";
 import { openModelHub, renderModelHub, handleHubClick, handleHubChange, handleHubForm } from "./modelHub";
 import { type Performance, defaultPerformance, initializeHardware, openSystemSettings, refreshHardware, selectSettingsSection, renderSystemSettings, parsePerformance } from "./systemSettings";
 
@@ -205,6 +205,9 @@ app.addEventListener("click",async event=>{
   if(target.dataset.action==="initialize-workspace"){await initializeWorkspace();return;}
   if(target.dataset.action==="test-compute"){await testCompute(()=>{if(page==="Settings")render();});return;}
   if(target.dataset.action==="refresh-inference"){await openInference(settings.repository,()=>{if(page==="Settings")render();},true);return;}
+  if(target.dataset.managedInstall){await requestManagedInstall(target.dataset.managedInstall,()=>{if(page==="Settings")render();});return;}
+  if(target.dataset.action==="cancel-managed-install"){cancelManagedInstall(render);return;}
+  if(target.dataset.action==="confirm-managed-install"){await confirmManagedInstall(settings.repository,()=>{if(page==="Settings")render();});return;}
   if(target.dataset.packageInstall&&target.dataset.packageEnv){requestPackageInstall(target.dataset.packageEnv,target.dataset.packageInstall,render);return;}
   if(target.dataset.action==="cancel-package-install"){cancelPackageInstall(render);return;}
   if(target.dataset.action==="confirm-package-install"){await confirmPackageInstall(settings.repository,()=>{if(page==="Settings")render();});return;}
