@@ -262,6 +262,8 @@ export function mountProjectEditor(root:HTMLElement,project:Project,onPreview:()
             return;
           }
           const index=rig>=0?rig:0;select.value=String(index);void showAsset(index);
+        }else if(project.character_complete){
+          fail("The final rigged character is unavailable. Check the generated GLB and viewer asset limits.",token);
         }else void showGeometry();
       }catch(e){fail(e,token);}
     })();

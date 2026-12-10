@@ -271,7 +271,8 @@ async function openCharacter(name:string, intent:"route"|"inspect"|"completed"="
     const p=projects().find(p=>p.kind==="Characters"&&p.name===name);
     if(!p)throw Error("Character is no longer present in this workspace.");
     if(intent==="completed"&&!p.character_complete)throw Error("Generation completed, but the final rig or report checkpoint is missing. Inspect the available assets or check the job log.");
-    if(p.character_complete||!p.has_design&&p.evidence!=="character_design.json"||intent==="inspect"&&p.evidence!=="character_design.json"){
+    if(p.character_complete||(!p.has_design&&p.evidence!=="character_design.json")||(intent==="inspect"&&p.evidence!=="character_design.json")){
+      if(intent==="route"&&characterDirty&&characterRepository===repository){characterDesign=null;characterDirty=false;characterSaved=false;}
       busy=false;void showProject(p);return;
     }
     if(intent==="inspect")throw Error("No generated assets are available yet.");
