@@ -1,0 +1,152 @@
+import {invoke} from "@tauri-apps/api/core";
+import * as THREE from "three";
+import {OrbitControls} from "three/addons/controls/OrbitControls.js";
+import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
+
+export type Kit={id:string;name:string;source_archive:string;sha256:string;files:number;bytes:number;models:string[];license_files:string[]};
+export type Asset={key:string;name:string;paths:string[];preview:string|null;category:string};
+const ext=(p:string)=>p.split(".").pop()?.toLowerCase()||"";
+const priority=(p:string)=>ext(p)==="glb"?0:ext(p)==="gltf"?1:2;
+export const html=(s:unknown)=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]!));
+function category(name:string){
+  if(/chair|bed|table|desk|bench|sofa|locker|shelf|cabinet/i.test(name))return "Furniture";
+  if(/wall|floor|ceiling|door|window|column|stair|roof|balcony|rail|corridor|panel|beam|ramp/i.test(name))return "Architecture";
+  if(/spaceship|fighter|freighter|shuttle|spacecraft/i.test(name))return "Spacecraft";
+  if(/character|human|alien|astronaut|npc/i.test(name))return "Characters";
+  return "Props & other";
+}
+export function groupAssets(kit:Kit):Asset[]{
+  const groups=new Map<string,string[]>();
+  for(const p of kit.models){
+    const parts=p.split("/");
+    const stem=parts.pop()!.replace(/\.[^.]+$/,"");
+    // Only collapse explicit format-folder variants, retaining the rest of the directory identity.
+    const scope=parts.filter(s=>!/^(?:fbx|obj|gltf|glb|blend)(?:[ _-]format)?$/i.test(s)).join("/");
+    const key=scope+"/"+stem;
+    const paths=groups.get(key)||[];
+    // Two files of the same format in distinct paths are not silently collapsed.
+    if(paths.some(v=>ext(v)===ext(p))){groups.set(key+"::"+p,[p]);continue;}
+    paths.push(p);groups.set(key,paths);
+  }
+  return [...groups].map(([key,paths])=>{
+    paths.sort((a,b)=>priority(a)-priority(b)||a.localeCompare(b));
+    const name=paths[0].split("/").pop()!.replace(/\.[^.]+$/,"");
+    return {key,name,paths,preview:paths.find(p=>priority(p)<2)||null,category:category(name)};
+  }).sort((a,b)=>a.name.localeCompare(b.name));
+}
+async function bytes(repository:string,kit:string,relative:string){
+  return invoke<ArrayBuffer>("read_kit_preview_file",{repository,kit,relative});
+}
+function jsonOf(data:ArrayBuffer, path:string):any{
+  if(ext(path)==="gltf")return JSON.parse(new TextDecoder().decode(data));
+  const v=new DataView(data);
+  if(v.byteLength<20||v.getUint32(0,true)!==0x46546c67||v.getUint32(4,true)!==2||v.getUint32(8,true)!==v.byteLength||v.getUint32(16,true)!==0x4e4f534a)throw Error("Invalid GLB");
+  const n=v.getUint32(12,true);if(n>v.byteLength-20)throw Error("Invalid GLB JSON length");
+  return JSON.parse(new TextDecoder().decode(new Uint8Array(data,20,n)));
+}
+const mime=(p:string)=>({png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",ktx2:"image/ktx2"}[ext(p)]||"application/octet-stream");
+async function load(repository:string,kit:string,path:string){
+  const data=await bytes(repository,kit,path),json=jsonOf(data,path);
+  const urls=new Map<string,string>();
+  const origin="https://kit.invalid/";
+  const base=new URL(path.split("/").map(encodeURIComponent).join("/"),origin);
+  const manager=new THREE.LoadingManager();
+  let total=data.byteLength;
+  try{
+    const uris=new Set<string>();
+    for(const item of [...(json.buffers||[]),...(json.images||[])])if(typeof item.uri==="string"&&!item.uri.startsWith("data:"))uris.add(item.uri);
+    if(uris.size>64)throw Error("Too many external preview resources");
+    for(const uri of uris){
+      if(/^[a-z][a-z0-9+.-]*:|^\/|\\|[?#]/i.test(uri))throw Error("External or absolute resource URI refused");
+      const resolved=new URL(uri,base);
+      if(resolved.origin!==base.origin)throw Error("External resource refused");
+      const relative=resolved.pathname.slice(1).split("/").map(decodeURIComponent).join("/");
+      const resource=await bytes(repository,kit,relative);
+      total+=resource.byteLength;if(total>128*1024*1024)throw Error("Preview exceeds 128 MiB");
+      const url=URL.createObjectURL(new Blob([resource],{type:mime(relative)}));
+      urls.set(resolved.href,url);
+    }
+    manager.setURLModifier(url=>{
+      if(url.startsWith("data:")||url.startsWith("blob:"))return url;
+      const result=urls.get(new URL(url,base).href);
+      if(!result)throw Error("Unregistered preview resource");
+      return result;
+    });
+    return await new GLTFLoader(manager).parseAsync(data,new URL(".",base).href);
+  }finally{for(const url of urls.values())URL.revokeObjectURL(url);}
+}
+function dispose(object:THREE.Object3D){
+  const textures=new Set<THREE.Texture>(),materials=new Set<THREE.Material>(),geometries=new Set<THREE.BufferGeometry>();
+  object.traverse(o=>{const m=o as THREE.Mesh;if(!m.isMesh)return;geometries.add(m.geometry);for(const mat of Array.isArray(m.material)?m.material:[m.material]){materials.add(mat);for(const value of Object.values(mat))if(value instanceof THREE.Texture)textures.add(value);}});
+  textures.forEach(t=>{t.dispose();const image=t.source.data;if(typeof ImageBitmap!=="undefined"&&image instanceof ImageBitmap)image.close();});
+  materials.forEach(m=>m.dispose());geometries.forEach(g=>g.dispose());
+}
+function stage(renderer:THREE.WebGLRenderer,object:THREE.Object3D,w:number,h:number){
+  const scene=new THREE.Scene();scene.background=new THREE.Color(0x222c38);
+  const camera=new THREE.PerspectiveCamera(38,w/h,0.01,10000);
+  const box=new THREE.Box3().setFromObject(object);if(box.isEmpty())throw Error("No visible mesh bounds");
+  const size=box.getSize(new THREE.Vector3()),center=box.getCenter(new THREE.Vector3()),r=Math.max(size.length()/2,0.001);
+  if(!Number.isFinite(r))throw Error("Invalid mesh bounds");
+  const distance=r/Math.sin(THREE.MathUtils.degToRad(camera.fov/2))*1.2/Math.min(1,w/h);
+  camera.position.copy(center).add(new THREE.Vector3(1,.72,1.15).normalize().multiplyScalar(distance));
+  camera.near=Math.max(r/1000,0.00001);camera.far=Math.max(distance*12,r*20);camera.updateProjectionMatrix();camera.lookAt(center);
+  scene.add(new THREE.HemisphereLight(0xe5efff,0x58606d,2.2));
+  const light=new THREE.DirectionalLight(0xfff4e3,3);light.position.copy(center).add(new THREE.Vector3(2,4,3).multiplyScalar(r));scene.add(light);
+  scene.add(object);renderer.setSize(w,h,false);
+  return {scene,camera,center,size};
+}
+const cache=new Map<string,string>(),failed=new Set<string>();
+let observer:IntersectionObserver|null=null,epoch=0,queue:{img:HTMLImageElement;repository:string;kit:string;path:string;key:string;epoch:number}[]=[],running=false;
+let thumbRenderer:THREE.WebGLRenderer|null=null;
+export function stopAssetThumbnails(){epoch++;observer?.disconnect();observer=null;queue=[];if(!running&&thumbRenderer){thumbRenderer.dispose();thumbRenderer.forceContextLoss();thumbRenderer=null;}}
+function paint(img:HTMLImageElement,src:string){img.src=src;img.hidden=false;img.parentElement?.classList.add("has-thumbnail");}
+async function drain(){
+  if(running)return;running=true;
+  try{while(queue.length){
+    const job=queue.shift()!;
+    if(job.epoch!==epoch||!job.img.isConnected)continue;
+    let object:THREE.Object3D|null=null;
+    try{
+      const gltf=await load(job.repository,job.kit,job.path);object=gltf.scene;
+      if(job.epoch!==epoch)continue;
+      thumbRenderer??=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+      const {scene,camera}=stage(thumbRenderer,object,240,180);
+      thumbRenderer.render(scene,camera);
+      const src=thumbRenderer.domElement.toDataURL("image/png");cache.set(job.key,src);
+      if(cache.size>160)cache.delete(cache.keys().next().value!);
+      if(job.img.isConnected)paint(job.img,src);
+    }catch{if(job.epoch===epoch){failed.add(job.key);if(failed.size>512)failed.delete(failed.values().next().value!);if(job.img.isConnected)job.img.parentElement?.classList.add("preview-failed");}}
+    finally{if(object)dispose(object);}
+  }}finally{running=false;if(thumbRenderer){thumbRenderer.dispose();thumbRenderer.forceContextLoss();thumbRenderer=null;}}
+}
+export function hydrateAssetThumbnails(root:HTMLElement,repository:string){
+  stopAssetThumbnails();
+  observer=new IntersectionObserver(entries=>{
+    for(const e of entries){if(!e.isIntersecting)continue;const img=e.target as HTMLImageElement;observer?.unobserve(img);
+      const kit=img.dataset.kit!,path=img.dataset.preview!,key=JSON.stringify([repository,kit,path]);
+      const src=cache.get(key);if(src){paint(img,src);continue;}
+      if(failed.has(key)){img.parentElement?.classList.add("preview-failed");continue;}
+      queue.push({img,repository,kit,path,key,epoch});
+    }void drain();
+  },{rootMargin:"100px"});
+  root.querySelectorAll<HTMLImageElement>("img[data-kit][data-preview]").forEach(img=>observer!.observe(img));
+}
+export function mountAssetInspector(host:HTMLElement,repository:string,kit:Kit,asset:Asset){
+  let closed=false,renderer:THREE.WebGLRenderer|null=null,controls:OrbitControls|null=null,object:THREE.Object3D|null=null,frame=0,resize:ResizeObserver|null=null;
+  const viewport=host.querySelector<HTMLElement>(".asset-inspector-viewport")!,status=host.querySelector<HTMLElement>(".asset-inspector-status")!,stats=host.querySelector<HTMLElement>(".asset-inspector-stats")!;
+  if(!asset.preview){status.textContent="Interactive preview requires GLB or glTF. Other source formats remain available.";return ()=>{};}
+  void (async()=>{try{
+    const result=await load(repository,kit.id,asset.preview!);if(closed){dispose(result.scene);return;}object=result.scene;
+    renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));
+    const w=Math.max(viewport.clientWidth,1),h=Math.max(viewport.clientHeight,1);
+    const {scene,camera,center,size}=stage(renderer,object,w,h);viewport.append(renderer.domElement);
+    controls=new OrbitControls(camera,renderer.domElement);controls.target.copy(center);controls.enableDamping=true;controls.update();
+    let triangles=0,meshes=0;const materials=new Set<THREE.Material>();
+    object.traverse(o=>{const m=o as THREE.Mesh;if(!m.isMesh)return;meshes++;triangles+=(m.geometry.index?.count??m.geometry.attributes.position?.count??0)/3*(m instanceof THREE.InstancedMesh?m.count:1);for(const mat of Array.isArray(m.material)?m.material:[m.material])materials.add(mat);});
+    stats.textContent="Dimensions (source units): "+[size.x,size.y,size.z].map(n=>n.toFixed(3)).join(" × ")+" · "+Math.floor(triangles).toLocaleString()+" triangles · "+meshes+" meshes · "+materials.size+" materials";
+    status.textContent="Drag to orbit · scroll to zoom · right-drag to pan";
+    resize=new ResizeObserver(()=>{if(!renderer)return;const w=Math.max(viewport.clientWidth,1),h=Math.max(viewport.clientHeight,1);camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false);});resize.observe(viewport);
+    const tick=()=>{if(closed||!renderer)return;controls?.update();renderer.render(scene,camera);frame=requestAnimationFrame(tick);};tick();
+  }catch(e){if(!closed)status.textContent="Preview unavailable: "+String(e);}})();
+  return ()=>{closed=true;cancelAnimationFrame(frame);resize?.disconnect();controls?.dispose();if(object)dispose(object);if(renderer){renderer.dispose();renderer.forceContextLoss();renderer.domElement.remove();}};
+}
