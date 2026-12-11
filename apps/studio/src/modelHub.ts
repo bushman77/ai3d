@@ -11,7 +11,7 @@ type Component = FileProbe & {component:string;label:string;suffix:string;defaul
 type Recipe = {id:string;name:string;role:Role;backend:string;repo:string;files:Component[];note:string};
 type Classification={roles:Role[];architecture:string|null;evidence:string;requires_projector:boolean};
 type Model = {declared_roles?:Role[];roles?:Role[];classification?:Classification;id:string;name:string;role:Role|null;source:string;path?:string;endpoint?:string;model?:string;file?:FileProbe;repo?:string;revision?:string;projector?:string;filename?:string};
-type Inventory = {catalogue:Recipe[];catalogue_warning?:string|null;models:Model[];assignments:Partial<Record<Role,string>>;hub_available:boolean;download_directory?:string;default_download_directory?:string};
+type Inventory = {scan_directories?:string[];catalogue:Recipe[];catalogue_warning?:string|null;models:Model[];assignments:Partial<Record<Role,string>>;hub_available:boolean;download_directory?:string;default_download_directory?:string};
 type Result = {repo:string;task:string;downloads:number};
 type Repository = {repo:string;revision:string;license:string;gated:boolean;files:{name:string;bytes:number}[];truncated:boolean};
 type Tab = "overview"|"providers"|"browse"|"library"|"assignments";
@@ -50,7 +50,7 @@ let root="", tab:Tab="providers", data:Inventory|null=null, results:Result[]=[];
 let current:Repository|null=null, selectedFile="", term="", busy="", error="", notice="";
 let loaded=false, registerSource="server";
 type LocalWeight={classification?:Classification|null;path:string;name:string;bytes:number;kind:"companion"|"shard"|"possible_diffusion"|"unclassified"};
-type LocalScan={registered?:number;roots:string[];candidates:LocalWeight[];warnings:string[]};
+type LocalScan={managed_models?:{name:string;store:string;bytes:number;files_present:boolean}[];registered?:number;roots:string[];candidates:LocalWeight[];warnings:string[]};
 let localScan:LocalScan|null=null,localRegistrationPath="";
 const esc=(v:unknown)=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
 const size=(n:number|null)=>n===null?"Unknown size":n>=1e9?(n/1e9).toFixed(2)+" GB":n>=1e6?(n/1e6).toFixed(1)+" MB":(n/1e3).toFixed(1)+" KB";
@@ -241,15 +241,22 @@ function detectedRoles(e:Provider,model:string):string[]{
   for(const m of data?.models||[])if(m.source==="server"&&m.endpoint===e.endpoint&&m.model===model)for(const r of modelRoles(m))roles.add(r);
   return [...roles];
 }
+function modelDirectories(){
+  const dirs=data?.scan_directories||[];
+  return '<section class="panel"><div class="section-head"><h3>Model directories</h3><button data-hub="add-scan-directory"'+disabled()+'>Add model folder…</button></div>'+
+    '<p class="muted">Standard AI3D, home, LM Studio and Hugging Face caches are checked automatically when scanning. Add other folders, including folders on secondary drives. Removing a folder only removes its scan location; existing files, registered models and defaults are retained.</p>'+
+    (dirs.length?dirs.map(p=>'<div class="hub-row"><span class="path">'+esc(p)+'</span><button data-hub="remove-scan-directory" data-path="'+esc(p)+'"'+disabled()+'>Remove folder</button></div>').join(""):'<p class="muted">No additional folders configured.</p>')+'</section>';
+}
 function localWeightsPanel(){
   const items=localScan?.candidates||[];
   const available=items.filter(m=>!(data?.models||[]).some(r=>r.path===m.path));
   const main=available.filter(m=>m.kind==="unclassified");
   const other=available.filter(m=>m.kind!=="unclassified");
   return '<section class="panel"><div class="section-head"><h3>Existing local GGUF weights</h3><div class="actions"><button data-hub="scan-local-gguf"'+disabled()+'>Scan and classify local models</button><button data-hub="locate-local-gguf"'+disabled()+'>Locate model file…</button></div></div>'+
-    '<p class="muted">Scan the workspace models folder, configured download folder, ~/models and ~/llama.cpp/models. Reads GGUF architecture and pooling metadata, skips zero-tensor files and separates likely companion/diffusion weights. Recognized models are registered automatically and shown in every detected capability category. Unknown models remain available for manual review. No inference or download is started.</p>'+
+    '<p class="muted">Scan standard model/cache directories and your additional folders. Reads GGUF architecture and pooling metadata, skips zero-tensor files and separates likely companion/diffusion weights. Recognized models are registered automatically and shown in every detected capability category. Unknown models remain available for manual review. No inference or download is started.</p>'+
     (localScan?'<p>'+(localScan.registered||0)+' automatically registered · '+main.length+' unclassified weight candidates · '+other.length+' possible diffusion, companion or shard files</p><details><summary>Scanned directories and warnings</summary>'+localScan.roots.map(p=>'<p class="path">'+esc(p)+'</p>').join("")+localScan.warnings.map(w=>'<p class="muted">'+esc(w)+'</p>').join("")+'</details>':"")+
     (main.length?'<details open><summary>Unclassified weights ('+main.length+')</summary>'+main.map(m=>'<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+size(m.bytes)+' · '+esc(m.classification?.evidence||'GGUF header declares tensors')+'</small><span class="path">'+esc(m.path)+'</span></div><form data-hub-form="register-local-weight" class="hub-inline"><input type="hidden" name="path" value="'+esc(m.path)+'"><input type="hidden" name="name" value="'+esc(m.name.slice(0,160))+'"><label>Declare role<select name="role">'+providerRoles.map(([r,n])=>'<option value="'+r+'">'+n+'</option>').join("")+'</select></label><label><input type="checkbox" name="make_default"'+disabled()+'> Use as default</label><button'+disabled()+'>Register</button></form></div>').join("")+'</details>':"")+
+    (localScan?.managed_models?.length?'<details open><summary>Ollama managed models ('+localScan.managed_models.length+')</summary><p class="muted">Found in local manifests; run Ollama and Detect providers to establish model capabilities. No server has been started.</p>'+localScan.managed_models.map(m=>'<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+size(m.bytes)+' · '+(m.files_present?'Manifest blobs present (size check)':'Missing or mismatched blobs')+'</small><span class="path">'+esc(m.store)+'</span></div></div>').join("")+'</details>':'')+
     (other.length?'<details><summary>Possible diffusion / companion / split weights ('+other.length+')</summary>'+other.map(m=>'<p class="path">'+esc(m.path)+' · '+esc(m.kind)+'</p>').join("")+'</details>':"")+
     '<p class="muted">Use Locate model file for weights stored elsewhere. Registering a file does not start a provider or demonstrate that the model fits this machine.</p></section>';
 }
@@ -290,7 +297,7 @@ function overview(){
   return '<h2>Pipeline models by capability</h2><p class="muted">Inspect local weight files and provider-managed models by capability. Discover Hugging Face candidates screened against this machine’s hardware. Provider metadata, manual declarations and inference tests are distinct.</p>'+
     (data?.catalogue_warning?'<p class="notice" role="status">'+esc(data.catalogue_warning)+'</p>':"")+
     '<div class="pipeline-filters" role="group" aria-label="Filter pipeline model types">'+filters.map(f=>'<button type="button" data-hub="pipeline-filter" data-type="'+esc(f.role)+'" aria-pressed="'+String(f.role===active)+'">'+esc(f.title)+'</button>').join("")+'</div>'+
-    (active==="all"||providerRoles.some(([r])=>r===active)?providerDiscoveryPanel()+localWeightsPanel():"")+
+    (active==="all"||providerRoles.some(([r])=>r===active)?providerDiscoveryPanel()+modelDirectories()+localWeightsPanel():"")+
     groups.filter(c=>active==="all"||active===c.role).map(c=>pipelineSection(c.role,c.title,c.description,c.recipes)).join("")+
     (other.length&&active==="all"?'<section class="pipeline-category"><h3>Other / unclassified recipes</h3>'+other.filter(localRecipe).map(recipeCard).join("")+'<details><summary>Configure other recipes</summary>'+other.filter(r=>!localRecipe(r)).map(recipeCard).join("")+'</details></section>':"")+
     ((data?.models||[]).some(m=>m.file?.present&&!modelRoles(m).length)?'<p class="muted">Some local downloads have no declared category. <button data-hub="tab" data-tab="library">Classify in My models</button></p>':'');
@@ -355,6 +362,14 @@ export async function handleHubClick(target:HTMLElement,redraw:()=>void){
     if(!m||!modelRoles(m).includes(role)||m.file?.present===false||busy)return;
     await operation("Saving default model…",async()=>{await request({action:"assign",role,id:m.id});await refresh();notice=m.name+" is now the default for "+roleName(role)+".";},redraw);
     return;
+  }
+  if(action==="add-scan-directory"||action==="remove-scan-directory"){
+    await operation("Updating model scan directories…",async()=>{
+      const path=action==="add-scan-directory"?await invoke<string|null>("browse_model_cache"):target.dataset.path;
+      if(!path)return;
+      await request({action:action==="add-scan-directory"?"add_scan_directory":"remove_scan_directory",path});
+      localScan=null;await refresh();notice="Model folders updated. Scan and classify local models to refresh discovery.";
+    },redraw);return;
   }
   if(action==="scan-local-gguf"){
     await operation("Scanning local GGUF weights…",async()=>{localScan=await request<LocalScan>({action:"scan_local_gguf",register_detected:true});await refresh();notice=(localScan.registered||0)+" models classified and registered. No defaults changed.";},redraw);return;
