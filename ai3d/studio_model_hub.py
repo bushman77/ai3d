@@ -384,6 +384,146 @@ def download(root, request):
     save_registry(root, data)
     return record
 
+# GGUF v2/v3 metadata only: no tensor loading, runtime imports or model code.
+# Bounds protect the GUI from malformed lengths and oversized tokenizer arrays.
+def gguf_classification(path):
+    import struct
+    info = {"roles": [], "architecture": None, "evidence": "Unrecognized GGUF metadata",
+            "requires_projector": False}
+    try:
+        with Path(path).open("rb") as f:
+            limit = min(os.fstat(f.fileno()).st_size, 64 * 1024 * 1024)
+            def read(n):
+                if n < 0 or f.tell() + n > limit:
+                    raise ValueError("GGUF metadata limit")
+                b = f.read(n)
+                if len(b) != n:
+                    raise ValueError("Truncated GGUF")
+                return b
+            def skip(n):
+                if n < 0 or f.tell() + n > limit:
+                    raise ValueError("GGUF metadata limit")
+                f.seek(n, 1)
+            if read(4) != b"GGUF":
+                return info
+            raw = read(4)
+            endian = "<" if int.from_bytes(raw, "little") in (2, 3) else ">"
+            if struct.unpack(endian+"I", raw)[0] not in (2, 3):
+                return info
+            def num(fmt):
+                return struct.unpack(endian+fmt, read(struct.calcsize(fmt)))[0]
+            def string(keep=False):
+                n = num("Q")
+                if keep:
+                    if n > 16384:
+                        skip(n)
+                        return None
+                    return read(n).decode("utf-8", errors="replace")
+                skip(n)
+                return None
+            tensors, count = num("Q"), num("Q")
+            if tensors == 0 or count > 16384:
+                return info
+            scalar = {0:"B", 1:"b", 2:"H", 3:"h", 4:"I", 5:"i", 6:"f",
+                      7:"?", 10:"Q", 11:"q", 12:"d"}
+            budget = 1000000
+            def value(t, keep=False, depth=0):
+                nonlocal budget
+                budget -= 1
+                if budget < 0 or depth > 4:
+                    raise ValueError("GGUF array limit")
+                if t in scalar:
+                    if keep:
+                        return num(scalar[t])
+                    skip(struct.calcsize(scalar[t]))
+                elif t == 8:
+                    return string(keep)
+                elif t == 9:
+                    elem, n = num("I"), num("Q")
+                    if elem in scalar:
+                        skip(n * struct.calcsize(scalar[elem]))
+                    else:
+                        if n > budget:
+                            raise ValueError("GGUF array limit")
+                        for _ in range(n):
+                            value(elem, False, depth+1)
+                else:
+                    raise ValueError("Unknown GGUF metadata type")
+            meta = {}
+            for _ in range(count):
+                key, t = string(True), num("I")
+                keep = bool(key and (key in ("general.architecture", "general.type", "general.name",
+                    "general.size_label", "general.finetune") or key.endswith(".pooling_type")))
+                val = value(t, keep)
+                if keep:
+                    meta[key] = val
+        arch = meta.get("general.architecture")
+        if not isinstance(arch, str):
+            return info
+        arch = arch.lower()
+        info.update(architecture=arch, evidence="GGUF general.architecture: "+arch)
+        if meta.get("general.type") in ("adapter", "mmproj") or arch in ("clip", "mmproj"):
+            info["evidence"] += " · auxiliary weights"
+            return info
+        pooling = meta.get(arch+".pooling_type")
+        # Rank pooling is not a general embedding capability.
+        if pooling in (1, 2, 3):
+            info["roles"] = ["embedding"]
+            info["evidence"] += " · embedding pooling metadata"
+        elif arch in ("bert", "nomic-bert", "nomic-bert-moe", "jina-bert-v2", "llama-embed", "qwen3-embedding"):
+            # Encoder-only architectures may also be rerankers; don't guess.
+            info["evidence"] += " · encoder; task requires confirmation"
+        elif arch in ("qwen2vl", "qwen3vl", "qwen3vlmoe"):
+            info["roles"] = ["reasoning", "vision"]
+            info["requires_projector"] = True
+            info["evidence"] += " · multimodal architecture; matching projector and vision test required"
+        elif arch in ("llama", "qwen2", "qwen3", "qwen3moe", "qwen35", "qwen35moe",
+                      "mistral", "mistral3", "gemma", "gemma2", "gemma3", "phi2", "phi3",
+                      "phi4", "deepseek", "deepseek2", "falcon", "gpt2", "gptneox",
+                      "starcoder", "starcoder2", "command-r", "cohere2"):
+            if pooling not in (4,):
+                info["roles"] = ["reasoning"]
+                info["evidence"] += " · language architecture"
+        return info
+    except (OSError, ValueError, struct.error, OverflowError):
+        info["evidence"] = "GGUF metadata could not be classified safely"
+        return info
+
+def model_roles(model):
+    declared = model.get("roles", [])
+    return list(dict.fromkeys(r for r in [model.get("role"), *declared] if r in ROLES))
+
+def classify_record(model):
+    path = model.get("path")
+    if path and Path(path).suffix.lower() == ".gguf" and file_status(Path(path))["present"]:
+        model["classification"] = gguf_classification(path)
+    roles = model_roles(model)
+    detected = model.get("classification", {}).get("roles", [])
+    model["roles"] = list(dict.fromkeys(roles + detected))
+    return model
+
+def import_detected_weights(root, scan):
+    data = read_registry(root)
+    existing = {str(Path(m["path"]).resolve()) for m in data["models"] if m.get("path")}
+    added = 0
+    for candidate in scan["candidates"]:
+        detected = candidate.get("classification", {}).get("roles", [])
+        if candidate["kind"] != "unclassified" or not detected or candidate["path"] in existing:
+            continue
+        # Re-inspect at registration rather than trusting arbitrary UI declarations.
+        path = Path(candidate["path"])
+        info = gguf_classification(path)
+        if not info["roles"]:
+            continue
+        data["models"].append(dict(id=uuid.uuid4().hex, name=candidate["name"][:160],
+            role=info["roles"][0], roles=[], source="local", path=str(path), backend="llama.cpp"))
+        existing.add(candidate["path"])
+        added += 1
+    if added:
+        save_registry(root, data)
+    scan["registered"] = added
+    return scan
+
 def register(root, req):
     name = str(req.get("name", "")).strip()
     role = req.get("role")
@@ -391,7 +531,9 @@ def register(root, req):
     source = req.get("source")
     make_default = req.get("make_default", False)
     require(isinstance(make_default, bool), "Invalid default model selection")
-    record = dict(id=uuid.uuid4().hex, name=name, role=role, source=source)
+    declared = req.get("roles", [])
+    require(isinstance(declared, list) and all(r in ROLES for r in declared), "Invalid model capabilities")
+    record = dict(id=uuid.uuid4().hex, name=name, role=role, roles=list(dict.fromkeys([role, *declared])), source=source)
     if source == "local":
         path = resolve(root, req.get("path", "")).resolve()
         require(path.suffix.lower() in (".gguf", ".safetensors") and file_status(path)["present"],
@@ -402,7 +544,7 @@ def register(root, req):
             require(projector.suffix.lower()==".gguf" and file_status(projector)["present"], "Invalid vision projector")
             record["projector"] = str(projector)
     elif source == "server":
-        require(role in ("reasoning", "vision", "embedding"), "Server profiles support language, vision and embedding roles")
+        require(all(r in ("reasoning", "vision", "embedding") for r in record["roles"]), "Server profiles support language, vision and embedding roles")
         endpoint = str(req.get("endpoint", "")).strip()
         url = urlsplit(endpoint)
         require(url.scheme in ("http","https") and url.hostname and not url.username and not url.password
@@ -413,20 +555,20 @@ def register(root, req):
     else:
         raise ValueError("Unknown registration source")
     data = read_registry(root)
-    if source == "server":
-        existing = next((m for m in data["models"]
-                         if m.get("source") == "server" and m.get("endpoint") == record["endpoint"]
-                         and m.get("model") == record["model"] and m.get("role") == role), None)
-        if existing is not None:
-            if make_default:
-                data["assignments"][role] = existing["id"]
-                save_registry(root, data)
-            return existing
+    existing = next((m for m in data["models"] if m.get("source")==source and (
+        (source=="server" and m.get("endpoint")==record.get("endpoint") and m.get("model")==record.get("model"))
+        or (source=="local" and m.get("path")==record.get("path") and m.get("projector")==record.get("projector")))), None)
+    if existing is not None:
+        existing["roles"] = list(dict.fromkeys(model_roles(existing)+record["roles"]))
+        if make_default:
+            data["assignments"][role] = existing["id"]
+        save_registry(root, data)
+        return classify_record(existing)
     data["models"].append(record)
     if make_default:
         data["assignments"][role] = record["id"]
     save_registry(root, data)
-    return record
+    return classify_record(record)
 
 def assign(root, req):
     role, ident = req.get("role"), req.get("id")
@@ -443,7 +585,7 @@ def assign(root, req):
                     "All configured recipe files must be found before selecting this default")
         else:
             item = next((m for m in data["models"] if m["id"] == ident), None)
-            require(item is not None and item.get("role")==role, "Register a matching capability first")
+            require(item is not None and role in classify_record(item.copy())["roles"], "Register a matching capability first")
             require(not item.get("path") or file_status(Path(item["path"]))["present"],
                     "Model weight file is missing")
         data["assignments"][role] = ident
@@ -457,10 +599,9 @@ def declare(root, req):
     item = next((m for m in data["models"] if m["id"]==req.get("id")), None)
     require(item is not None and item["source"]=="huggingface", "Choose a downloaded model")
     require(Path(item["path"]).suffix.lower() in (".gguf", ".safetensors"), "A configuration file is not a model")
-    item["role"] = role
-    for key in list(data["assignments"]):
-        if data["assignments"][key] == item["id"] and key != role:
-            del data["assignments"][key]
+    item["roles"] = list(dict.fromkeys(model_roles(item)+[role]))
+    if not item.get("role"):
+        item["role"] = role
     save_registry(root, data)
     return item
 
@@ -530,7 +671,8 @@ def scan_local_gguf(root):
                                 diffusion = any(k in lower for k in ("qwen-image", "qwen_image", "stable-diffusion", "stable_diffusion", "flux.1", "flux1", "sdxl"))
                                 shard = bool(re.search(r"\d{5}-of-\d{5}", lower))
                                 candidates.append(dict(path=str(p), name=item.name, bytes=n,
-                                                       kind="companion" if companion else "shard" if shard else "possible_diffusion" if diffusion else "unclassified"))
+                                                       kind="companion" if companion else "shard" if shard else "possible_diffusion" if diffusion else "unclassified",
+                                                       classification=gguf_classification(p) if not (companion or shard or diffusion) else None))
                             except OSError as exc:
                                 if len(warnings) < 30:
                                     warnings.append(f"{p}: {exc}")
@@ -548,6 +690,7 @@ def inventory(root):
     for model in data["models"]:
         if model.get("path"):
             model["file"] = file_status(Path(model["path"]))
+        classify_record(model)
     try:
         recipes, warning = catalogue(root), None
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -560,7 +703,9 @@ def inventory(root):
 def dispatch(root, req):
     action = req["action"]
     if action=="inventory": return inventory(root)
-    if action=="scan_local_gguf": return scan_local_gguf(root)
+    if action=="scan_local_gguf":
+        scan = scan_local_gguf(root)
+        return import_detected_weights(root, scan) if req.get("register_detected") is True else scan
     if action=="search": return search(req["query"])
     if action=="discover_pipeline": return discover_pipeline(root, req)
     if action=="inspect": return inspect(req["repo"])
