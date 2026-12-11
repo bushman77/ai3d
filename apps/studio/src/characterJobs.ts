@@ -8,7 +8,7 @@ type Review={key:string;stage:string;frames:ReviewFrame[]|null};
 type Snapshot={jobs:Job[];active:string|null;owned:string|null;preview:string|null;images:string[];review:Review|null;log:string;supported:boolean};
 const empty=():Snapshot=>({jobs:[],active:null,owned:null,preview:null,images:[],review:null,log:"",supported:true});
 type QueueJob={id:string;workspace:string;name:string;mode:string;review_action:string;phase:string;message:string;created:number};
-type QueueSnapshot={supported:boolean;paused:boolean;jobs:QueueJob[];workspace?:string};
+type QueueSnapshot={supported:boolean;paused:boolean;jobs:QueueJob[];workspace?:string;scheduler_error?:string};
 const emptyQueue=():QueueSnapshot=>({supported:false,paused:true,jobs:[]});
 let queue=emptyQueue(),queueError="",queuePending=false;
 const liveQueue=(j:QueueJob)=>["queued","starting","running"].includes(j.phase);
@@ -26,7 +26,7 @@ function resourceSummary(j:Job|undefined){
 }
 export function jobFor(name:string){return snap.jobs.find(j=>j.name===name);}
 export function jobLocked(name:string){return !!jobFor(name)||!!queuedFor(name)||pending;}
-export function jobLaunchAvailable(name:string){return loaded&&lastName===name&&snap.supported&&queue.supported&&!queuedFor(name)&&!pending;}
+export function jobLaunchAvailable(name:string){return loaded&&lastName===name&&snap.supported&&queue.supported&&!queuedFor(name)&&snap.active!==name&&!pending;}
 export function resetJobView(){snap=empty();queue=emptyQueue();queueError="";epoch++;lastName="";targetName="";imageName="";notice="";loaded=false;mode="guided";}
 export function turnaroundReview(name:string){
   const j=jobFor(name),r=lastName===name?snap.review:null;
@@ -73,6 +73,7 @@ function queuePanel(){
     '<p class="muted">The native scheduler runs while Studio is open, even when another workspace page is selected. Pause prevents new launches; it does not stop the active job. Only character generation is connected in this milestone. Other inference runtimes and default-model execution are not yet connected.</p>'+
     '<div class="actions"><button data-queue-action="'+(queue.paused?"resume":"pause")+'"'+controls+'>'+(queue.paused?"Resume queue":"Pause queue")+'</button><button data-queue-action="clear_finished"'+(finished.length?controls:" disabled")+'>Clear finished history</button></div>'+
     (queueError?'<p class="notice error" role="alert">'+esc(queueError)+'</p>':'')+
+    (queue.scheduler_error?'<p class="notice error" role="alert">Scheduler blocked: '+esc(queue.scheduler_error)+'</p>':'')+
     (!queue.supported?'<p class="muted">Queue execution requires Linux systemd and an available Studio queue owner.</p>':'')+
     (live.length?live.map(j=>'<div class="hub-row"><div><strong>'+esc(j.name)+'</strong><small>'+esc(j.phase)+' · '+esc(j.mode)+' · '+esc(j.review_action)+'</small><span class="path">'+esc(j.workspace)+'</span><p>'+esc(j.message)+(j.workspace!==queue.workspace&&j.phase==="queued"?' · Select this workspace to dispatch.':'')+'</p></div><div class="actions">'+(j.phase==="queued"?'<button data-queue-action="move_next" data-queue-id="'+esc(j.id)+'"'+controls+'>Move next</button>':'')+(j.phase!=="starting"?'<button data-queue-action="cancel" data-queue-id="'+esc(j.id)+'"'+controls+'>Cancel</button>':'')+'</div></div>').join(""):'<p>No active or queued requests.</p>')+
     (finished.length?'<h3>Recent queue outcomes</h3>'+finished.slice(-20).reverse().map(j=>'<div class="hub-row"><div><strong>'+esc(j.name)+'</strong><small>'+esc(j.phase)+' · '+esc(j.mode)+'</small><p>'+esc(j.message)+'</p></div><small>'+esc(new Date(j.created*1000).toLocaleString())+'</small></div>').join(""):'')+'</section>';
