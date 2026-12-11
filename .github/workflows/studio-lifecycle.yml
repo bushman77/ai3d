@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'apps/studio/**'
+      - 'ai3d/studio_*.py'
+      - 'tests/test_studio*.py'
       - '.github/workflows/studio-lifecycle.yml'
   workflow_dispatch:
 permissions:
@@ -17,6 +19,13 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Cross-platform model discovery regression
+        run: python -m unittest discover -s tests -p "test_studio_model_hub.py" -v
+      - name: Python 3.10 character compatibility regression
+        run: python -m unittest discover -s tests -p "test_studio_character_job.py" -v
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -32,3 +41,6 @@ jobs:
 
       - name: Local asset ZIP import regression
         run: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml asset_library
+
+      - name: Native inference queue regression
+        run: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml inference_queue
