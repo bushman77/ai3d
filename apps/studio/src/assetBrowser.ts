@@ -15,25 +15,37 @@ function category(name:string){
   if(/character|human|alien|astronaut|npc/i.test(name))return "Characters";
   return "Props & other";
 }
+function formatFolder(value:string){
+  return /^(?:fbx|obj|gltf|glb|blend)(?:[ _-]format)?$/i.test(value)||/^fbx\s*\(unity\)$/i.test(value);
+}
+function formatVariant(path:string){
+  return ext(path)==="fbx"&&path.split("/").some(s=>/^fbx\s*\(unity\)$/i.test(s))?"fbx-unity":ext(path);
+}
 export function groupAssets(kit:Kit):Asset[]{
   const groups=new Map<string,string[]>();
   for(const p of kit.models){
     const parts=p.split("/");
     const stem=parts.pop()!.replace(/\.[^.]+$/,"");
-    // Only collapse explicit format-folder variants, retaining the rest of the directory identity.
-    const scope=parts.filter(s=>!/^(?:fbx|obj|gltf|glb|blend)(?:[ _-]format)?$/i.test(s)).join("/");
+    const scope=parts.filter(s=>!formatFolder(s)).join("/");
     const key=scope+"/"+stem;
     const paths=groups.get(key)||[];
-    // Two files of the same format in distinct paths are not silently collapsed.
-    if(paths.some(v=>ext(v)===ext(p))){groups.set(key+"::"+p,[p]);continue;}
+    // Keep Unity-specific FBX alongside standard FBX as a named variant.
+    // Same-variant collisions remain separate rather than discarding a file.
+    if(paths.some(v=>formatVariant(v)===formatVariant(p))){groups.set(key+"::"+p,[p]);continue;}
     paths.push(p);groups.set(key,paths);
   }
   return [...groups].map(([key,paths])=>{
     paths.sort((a,b)=>priority(a)-priority(b)||a.localeCompare(b));
     const name=paths[0].split("/").pop()!.replace(/\.[^.]+$/,"");
-    return {key,name,paths,preview:paths.find(p=>priority(p)<2)||null,category:category(name)};
+    const folders=paths[0].split("/").slice(0,-1);
+    const sourceCategory=folders[folders.length-1]?.toLowerCase();
+    const classified=sourceCategory==="aliens"?"Characters":
+      ["walls","columns","platforms"].includes(sourceCategory)?"Architecture":
+      ["decals","props"].includes(sourceCategory)?"Props & other":category(name);
+    return {key,name,paths,preview:paths.find(p=>priority(p)<2)||null,category:classified};
   }).sort((a,b)=>a.name.localeCompare(b.name));
 }
+export function assetFormatLabel(path:string){return formatVariant(path)==="fbx-unity"?"FBX (Unity)":ext(path).toUpperCase();}
 async function bytes(repository:string,kit:string,relative:string){
   return invoke<ArrayBuffer>("read_kit_preview_file",{repository,kit,relative});
 }
