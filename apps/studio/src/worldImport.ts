@@ -30,7 +30,7 @@ function mapRows(){
 }
 function mapPanel(){
   if(!maps)return "";
-  return '<section class="panel"><h2>Mounted map packages</h2><p>'+maps.maps.length+' actual .umap paths'+(maps.mounted_containers===null?"":" · "+maps.mounted_containers+" mounted containers")+'. These are package candidates, not confirmed complete playable worlds.</p><input id="world-map-filter" aria-label="Filter map packages" placeholder="Search Hagga, Survival, Arrakis, SOC_1…" value="'+escape(mapFilter)+'"><p id="world-map-count" class="muted">'+filteredMaps().length+' matching packages</p><div id="world-map-list" class="steam-game-list">'+mapRows()+'</div><details><summary>Index diagnostics</summary><pre class="path" style="white-space:pre-wrap">'+escape(maps.diagnostics)+'</pre></details>'+(selectedMap?'<div class="world-import-selection"><h3>Selected map candidate</h3><p class="path">'+escape(selectedMap)+'</p><p class="muted">Next: inspect world dependencies before reconstruction. No geometry has been imported.</p></div>':"")+'</section>';
+  return '<section class="panel"><h2>Mounted map packages</h2><p>'+maps.maps.length+' actual .umap paths'+(maps.mounted_containers===null?"":" · "+maps.mounted_containers+" mounted containers")+'. These are package candidates, not confirmed complete playable worlds.</p><input id="world-map-filter" aria-label="Filter map packages" placeholder="Filter by map name or package path…" value="'+escape(mapFilter)+'"><p id="world-map-count" class="muted">'+filteredMaps().length+' matching packages</p><div id="world-map-list" class="steam-game-list">'+mapRows()+'</div><details><summary>Index diagnostics</summary><pre class="path" style="white-space:pre-wrap">'+escape(maps.diagnostics)+'</pre></details>'+(selectedMap?'<div class="world-import-selection"><h3>Selected map candidate</h3><p class="path">'+escape(selectedMap)+'</p><p class="muted">Next: inspect world dependencies before reconstruction. No geometry has been imported.</p></div>':"")+'</section>';
 }
 function selection(){
   const game=selectedIndex===null?null:report?.games[selectedIndex];
@@ -67,7 +67,7 @@ export async function handleWorldImportClick(target:HTMLElement,render:()=>void,
   if(action==="more-maps"){mapLimit+=100;render();return true;}
   if(index!==undefined){
     const n=Number(index);
-    if(!scanning&&Number.isInteger(n)&&report?.games[n]){selectedIndex=n;resetAssets();error="";render();}
+    if(!scanning&&Number.isInteger(n)&&report?.games[n]){selectedIndex=n;resetAssets();error="";render();document.querySelector(".world-import-selection")?.scrollIntoView({block:"start"});}
     return true;
   }
   if(action==="assets"||action==="maps"||action==="prepare"){
@@ -88,7 +88,7 @@ export async function handleWorldImportClick(target:HTMLElement,render:()=>void,
       else if(action==="prepare"){const result=await invoke<string>("prepare_unreal_adapter",{repository});if(version===epoch)adapterMessage=result;}
       else {const result=await invoke<MapScan>("scan_game_maps",{repository,...source,container:folder!.path,confirmed:true});if(version===epoch)maps=result;}
     }catch(e){if(version===epoch)error=String(e);}
-    finally{if(version===epoch){scanning=false;operation="";render();}}
+    finally{if(version===epoch){scanning=false;operation="";render();document.querySelector(action==="maps"&&maps?"#world-map-filter":".world-import-selection")?.scrollIntoView({block:"start"});}}
     return true;
   }
   if(action!=="scan"&&action!=="browse")return false;
