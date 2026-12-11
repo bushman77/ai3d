@@ -20,11 +20,11 @@ impl Parser<'_>{
             }else{break;}
         }
     }
-    fn token(&mut self)->Result<Option<String>,String>{
+    fn token(&mut self)->Result<Option<(String,bool)>,String>{
         self.skip();let Some(&first)=self.input.get(self.at)else{return Ok(None);};
         self.count+=1;if self.count>200_000{return Err("Too many VDF tokens.".into());}
         self.at+=1;
-        if first==b'{'||first==b'}'{return Ok(Some((first as char).to_string()));}
+        if first==b'{'||first==b'}'{return Ok(Some(((first as char).to_string(),false)));}
         let mut bytes=vec![];
         if first==b'"'{
             loop{
@@ -41,7 +41,7 @@ impl Parser<'_>{
                 if b.is_ascii_whitespace()||b==b'{'||b==b'}'{break;}bytes.push(b);self.at+=1;
             }
         }
-        String::from_utf8(bytes).map(Some).map_err(|_|"Invalid UTF-8 in Steam metadata.".into())
+        String::from_utf8(bytes).map(|s|Some((s,first==b'"'))).map_err(|_|"Invalid UTF-8 in Steam metadata.".into())
     }
     fn object(&mut self,depth:usize)->Result<Value,String>{
         if depth>32{return Err("VDF nesting limit.".into());}
@@ -50,14 +50,14 @@ impl Parser<'_>{
             let key=match self.token()?{
                 None if depth==0=>break,
                 None=>return Err("Unclosed VDF object.".into()),
-                Some(k) if k=="}"&&depth>0=>break,
-                Some(k) if k=="{"||k=="}"=>return Err("Unexpected VDF brace.".into()),
-                Some(k)=>k,
+                Some((k,false)) if k=="}"&&depth>0=>break,
+                Some((k,false)) if k=="{"||k=="}"=>return Err("Unexpected VDF brace.".into()),
+                Some((k,_))=>k,
             };
-            let value=match self.token()?.ok_or("Missing VDF value")?.as_str(){
-                "{"=>self.object(depth+1)?,
-                "}"=>return Err("Unexpected VDF closing brace.".into()),
-                s=>Value::Text(s.to_owned()),
+            let value=match self.token()?.ok_or("Missing VDF value")?{
+                (s,false) if s=="{"=>self.object(depth+1)?,
+                (s,false) if s=="}"=>return Err("Unexpected VDF closing brace.".into()),
+                (s,_)=>Value::Text(s),
             };
             items.push((key,value));
         }
@@ -135,7 +135,7 @@ fn scan_roots(roots:Vec<PathBuf>)->SteamScan{
         }
     }
     let mut seen=BTreeSet::new();
-    for library in libraries.into_iter().take(256){
+    'libraries: for library in libraries.into_iter().take(256){
         report.libraries.push(super::display_path(&library));
         let apps=library.join("steamapps");
         let entries=match fs::read_dir(&apps){Ok(v)=>v,Err(e)=>{warn(&mut report,format!("{}: {e}",super::display_path(&apps)));continue;}};
@@ -159,6 +159,7 @@ fn scan_roots(roots:Vec<PathBuf>)->SteamScan{
             let Ok(installed)=common.join(folder).canonicalize()else{continue;};
             if !installed.is_dir()||installed.parent()!=Some(common.as_path()){warn(&mut report,format!("{name}: installation is not a direct child of common"));continue;}
             if !seen.insert((id.to_owned(),installed.clone())){continue;}
+            if report.games.len()>=10_000{warn(&mut report,"Game inventory capped at 10,000 installations.".into());break 'libraries;}
             report.games.push(SteamGame{appid:id.to_owned(),name:title.to_owned(),install_dir:super::display_path(&installed),library:super::display_path(&library),build_id:field("buildid").map(str::to_owned)});
         }
     }
@@ -168,6 +169,18 @@ fn scan_roots(roots:Vec<PathBuf>)->SteamScan{
 #[tauri::command]
 pub async fn scan_steam_games()->Result<SteamScan,String>{
     tauri::async_runtime::spawn_blocking(||scan_roots(steam_roots())).await.map_err(|e|e.to_string())
+}
+#[tauri::command]
+pub async fn browse_steam_library(app:tauri::AppHandle)->Result<Option<SteamScan>,String>{
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move||{
+        let Some(file)=app.dialog().file().set_title("Choose a Steam library (containing steamapps)").blocking_pick_folder()else{return Ok(None);};
+        let path=file.into_path().map_err(|e|e.to_string())?;
+        let root=if path.file_name().is_some_and(|s|s=="steamapps"){path.parent().ok_or("Invalid Steam library")?.to_path_buf()}else{path};
+        if !root.join("steamapps").is_dir(){return Err("Choose a Steam library directory containing steamapps.".into());}
+        let mut roots=steam_roots();roots.push(root);
+        Ok(Some(scan_roots(roots)))
+    }).await.map_err(|e|e.to_string())?
 }
 #[cfg(test)]
 mod tests{
