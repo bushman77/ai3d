@@ -1043,3 +1043,23 @@ an installation candidate, not proof of complete files or importability.
 Missing libraries and malformed metadata are reported. Other launchers,
 engine identification, local artwork, asset scan and map enumeration are
 follow-up stages. Tests: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml steam_discovery.
+
+## WI-001C: game asset discovery and mounted map index
+
+Select a Steam game, then click **Scan Game Assets**. Studio verifies the
+installation again, looks for cooked Content/Paks directories, reports
+container counts and logical bytes, and identifies the known Dune adapter
+from the installation name and directory layout. Unknown games do not
+silently receive a guessed engine version. Choose a detected container folder
+(the sole folder is preselected). Click **Discover Maps**, confirming your
+authorization to inspect the source. The existing Unreal adapter returns
+actual mounted .umap paths from a temporary index, with diagnostics. Filter
+or select a package candidate. This is not proof of a complete world;
+inaccessible containers are not bypassed.
+
+If the adapter has not been built, use **Prepare Unreal Adapter** explicitly;
+this runs dotnet build and may restore dependencies over the network.
+The .NET 10 SDK is required for preparation, and the .NET 10 runtime for
+indexing. The game remains unchanged. Map dependency analysis and geometry
+reconstruction are subsequent stages. Native regression:
+cargo test --manifest-path apps/studio/src-tauri/Cargo.toml world_source.
