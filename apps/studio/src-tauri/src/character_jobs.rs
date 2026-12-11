@@ -149,9 +149,7 @@ pub async fn character_library_action(app:tauri::AppHandle,name:String,action:St
         library_action(&root,&name,&action)
     }).await.map_err(|e|e.to_string())?
 }
-#[tauri::command]
-pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String,review_action:Option<String>)->Result<(),String>{
-    tauri::async_runtime::spawn_blocking(move||{
+pub(super) fn launch_character_job(app:tauri::AppHandle,expected_root:&Path,name:String,mode:String,review_action:Option<String>,unit:String)->Result<String,String>{
         if !cfg!(target_os="linux"){return Err("Generation execution currently requires Linux systemd scopes. Windows job control is not yet enabled.".into());}
         if !["manual","guided","automatic"].contains(&mode.as_str()){return Err("Unknown generation mode".into());}
         let review_action=review_action.unwrap_or_else(||"continue".into());
@@ -160,6 +158,7 @@ pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String,re
         let settings=load_settings(app.clone())?;
         settings.performance.validate()?;
         let root=checked_root(&settings.repository)?;
+        if root!=expected_root{return Err("Workspace changed before dispatch.".into());}
         read_character_design(&root,&name)?;
         let dir=home(&root,&name);
         let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
@@ -184,8 +183,7 @@ pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String,re
         let python=super::dependencies::model_hub_python(&app,&root)?;
         let runtimes=super::dependencies::character_runtime_paths(&app,&root)?;
         let runtime_json=serde_json::to_string(&runtimes).map_err(|e|e.to_string())?;
-        let nanos=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-        let unit=format!("ai3d-character-{}-{nanos}.scope",std::process::id());
+        if !valid_unit(&unit){return Err("Invalid queue scope identifier.".into());}
         let log=fs::OpenOptions::new().create(true).append(true).open(dir.join(LOG)).map_err(|e|e.to_string())?;
         let err=log.try_clone().map_err(|e|e.to_string())?;
         // A small bootstrap scope contains only the lightweight Python controller.
@@ -205,9 +203,56 @@ pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String,re
             .arg(python).args(["-u","-X","utf8","-m","ai3d.studio_character_job","--name",name.as_str(),"--mode",mode.as_str(),"--unit",unit.as_str(),"--runtimes",runtime_json.as_str(),"--performance",performance_json.as_str(),"--review-action",review_action.as_str()])
             .current_dir(&root).stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(err))
             .spawn().map_err(|e|format!("Cannot launch managed Linux generation scope: {e}"))?;
-        *slot=Some(Active{child,root,name,unit,mode});Ok(())
-    }).await.map_err(|e|e.to_string())?
+        let launched=unit.clone();
+        *slot=Some(Active{child,root,name,unit,mode});Ok(launched)
 }
+// Query the user manager rather than treating a failed systemctl call as
+// evidence that no inference process remains. Include scopes in other workspaces.
+fn live_character_scopes()->Result<Vec<String>,String>{
+    let out=Command::new("systemctl").args(["--user","list-units","--type=scope","--all","--no-legend","--plain","--no-pager","ai3d-character-*.scope"])
+        .output().map_err(|e|format!("Cannot query managed generation scopes: {e}"))?;
+    if !out.status.success(){return Err("Cannot verify managed generation scopes; queue will not dispatch.".into());}
+    let text=String::from_utf8_lossy(&out.stdout);
+    let mut units=vec![];
+    for line in text.lines(){
+        let fields:Vec<_>=line.split_whitespace().collect();
+        if fields.len()>=4&&valid_unit(fields[0])&&!matches!(fields[2],"inactive"|"failed"){
+            units.push(fields[0].to_owned());
+        }
+    }
+    Ok(units)
+}
+pub(super) fn runner_busy(_root:&Path)->Result<bool,String>{
+    let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
+    if slot.is_some(){return Ok(true);}
+    Ok(!live_character_scopes()?.is_empty())
+}
+pub(super) fn queue_run_status(root:&Path,name:&str,unit:&str)->Result<(String,String),String>{
+    let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
+    if slot.as_ref().is_some_and(|a|a.unit==unit&&a.root==root&&a.name==name)||live_character_scopes()?.iter().any(|u|u==unit){
+        return Ok(("running".into(),"Managed generation scope is active.".into()));
+    }
+    if let Some(s)=read_state(&home(root,name)){
+        if s["unit"].as_str()==Some(unit){
+            let phase=s["phase"].as_str().unwrap_or("interrupted");
+            let phase=if phase=="running"{"interrupted"}else{phase};
+            return Ok((phase.into(),s["message"].as_str().unwrap_or("Worker exited.").into()));
+        }
+    }
+    Ok(("interrupted".into(),"Worker no longer active; inspect checkpoints before resuming.".into()))
+}
+pub(super) fn cancel_owned_run(root:&Path,name:&str,unit:&str)->Result<(),String>{
+    let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
+    if !slot.as_ref().is_some_and(|a|a.root==root&&a.name==name&&a.unit==unit){
+        return Err("This Studio session does not own the active generation scope.".into());
+    }
+    stop(&mut slot,Some(name))
+}
+#[tauri::command]
+pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String,review_action:Option<String>)->Result<(),String>{
+    super::inference_queue::enqueue_character(app,name,mode,review_action).await
+}
+
 fn stop(slot:&mut Option<Active>,name:Option<&str>)->Result<(),String>{
     reap(slot);
     let a=slot.as_mut().ok_or("No active Studio job")?;

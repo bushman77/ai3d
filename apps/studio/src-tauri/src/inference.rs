@@ -1,9 +1,9 @@
 //! Read-only loopback inference discovery and persistent provider choice.
 use super::{checked_root, load_settings, locate};
-use crate::dependencies::{read_overrides, llama_candidates, ollama_candidates};
+use crate::dependencies::{read_overrides, llama_candidates, ollama_candidates, lmstudio_candidates};
 use serde::{Deserialize,Serialize};
 use serde_json::Value;
-use std::{env,fs,io::Read,path::PathBuf,time::Duration};
+use std::{fs,io::Read,path::PathBuf,time::Duration};
 use tauri::Manager;
 
 #[derive(Clone,Debug,Serialize,Deserialize)]
@@ -123,18 +123,13 @@ pub async fn inference_snapshot(app:tauri::AppHandle)->Result<Snapshot,String>{
             }
             locate(names,candidates)
         };
-        let mut lm=vec![];
-        if let Some(h)=env::var_os("HOME").or_else(||env::var_os("USERPROFILE")){
-            lm.push(PathBuf::from(h).join(".lmstudio/bin/lms"));
-            lm.push(PathBuf::from(env::var_os("HOME").or_else(||env::var_os("USERPROFILE")).unwrap_or_default()).join(".lmstudio/bin/lms.exe"));
-        }
         let client=reqwest::blocking::Client::builder().no_proxy()
             .redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(3))
             .build().map_err(|e|e.to_string())?;
         let engines=vec![
             probe(&client,"llama","llama.cpp",preference.llama_port,exe("llama",&["llama-server"],&llama_candidates(&root))),
             probe(&client,"ollama","Ollama",preference.ollama_port,exe("ollama",&["ollama"],&ollama_candidates())),
-            probe(&client,"lmstudio","LM Studio",preference.lmstudio_port,locate(&["lms"],&lm)),
+            probe(&client,"lmstudio","LM Studio",preference.lmstudio_port,locate(&["lms"],&lmstudio_candidates())),
             probe(&client,"compatible","Other OpenAI-compatible server",preference.compatible_port,None),
         ];
         let image_runtime=crate::dependencies::image_runtime(&root,&overrides);

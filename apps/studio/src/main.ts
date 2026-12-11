@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
-import {pipelinePanel,turnaroundReview,jobsPanel,jobFor,jobLocked,jobLaunchAvailable,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView} from "./characterJobs";
+import {pipelinePanel,turnaroundReview,jobsPanel,jobFor,jobLocked,jobLaunchAvailable,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView, queueAction } from "./characterJobs";
 import {mountProjectEditor} from "./projectEditor";
+import {groupAssets,assetFormatLabel,hydrateAssetThumbnails,stopAssetThumbnails,retryAssetThumbnails,mountAssetInspector,type Asset} from "./assetBrowser";
 import { testCompute } from "./computeSettings";
 import { openInference, saveInference } from "./inferenceSettings";
 import { requestManagedInstall, cancelManagedInstall, confirmManagedInstall, requestPackageInstall, cancelPackageInstall, confirmPackageInstall, recordEntryToggle, saveInstallLocation, openDependencies, setDependencyFilter, setDependencyScope, recordDependencyToggle, configureDependency, findRuntimeRelease, closeRuntimeRelease } from "./dependencySettings";
@@ -22,7 +23,7 @@ const descriptions: Record<string,string> = {
   Architecture:"Modular kits · building families · settlements · game packs",
   Worlds:"World libraries · terrain · facilities · spatial streaming",
   Exports:"Existing EQG archives · other export adapters will be connected later",
-  "Asset library":"Discovered pipeline outputs. Files stay in their original locations."
+  "Asset library":"Import licensed 3D asset kits and browse local pipeline outputs."
 };
 const app = document.querySelector<HTMLDivElement>("#app")!;
 let page: Page = "Home";
@@ -31,6 +32,58 @@ let inventory: Inventory | null = null;
 let selected: Project | null = null;
 let search = "";
 let busy = false;
+type AssetKit={id:string;name:string;source_archive:string;sha256:string;files:number;bytes:number;models:string[];license_files:string[]};
+type AssetCatalog={path:string;kits:AssetKit[];warnings:string[]};
+let assetCatalog:AssetCatalog|null=null,assetRepository="",assetLoading=false,assetError="",assetMessage="";
+let assetSearch="",assetExpanded=new Set<string>(),assetEpoch=0;
+let assetTab:"kits"|"outputs"="kits",assetCategory="All assets",assetPage=0,activeKit="",activeAsset="",assetInspectorCleanup:(()=>void)|null=null;
+const assetCategories=["All assets","Architecture","Furniture","Spacecraft","Characters","Props & other"];
+const assetGroupsCache=new WeakMap<AssetKit,Asset[]>();
+function assetsFor(kit:AssetKit){let value=assetGroupsCache.get(kit);if(!value){value=groupAssets(kit);assetGroupsCache.set(kit,value);}return value;}
+function assetTabs(){return '<div class="character-library-tabs" role="group" aria-label="Asset library view"><button data-asset-tab="kits" aria-pressed="'+(assetTab==="kits")+'">Imported assets</button><button data-asset-tab="outputs" aria-pressed="'+(assetTab==="outputs")+'">Pipeline outputs</button></div>';}
+function selectedKit(){return assetRepository===settings.repository?assetCatalog?.kits.find(k=>k.id===activeKit):undefined;}
+function selectedAsset(){const kit=selectedKit();return kit?assetsFor(kit).find(a=>a.key===activeAsset):undefined;}
+function assetLibraryPanel(){
+  const current=assetRepository===settings.repository?assetCatalog:null;
+  const kits=current?.kits||[];
+  const kit=selectedKit(),asset=selectedAsset();
+  const header='<div class="section-head"><h2>Imported asset kits</h2><div class="actions"><button class="primary" data-action="import-asset-zip" '+(busy||assetLoading?"disabled":"")+'>+ Import ZIP</button><button data-action="refresh-asset-kits" '+(assetLoading?"disabled":"")+'>Refresh kits</button></div></div><p class="path">'+escape(current?.path||settings.repository+"/assets/kits")+'</p>'+
+    (assetLoading?'<p role="status">Reading or importing asset kits…</p>':"")+(assetError?'<p role="alert" class="notice error">'+escape(assetError)+'</p>':"")+(assetMessage?'<p role="status" class="notice">'+escape(assetMessage)+'</p>':"")+(current?.warnings||[]).map(w=>'<p class="muted">'+escape(w)+'</p>').join("");
+  if(kit&&asset)return '<section class="panel">'+header+'<div class="actions"><button data-action="back-asset-grid">← Back to '+escape(kit.name)+'</button></div><h2>'+escape(asset.name)+'</h2><div class="asset-inspector"><div><div class="asset-inspector-viewport"></div><p class="asset-inspector-status muted" role="status">Loading model…</p></div><aside><h3>Model inspector</h3><p class="asset-inspector-stats muted">Geometry not loaded</p><p>Category: '+escape(asset.category)+' (inferred)</p><h3>Source formats</h3>'+asset.paths.map(p=>'<p class="path">'+escape(p)+'</p>').join("")+'<h3>Licensing</h3><p class="muted">Review source license before publishing.</p>'+kit.license_files.slice(0,50).map(p=>'<p class="path">'+escape(p)+'</p>').join("")+'</aside></div></section>';
+  if(!kit){
+    const query=assetSearch.toLowerCase();
+    const matching=kits.filter(k=>k.name.toLowerCase().includes(query)||k.models.some(p=>p.toLowerCase().includes(query)));
+    return '<section class="panel">'+header+'<p class="muted">Choose an asset kit to browse its models. Source files are kept intact.</p><input id="asset-kit-search" placeholder="Search kits and models…" aria-label="Search kits and models" value="'+escape(assetSearch)+'"><div class="asset-card-grid">'+matching.map(k=>'<button class="asset-model-card asset-kit-card" data-asset-open-kit="'+escape(k.id)+'"><span class="asset-kit-symbol">▦</span><strong>'+escape(k.name)+'</strong><small>'+assetsFor(k).length+' grouped assets · '+k.models.length+' source files</small><small>'+storageSize(k.bytes)+'</small><small>Browse kit ›</small></button>').join("")+'</div>'+(!matching.length&&!assetLoading?'<p class="muted">No matching kits. Import a ZIP to add assets.</p>':"")+'</section>';
+  }
+  const query=assetSearch.toLowerCase(),all=assetsFor(kit);
+  const matching=all.filter(a=>(assetCategory==="All assets"||a.category===assetCategory)&&[a.name,...a.paths].some(p=>p.toLowerCase().includes(query)));
+  const pages=Math.max(1,Math.ceil(matching.length/48)),p=Math.min(assetPage,pages-1);
+  const cards=matching.slice(p*48,p*48+48).map(a=>'<button class="asset-model-card" data-asset-open-model="'+escape(a.key)+'"><span class="asset-model-art"><span class="asset-placeholder">'+(a.preview?"Preview pending":"No glTF preview")+'</span>'+(a.preview?'<img hidden alt="" data-kit="'+escape(kit.id)+'" data-preview="'+escape(a.preview)+'">':"")+'</span><strong title="'+escape(a.name)+'">'+escape(a.name)+'</strong><small>'+escape(a.paths.map(assetFormatLabel).join(" · "))+'</small><small>'+escape(a.category)+'</small></button>').join("");
+  return '<section class="panel">'+header+'<div class="actions"><button data-action="back-asset-kits">← All kits</button></div><h2>'+escape(kit.name)+'</h2><p class="muted">'+all.length+' grouped assets · '+kit.models.length+' model files · '+storageSize(kit.bytes)+'</p><input id="asset-kit-search" placeholder="Search models…" aria-label="Search models" value="'+escape(assetSearch)+'"><div class="asset-category-tabs">'+assetCategories.map(cat=>'<button data-asset-category="'+escape(cat)+'" aria-pressed="'+(assetCategory===cat)+'">'+escape(cat)+'</button>').join("")+'</div><p class="muted">'+matching.length+' matching assets · Categories inferred from source folders and filenames</p><div class="actions"><button data-action="retry-asset-previews">Retry failed previews</button></div><div class="asset-card-grid">'+cards+'</div><div class="actions asset-pagination"><button data-action="previous-asset-page" '+(p===0?"disabled":"")+'>Previous</button><span>Page '+(p+1)+' of '+pages+'</span><button data-action="next-asset-page" '+(p+1>=pages?"disabled":"")+'>Next</button></div><details><summary>Kit information</summary><p class="path">'+escape(current!.path+"/"+kit.id+"/content")+'</p><p>Archive: '+escape(kit.source_archive)+'</p><p>License review required.</p>'+kit.license_files.map(v=>'<p class="path">'+escape(v)+'</p>').join("")+'</details></section>';
+}
+async function refreshAssetLibrary(importZip=false){
+  if(assetLoading)return;
+  const repository=settings.repository,version=++assetEpoch;
+  if(assetRepository!==repository){assetCatalog=null;assetExpanded.clear();assetSearch="";activeKit="";activeAsset="";assetPage=0;}
+  assetRepository=repository;assetLoading=true;assetError="";assetMessage="";if(page==="Asset library")render();
+  try{
+    if(importZip){const kit=await invoke<AssetKit|null>("import_asset_zip",{repository});if(version===assetEpoch&&settings.repository===repository&&kit){assetMessage="Imported or already present: "+kit.name+" · "+kit.models.length+" model files.";assetExpanded.add(kit.id);activeKit=kit.id;activeAsset="";assetTab="kits";assetSearch="";assetCategory="All assets";assetPage=0;}}
+    const next=await invoke<AssetCatalog>("list_asset_kits",{repository});
+    if(version===assetEpoch&&settings.repository===repository)assetCatalog=next;
+  }catch(e){if(version===assetEpoch)assetError=String(e);}
+  finally{if(version===assetEpoch){assetLoading=false;if(page==="Asset library"&&settings.repository===repository)render();}}
+}
+type ArchivedWorld={id:string;name:string;logical_bytes:number;exclusive_allocated_bytes:number|null;files:number};
+let archiveRepository="",worldArchive:ArchivedWorld[]|null=null;
+const storageSize=(bytes:number)=>bytes>=1024**3?(bytes/1024**3).toFixed(2)+" GiB":bytes>=1024**2?(bytes/1024**2).toFixed(2)+" MiB":bytes>=1024?(bytes/1024).toFixed(1)+" KiB":bytes+" B";
+function worldArchivePanel(){
+  if(archiveRepository!==settings.repository||worldArchive===null)return "";
+  const rows=worldArchive;
+  return '<section class="panel world-archive-panel"><div class="section-head"><h2>World archive ('+rows.length+')</h2><button data-action="close-world-archive">Close</button></div>'+
+    '<p class="muted">Recover removed worlds or permanently delete their archived folders. Logical size includes hard links. On Unix, exclusive allocated size excludes multiply-linked files; actual freed space may differ. External reports and source assets are not included.</p>'+
+    (rows.length?'<div class="actions"><button class="character-card-delete" data-action="purge-world-archive" '+(busy?"disabled":"")+'>Permanently delete all '+rows.length+' archived worlds</button></div>': '<p>No archived worlds.</p>')+
+    rows.map(w=>'<div class="world-archive-row"><div><strong>'+escape(w.name)+'</strong><small class="muted">'+escape(w.id)+' · '+w.files.toLocaleString()+' files · '+storageSize(w.logical_bytes)+' logical'+(w.exclusive_allocated_bytes===null?' · reclaimable space unknown':' · '+storageSize(w.exclusive_allocated_bytes)+' exclusively allocated')+'</small></div><div class="actions"><button data-world-restore="'+escape(w.id)+'" '+(busy?"disabled":"")+'>Restore</button><button class="character-card-delete" data-world-purge="'+escape(w.id)+'" '+(busy?"disabled":"")+'>Delete permanently</button></div></div>').join("")+'</section>';
+}
 let starting = true;
 type CharacterDesign={name:string;positive_prompt:string;negative_prompt:string;generation:ImageGeneration};
 let characterDesign:CharacterDesign|null=null;
@@ -100,7 +153,7 @@ const webgl = (() => {
   } catch { return "WebGL2 unavailable"; }
 })();
 function leaveEditor(){unmountEditor?.();unmountEditor=null;selected=null;}
-function navigate(next: Page) { navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
+function navigate(next: Page) { navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Asset library")void refreshAssetLibrary(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
 const previewFailures=new Map<string,string>();
 function art(p:Project){
   if(isDraft(p))return '<span class="project-art draft-art"><span aria-hidden="true">▤</span><small>Draft</small><span class="preview-state">Not generated</span></span>';
@@ -173,6 +226,15 @@ function card(p: Project) {
     ${art(p)}
     <span class="project-info"><strong>${escape(p.name)}</strong><span>${isDraft(p)?"Saved design · Open draft":p.character_complete?"Rigged character · Open 3D scene":p.has_design?escape(p.detail)+" · Open pipeline":escape(p.detail)}</span><small>${escape(date)}</small></span>
   </button>`;
+  if(p.kind==="Worlds"&&page==="Worlds"){
+    return '<div class="character-card-shell">'+preview+
+      '<button type="button" class="character-card-menu-toggle" data-character-menu aria-label="Options for '+escape(p.name)+'" aria-expanded="false" '+(busy?"disabled":"")+'>⋮</button>'+
+      '<div class="character-card-menu" hidden>'+
+      '<button type="button" data-project="'+escape(p.path)+'">Open world</button>'+
+      '<button type="button" data-world-info="'+escape(p.path)+'">Project information</button>'+
+      '<button type="button" class="character-card-delete" data-world-archive="'+escape(p.path)+'" '+(busy?"disabled":"")+'>Delete world (recoverable)</button>'+
+      '</div></div>';
+  }
   if(p.kind!=="Characters"||page!=="Characters")return preview;
   return '<div class="character-card-shell">'+preview+
     '<button type="button" class="character-card-menu-toggle" data-character-menu aria-label="Options for '+escape(p.name)+'" aria-expanded="false" '+(busy?"disabled":"")+'>⋮</button>'+
@@ -213,18 +275,21 @@ function content() {
   if (page==="Model Hub") return renderModelHub();
   if (page==="Settings") return (returnToCharacterSettings&&characterDesign&&characterRepository===settings.repository?'<div class="actions"><button data-action="return-character-settings">← Return to character design</button></div>':"")+renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">Project renderers open in the central Studio workspace.</p></section>`,settings.performance,settings.image_generation);
   if (page==="Job manager") return '<div id="jobs-panel">'+jobsPanel()+'</div>';
+  if(page==="Asset library"&&assetTab==="kits")return `<h1>Asset Library</h1>${assetTabs()}${assetLibraryPanel()}`;
   const rows = projects().filter(p=>(page==="Projects"||page==="Asset library"||(page==="Characters"?characterMatches(p,characterFilter):p.kind===page))
     && (!search||[p.name,p.detail,p.path].join(" ").toLowerCase().includes(search.toLowerCase())));
   const emptyMessage=page==="Characters"&&characterFilter==="drafts"?(search?"No saved drafts match this filter.":"No saved character drafts in this workspace. Click Create New, enter a name and positive prompt, then Save draft."):undefined;
   return `<h1>${escape(label(page))}</h1><p class="lead">${escape(descriptions[page]||"Browse all recognized local pipeline outputs.")}</p>
+    ${page==="Asset library"?assetTabs():""}
     <div class="actions"><input id="search" aria-label="Filter projects" placeholder="Filter projects…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button>${page==="Characters"?'<button class="primary" data-action="new-character">+ Create New</button><button data-action="image-generation-settings">Generation settings</button>'+ (characterDesign&&characterDirty&&characterRepository===settings.repository?'<button data-action="resume-character-design">Continue unsaved design</button>':""):""}</div>
-    ${page==="Characters"?characterTabs():""}
-    <p class="muted">${rows.length} matching ${page==="Characters"?(characterFilter==="drafts"?(rows.length===1?"draft":"drafts"):(rows.length===1?"character":"characters")):"output"+(rows.length===1?"":"s")}</p>${cards(rows,emptyMessage)}`;
+    ${page==="Characters"?characterTabs():page==="Worlds"?'<div class="actions"><button data-action="archive-worlds" '+(busy||!rows.length?"disabled":"")+'>Delete displayed worlds (recoverable)</button><button data-action="show-world-archive" '+(busy?"disabled":"")+'>World archive</button></div><p class="muted">Deleted worlds move into a local archive. Shared inputs and reports are kept; disk space is not freed until permanent deletion.</p>':""}
+    <p class="muted">${rows.length} matching ${page==="Characters"?(characterFilter==="drafts"?(rows.length===1?"draft":"drafts"):(rows.length===1?"character":"characters")):"output"+(rows.length===1?"":"s")}</p>${cards(rows,emptyMessage)}${page==="Worlds"?worldArchivePanel():""}`;
 }
 function render() {
   // The editor owns its viewport lifecycle. Do not tear it down because
   // a preview, hardware probe or unrelated async operation finishes.
   if(selected&&app.querySelector<HTMLElement>("[data-editor-root]")?.dataset.editorRoot===selected.path)return;
+  assetInspectorCleanup?.();assetInspectorCleanup=null;stopAssetThumbnails();
   app.innerHTML = `<div class="shell"><aside class="sidebar">
     <div class="brand"><span class="brand-mark">◇</span><div><strong>AI3D Studio</strong><small>DEVELOPMENT BUILD · 0.1</small></div></div>
     <div class="nav-label">WORKSPACES</div>
@@ -242,6 +307,9 @@ function render() {
     return;
   }
   hydratePreviews();
+  if(page==="Asset library"&&assetTab==="kits"){const kit=selectedKit(),asset=selectedAsset(),host=app.querySelector<HTMLElement>(".asset-inspector");if(kit&&asset&&host)assetInspectorCleanup=mountAssetInspector(host,settings.repository,kit,asset);else hydrateAssetThumbnails(app,settings.repository);}
+  const kitInput=document.querySelector<HTMLInputElement>("#asset-kit-search");
+  if(kitInput)kitInput.oninput=()=>{const pos=kitInput.selectionStart;assetSearch=kitInput.value;assetPage=0;render();const next=document.querySelector<HTMLInputElement>("#asset-kit-search");next?.focus();next?.setSelectionRange(pos,pos);};
   const input = document.querySelector<HTMLInputElement>("#search");
   if (input) input.oninput = () => {
     const pos = input.selectionStart; search = input.value; render();
@@ -348,6 +416,80 @@ async function characterLibraryAction(name:string,action:string){
   }catch(e){if(stillHere())error=String(e);}
   finally{busy=false;render();}
 }
+async function refreshWorldArchive(){
+  if(busy||selected||page!=="Worlds")return;
+  const repository=settings.repository;
+  busy=true;error="";message="";archiveRepository=repository;worldArchive=null;render();
+  try{
+    const rows=await invoke<ArchivedWorld[]>("list_archived_worlds",{repository});
+    if(repository===settings.repository){archiveRepository=repository;worldArchive=rows;}
+  }catch(e){if(repository===settings.repository)error=String(e);}
+  finally{busy=false;render();}
+}
+async function changeArchivedWorlds(rows:ArchivedWorld[],action:"restore"|"purge"){
+  if(busy||selected||page!=="Worlds"||archiveRepository!==settings.repository||!rows.length)return;
+  const repository=settings.repository;
+  const names=rows.map(w=>w.name+" ("+w.id+")").join("\n");
+  if(action==="purge"){
+    if(window.prompt("Permanently delete "+rows.length+" archived world(s)? This cannot be undone. External reports and original game data are not removed.\n\n"+names+"\n\nType DELETE to confirm.")!=="DELETE")return;
+  }else if(!window.confirm("Restore "+names+" to the active Worlds library? Existing folders are never intentionally overwritten."))return;
+  busy=true;error="";message="";render();
+  let completed=0,fail="";
+  try{
+    for(const w of rows){
+      if(repository!==settings.repository)throw Error("Workspace changed; stopped.");
+      await invoke("archived_world_action",{repository,id:w.id,action,confirmation:action==="purge"?"DELETE":"RESTORE"});
+      completed++;
+    }
+  }catch(e){fail=String(e);}
+  try{
+    if(repository===settings.repository){
+      worldArchive=null;
+      const next=await invoke<Inventory>("scan_workspace",{repository});
+      if(repository===settings.repository)replaceInventory(next);
+      const archives=await invoke<ArchivedWorld[]>("list_archived_worlds",{repository});
+      if(repository===settings.repository){archiveRepository=repository;worldArchive=archives;}
+    }
+  }catch(e){fail+=(fail?" / ":"")+String(e);}
+  finally{
+    if(repository===settings.repository){
+      message=completed+" of "+rows.length+" archived world(s) "+(action==="purge"?"permanently removed.":"restored.");
+      if(fail)error=fail;
+    }
+    busy=false;render();
+  }
+}
+async function archiveWorlds(worlds:Project[]){
+  if(busy||selected||page!=="Worlds"||!worlds.length)return;
+  const repository=settings.repository,version=navigationVersion;
+  const names=worlds.map(p=>p.name).join("\n");
+  if(!window.confirm("Remove "+worlds.length+" world(s) from the library?\n\n"+names+"\n\nThe selected world folders will move to a recoverable local archive. Shared inputs, inspection reports and original game files will not be deleted. Disk space will not be freed."))return;
+  busy=true;error="";message="";render();
+  let completed=0,lastArchive="",failure="";
+  try{
+    for(const world of worlds){
+      if(repository!==settings.repository)throw Error("Workspace changed; operation stopped.");
+      lastArchive=await invoke<string>("archive_world_project",{repository,project:world.path,confirmed:true});
+      completed++;
+      if(settings.last_project===world.path)settings.last_project=null;
+    }
+  }catch(e){failure=String(e);}
+  try{
+    if(repository===settings.repository){
+      replaceInventory(await invoke<Inventory>("scan_workspace",{repository}));
+      if(worldArchive!==null&&archiveRepository===repository){worldArchive=null;worldArchive=await invoke<ArchivedWorld[]>("list_archived_worlds",{repository});}
+      if(version===navigationVersion&&page==="Worlds"&&!selected){
+        if(completed)message=completed+" world(s) removed from library. Latest archive: "+lastArchive;
+        if(failure)error="Stopped after "+completed+" of "+worlds.length+": "+failure;
+      }
+    }
+  }catch(e){
+    if(repository===settings.repository){
+      inventory=null;
+      error="Archived "+completed+" of "+worlds.length+". Refresh inventory: "+String(e)+(failure?" / "+failure:"");
+    }
+  }finally{busy=false;render();}
+}
 async function scan() {
   if (busy||selected) return;
   busy=true;error="";message="";render();
@@ -360,6 +502,17 @@ async function scan() {
 app.addEventListener("click",async event=>{
   const target=(event.target as Element).closest<HTMLElement>("button");if(!target)return;
   if(starting)return;
+  if(target.dataset.action==="import-asset-zip"){if(page==="Asset library"&&!busy)await refreshAssetLibrary(true);return;}
+  if(target.dataset.action==="refresh-asset-kits"){if(page==="Asset library")await refreshAssetLibrary();return;}
+  if(target.dataset.assetTab){assetTab=target.dataset.assetTab==="outputs"?"outputs":"kits";activeAsset="";render();return;}
+  if(target.dataset.assetOpenKit){activeKit=target.dataset.assetOpenKit;activeAsset="";assetCategory="All assets";assetPage=0;render();return;}
+  if(target.dataset.assetOpenModel){activeAsset=target.dataset.assetOpenModel;render();return;}
+  if(target.dataset.assetCategory){assetCategory=target.dataset.assetCategory;assetPage=0;render();return;}
+  if(target.dataset.action==="retry-asset-previews"){retryAssetThumbnails();render();return;}
+  if(target.dataset.action==="back-asset-grid"){activeAsset="";render();return;}
+  if(target.dataset.action==="back-asset-kits"){activeKit="";activeAsset="";assetSearch="";assetPage=0;render();return;}
+  if(target.dataset.action==="previous-asset-page"){assetPage=Math.max(0,assetPage-1);render();return;}
+  if(target.dataset.action==="next-asset-page"){assetPage++;render();return;}
   if(target.hasAttribute("data-character-menu")){
     const shell=target.closest<HTMLElement>(".character-card-shell");
     const menu=shell?.querySelector<HTMLElement>(".character-card-menu");
@@ -368,6 +521,31 @@ app.addEventListener("click",async event=>{
       target.setAttribute("aria-expanded",String(open));
       if(open)menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
     }
+    return;
+  }
+  if(target.dataset.action==="show-world-archive"){await refreshWorldArchive();return;}
+  if(target.dataset.action==="close-world-archive"){worldArchive=null;render();return;}
+  if(target.dataset.action==="purge-world-archive"){await changeArchivedWorlds(worldArchive||[],"purge");return;}
+  if(target.dataset.worldRestore||target.dataset.worldPurge){
+    const row=worldArchive?.find(w=>w.id===(target.dataset.worldRestore||target.dataset.worldPurge));
+    if(row)await changeArchivedWorlds([row],target.dataset.worldRestore?"restore":"purge");
+    return;
+  }
+  if(target.dataset.worldInfo){
+    closeCharacterMenus();
+    const p=projects().find(p=>p.kind==="Worlds"&&p.path===target.dataset.worldInfo);
+    if(p)window.alert(p.name+"\n"+p.path+"\n"+p.detail+"\nViewer profile: "+(p.viewer_available?"Available":"Not available"));
+    return;
+  }
+  if(target.dataset.worldArchive){
+    closeCharacterMenus();
+    const p=projects().find(p=>p.kind==="Worlds"&&p.path===target.dataset.worldArchive);
+    if(p)await archiveWorlds([p]);
+    return;
+  }
+  if(target.dataset.action==="archive-worlds"){
+    closeCharacterMenus();
+    await archiveWorlds(projects().filter(p=>p.kind==="Worlds"&&(!search||[p.name,p.detail,p.path].join(" ").toLowerCase().includes(search.toLowerCase()))));
     return;
   }
   if(target.dataset.characterAction){
@@ -408,6 +586,7 @@ app.addEventListener("click",async event=>{
     return;
   }
   if(target.dataset.action==="cancel-character-job"){if(characterDesign)await cancelJob(characterDesign.name,refreshJobPanels);return;}
+  if(target.dataset.queueAction){await queueAction(target.dataset.queueAction,target.dataset.queueId||null,refreshJobPanels);return;}
   if(target.dataset.cancelCharacterJob){await cancelJob(target.dataset.cancelCharacterJob,refreshJobPanels);return;}
   if(target.dataset.openCharacterJob){await openCharacter(target.dataset.openCharacterJob);return;}
   if(target.dataset.action==="inspect-character-assets"){

@@ -245,15 +245,56 @@ fn local_exe(base:&Path,name:&str)->Vec<PathBuf>{
     paths.extend([base.join("Release").join(format!("{name}.exe")),base.join("Release").join(name)]);
     paths
 }
+#[cfg(windows)]
+fn saved_path_candidates(name:&str)->Vec<PathBuf>{
+    let values=registry_environment();
+    let mut paths=vec![];
+    for key in ["user_PATH","machine_PATH"]{
+        if let Some(value)=values.get(key){
+            let expanded=expand_env(value,&values);
+            for dir in env::split_paths(&expanded).take(512){
+                if dir.is_absolute(){paths.push(dir.join(format!("{name}.exe")));}
+            }
+        }
+    }
+    paths
+}
 pub(crate) fn llama_candidates(root:&Path)->Vec<PathBuf>{
     let mut paths=local_exe(&root.join("llama.cpp/build/bin"),"llama-server");
-    for base in [root.join("runtimes/llama.cpp"),home().join("llama.cpp/build/bin")]{paths.extend(local_exe(&base,"llama-server"));}
+    for base in [root.join("runtimes/llama.cpp"),home().join("llama.cpp/build/bin"),home().join("llama.cpp"),home().join("llama.cpp/bin")]{paths.extend(local_exe(&base,"llama-server"));}
+    #[cfg(windows)]{
+        for var in ["LOCALAPPDATA","ProgramW6432","ProgramFiles","ProgramFiles(x86)"]{
+            if let Some(base)=env::var_os(var){
+                let base=PathBuf::from(base);
+                for dir in ["llama.cpp","llama.cpp/bin","Programs/llama.cpp","Programs/llama.cpp/bin"]{
+                    paths.extend(local_exe(&base.join(dir),"llama-server"));
+                }
+            }
+        }
+        paths.extend(saved_path_candidates("llama-server"));
+    }
     paths
 }
 pub(crate) fn ollama_candidates()->Vec<PathBuf>{
     let mut paths=vec![];
     if let Some(p)=env::var_os("LOCALAPPDATA"){paths.push(PathBuf::from(p).join("Programs/Ollama/ollama.exe"));}
     if let Some(p)=env::var_os("ProgramFiles"){paths.push(PathBuf::from(p).join("Ollama/ollama.exe"));}
+    #[cfg(windows)] paths.extend(saved_path_candidates("ollama"));
+    paths
+}
+pub(crate) fn lmstudio_candidates()->Vec<PathBuf>{
+    let mut paths=local_exe(&home().join(".lmstudio/bin"),"lms");
+    #[cfg(windows)]{
+        for var in ["LOCALAPPDATA","ProgramW6432","ProgramFiles","ProgramFiles(x86)"]{
+            if let Some(base)=env::var_os(var){
+                let base=PathBuf::from(base);
+                for dir in ["LM Studio","LM Studio/resources/app/.webpack/lms","Programs/LM Studio","Programs/LM Studio/resources/app/.webpack/lms"]{
+                    paths.extend(local_exe(&base.join(dir),"lms"));
+                }
+            }
+        }
+        paths.extend(saved_path_candidates("lms"));
+    }
     paths
 }
 fn version_dirs(base:&Path, prefix:&str, binary:&str)->Vec<PathBuf>{

@@ -9,8 +9,9 @@ type Role = typeof roles[number][0];
 type FileProbe = {path:string; present:boolean; bytes:number|null};
 type Component = FileProbe & {component:string;label:string;suffix:string;default_path:string;overridden:boolean};
 type Recipe = {id:string;name:string;role:Role;backend:string;repo:string;files:Component[];note:string};
-type Model = {id:string;name:string;role:Role|null;source:string;path?:string;endpoint?:string;model?:string;file?:FileProbe;repo?:string;revision?:string;projector?:string;filename?:string};
-type Inventory = {catalogue:Recipe[];catalogue_warning?:string|null;models:Model[];assignments:Partial<Record<Role,string>>;hub_available:boolean;download_directory?:string;default_download_directory?:string};
+type Classification={roles:Role[];architecture:string|null;evidence:string;requires_projector:boolean};
+type Model = {declared_roles?:Role[];roles?:Role[];classification?:Classification;id:string;name:string;role:Role|null;source:string;path?:string;endpoint?:string;model?:string;file?:FileProbe;repo?:string;revision?:string;projector?:string;filename?:string};
+type Inventory = {scan_directories?:string[];catalogue:Recipe[];catalogue_warning?:string|null;models:Model[];assignments:Partial<Record<Role,string>>;hub_available:boolean;download_directory?:string;default_download_directory?:string};
 type Result = {repo:string;task:string;downloads:number};
 type Repository = {repo:string;revision:string;license:string;gated:boolean;files:{name:string;bytes:number}[];truncated:boolean};
 type Tab = "overview"|"providers"|"browse"|"library"|"assignments";
@@ -48,6 +49,9 @@ function reportedModel(provider:string,model:string){
 let root="", tab:Tab="providers", data:Inventory|null=null, results:Result[]=[];
 let current:Repository|null=null, selectedFile="", term="", busy="", error="", notice="";
 let loaded=false, registerSource="server";
+type LocalWeight={classification?:Classification|null;path:string;name:string;bytes:number;kind:"companion"|"shard"|"possible_diffusion"|"unclassified"};
+type LocalScan={managed_models?:{name:string;store:string;bytes:number;files_present:boolean}[];registered?:number;roots:string[];candidates:LocalWeight[];warnings:string[]};
+let localScan:LocalScan|null=null,localRegistrationPath="";
 const esc=(v:unknown)=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
 const size=(n:number|null)=>n===null?"Unknown size":n>=1e9?(n/1e9).toFixed(2)+" GB":n>=1e6?(n/1e6).toFixed(1)+" MB":(n/1e3).toFixed(1)+" KB";
 const roleOptions=(selected?:string)=>roles.map(([r,l])=>'<option value="'+r+'"'+(r===selected?' selected':'')+'>'+l+'</option>').join("");
@@ -71,13 +75,38 @@ async function refreshProviders(redraw:()=>void){
   finally{if(epoch===providerEpoch){providerBusy=false;redraw();}}
 }
 export function openModelHub(repository:string,redraw:()=>void){
-  if(root!==repository){if(busy)return;pipelineDiscovery.clear();showExcluded.clear();openedSetup.clear();candidateContext=null;root=repository;data=null;results=[];current=null;loaded=false;error="";notice="";providers=null;providerBusy=false;providerEpoch++;capabilityCache.clear();detectionErrors.clear();modelTests.clear();}
+  if(root!==repository){if(busy)return;localScan=null;localRegistrationPath="";pipelineDiscovery.clear();showExcluded.clear();openedSetup.clear();candidateContext=null;root=repository;data=null;results=[];current=null;loaded=false;error="";notice="";providers=null;providerBusy=false;providerEpoch++;capabilityCache.clear();detectionErrors.clear();modelTests.clear();}
   void refreshProviders(redraw);
   if(!loaded&&!busy)void operation("Checking local models…",refresh,redraw);
 }
-function modelRow(m:Model){
-  return '<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+esc(roleName(m.role))+' · '+esc(m.source)+(m.file?' · '+(m.file.present?'File found':'File missing'):'')+'</small><span class="path">'+esc(m.path||m.endpoint||"")+'</span>'+(m.model?'<small>'+esc(m.model)+'</small>':'')+(m.revision?'<small>Revision '+esc(m.revision.slice(0,12))+'</small>':'')+'</div>'+
-    (m.source==="huggingface"&&/\.(gguf|safetensors)$/i.test(m.path||"")?'<form data-hub-form="declare" class="hub-inline"><input type="hidden" name="id" value="'+esc(m.id)+'"><select name="role" aria-label="Declared capability">'+roleOptions(m.role||undefined)+'</select><button'+disabled()+'>Set role</button></form>':'')+'</div>';
+const modelRoles=(m:Model):Role[]=>Array.from(new Set([...(m.role?[m.role]:[]),...(m.roles||[])]));
+function defaultButton(m:Model,category?:Role){
+  return modelRoles(m).filter(r=>!category||category===r).map(r=>data?.assignments[r]===m.id?
+    '<span class="found">Default '+esc(roleName(r))+'</span>':
+    '<button type="button" data-hub="set-default" data-id="'+esc(m.id)+'" data-type="'+esc(r)+'"'+(busy||m.file?.present===false?" disabled":"")+'>Set as default'+(category?'':' · '+esc(roleName(r)))+'</button>').join("");
+}
+const recipeId=(r:Recipe)=>"recipe:"+r.id;
+const recipeSelectable=(r:Recipe)=>r.files.length>0&&r.files.every(f=>f.present);
+function recipeDefaultButton(r:Recipe){
+  const selected=data?.assignments[r.role]===recipeId(r);
+  return '<div class="actions">'+(selected?'<span class="'+(recipeSelectable(r)?'found':'muted')+'">Default '+esc(roleName(r.role))+(recipeSelectable(r)?'':' · Files missing or unverified')+'</span>':'<button type="button" data-hub="set-recipe-default" data-id="'+esc(r.id)+'"'+(busy||!recipeSelectable(r)?" disabled":"")+'>Set as default</button>')+
+    (!recipeSelectable(r)?'<small class="muted">'+(r.files.length?'Locate all required files first.':'Runtime-managed weights are not yet verified.')+'</small>':'')+'</div>';
+}
+function defaultSummary(){
+  return '<section class="panel"><div class="section-head"><h3>Studio default models</h3><button data-hub="tab" data-tab="assignments">Manage defaults</button></div>'+
+    roles.map(([r,l])=>{
+      const id=data?.assignments[r];
+      const m=data?.models.find(m=>m.id===id&&modelRoles(m).includes(r));
+      const recipe=data?.catalogue.find(x=>recipeId(x)===id&&x.role===r);
+      const missing=m?.file?.present===false||(recipe&&!recipeSelectable(recipe));
+      return '<div class="hub-row"><div><strong>'+esc(l)+(r==="reasoning"?' · Primary assistant':'')+'</strong><small>'+esc(m?.name||recipe?.name||(id?"Saved selection unavailable":"Not assigned"))+'</small>'+(m?'<span class="path">'+esc(m.path||m.endpoint||"")+'</span>':recipe?'<small>'+esc(recipe.backend)+'</small>':"")+'</div><span class="'+((m||recipe)&&!missing?"found":"muted")+'">'+(missing?"Files missing / unverified":m||recipe?"Selected":id?"Unavailable":"Unassigned")+'</span></div>';
+    }).join("")+'<p class="muted">Defaults are saved in this workspace. Selecting a model or recipe does not start inference. File presence is not runtime compatibility; execution is not connected to these defaults yet.</p></section>';
+}
+function modelRow(m:Model,category?:Role){
+  return '<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+esc(modelRoles(m).map(roleName).join(" · ")||"Unclassified")+' · '+esc(m.source)+(m.file?' · '+(m.file.present?'File found':'File missing'):'')+'</small><span class="path">'+esc(m.path||m.endpoint||"")+'</span>'+(m.model?'<small>'+esc(m.model)+'</small>':'')+(m.revision?'<small>Revision '+esc(m.revision.slice(0,12))+'</small>':'')+(m.classification?'<small>'+esc(m.classification.evidence)+'</small>':'')+
+    (m.declared_roles?.length?'<small>Declared / registered: '+esc(m.declared_roles.map(roleName).join(", "))+'</small>':'')+
+    (m.classification?.requires_projector&&!m.projector?'<small class="muted">Vision requires matching projector configuration; not yet runnable.</small>':'')+'</div>'+defaultButton(m,category)+
+    ((m.source==="huggingface"||m.source==="local")&&/\.(gguf|safetensors)$/i.test(m.path||"")?'<form data-hub-form="declare" class="hub-inline"><input type="hidden" name="id" value="'+esc(m.id)+'"><select name="role" aria-label="Declared capability">'+roleOptions(m.role||undefined)+'</select><button'+disabled()+'>Add capability</button></form>':'')+'</div>';
 }
 function componentRow(f:Component){
   return '<div class="hub-file"><strong>'+esc(f.label)+'</strong><small>'+ (f.present?'File found · '+size(f.bytes):'File not found')+' · '+(f.overridden?'Manual override':'Configured default')+'</small>'+
@@ -117,6 +146,24 @@ function imageRuntimeCard(){
     '<div class="actions"><button data-hub="tab" data-tab="overview">Configure pipeline models</button><button data-hub="refresh-providers"'+(busy||providerBusy?' disabled':'')+'>Detect runtime</button></div>'+
     '<p class="muted">Configure the sd-cli executable or view release candidates in Settings / Dependencies. Image generation testing and runtime execution through Studio are not connected here yet.</p></section>';
 }
+function providerModelCard(e:Provider,model:string,role?:Role){
+  const blocked=Boolean(busy)||providerBusy,buttonDisabled=blocked?" disabled":"";
+      const registered=(data?.models||[]).filter(m=>m.source==="server"&&m.endpoint===e.endpoint&&m.model===model);
+      const observed=observation(e,model), reported=observed?.roles||[];
+      const preferred=role||reported[0]||"reasoning";
+      const choices=providerRoles.map(([r,label])=>'<option value="'+r+'"'+(r===preferred?' selected':'')+'>'+label+(reported.includes(r)?' · reported':' · manual')+'</option>').join("");
+      const attrs=' data-provider="'+esc(e.id)+'" data-model="'+esc(model)+'"';
+      return '<div class="provider-model-card"><strong>'+esc(model)+'</strong><small>'+ (registered.length?esc(Array.from(new Set(registered.flatMap(modelRoles))).map(roleName).join(", ")):"Provider-managed · no separate file required")+'</small>'+
+      capabilitySummary(e,model)+
+      (registered.some(m=>modelRoles(m).some(r=>data?.assignments[r]===m.id))?'<small class="found">Assigned as default for '+esc(registered.flatMap(m=>modelRoles(m).filter(r=>data?.assignments[r]===m.id)).map(roleName).join(", "))+'</small>':"")+
+      '<form class="hub-inline provider-model-actions" data-hub-form="register-provider"><input type="hidden" name="provider" value="'+esc(e.id)+'"><input type="hidden" name="model" value="'+esc(model)+'">'+
+      '<label>Role<select name="role" aria-label="Declare model capability"'+buttonDisabled+'>'+choices+'</select></label>'+
+      '<label><input type="checkbox" name="make_default"'+buttonDisabled+'> Use as default for selected role</label>'+
+      '<button type="submit"'+(blocked||!data?" disabled":"")+'>Register model</button>'+
+      '<button type="button" data-hub="detect-capability"'+attrs+buttonDisabled+'>Detect</button>'+
+      '<button type="button" data-hub="test-model"'+attrs+buttonDisabled+'>Test model</button></form></div>';
+
+}
 function providerModels(){
   const engines=(providers?.engines||[]).filter(e=>e.status==="API responding"||e.executable||e.id===providers?.preference.engine);
   const blocked=Boolean(busy)||providerBusy;
@@ -129,18 +176,7 @@ function providerModels(){
     engines.map(e=>'<section class="panel"><div class="hub-row"><div><strong>'+esc(e.name)+(e.id===providers?.preference.engine?' · Default':'')+'</strong><small>'+esc(e.endpoint)+'</small></div><span>'+esc(e.status)+'</span></div>'+
     '<p class="muted">'+esc(e.evidence)+'</p>'+
     (e.models.length?e.models.map(model=>{
-      const registered=(data?.models||[]).filter(m=>m.source==="server"&&m.endpoint===e.endpoint&&m.model===model);
-      const observed=observation(e,model), reported=observed?.roles||[];
-      const preferred=reported[0]||"reasoning";
-      const choices=providerRoles.map(([r,label])=>'<option value="'+r+'"'+(r===preferred?' selected':'')+'>'+label+(reported.includes(r)?' · reported':' · manual')+'</option>').join("");
-      const attrs=' data-provider="'+esc(e.id)+'" data-model="'+esc(model)+'"';
-      return '<div class="provider-model-card"><strong>'+esc(model)+'</strong><small>'+ (registered.length?esc(registered.map(m=>roleName(m.role)).join(", ")):"Provider-managed · no separate file required")+'</small>'+
-      capabilitySummary(e,model)+
-      '<form class="hub-inline provider-model-actions" data-hub-form="register-provider"><input type="hidden" name="provider" value="'+esc(e.id)+'"><input type="hidden" name="model" value="'+esc(model)+'">'+
-      '<label>Role<select name="role" aria-label="Declare model capability"'+buttonDisabled+'>'+choices+'</select></label>'+
-      '<button type="submit"'+(blocked||!data?" disabled":"")+'>Register model</button>'+
-      '<button type="button" data-hub="detect-capability"'+attrs+buttonDisabled+'>Detect</button>'+
-      '<button type="button" data-hub="test-model"'+attrs+buttonDisabled+'>Test model</button></form></div>';
+      return providerModelCard(e,model);
     }).join(""):'<p>No model IDs currently reported.</p>')+'</section>').join("")+
     imageRuntimeCard()+
     '<p class="muted">Reported roles are suggested from metadata. Manual declarations remain available and require confirmation if not advertised. Text and embedding smoke tests are available; image/vision, tool-use and reasoning quality tests are not yet implemented. Register a model for each desired role, then choose defaults in Assignments.</p>';
@@ -151,9 +187,9 @@ const pipelineCategories:readonly {role:Role;title:string;description:string}[]=
   {role:"image_edit",title:"Image editing",description:"Modify reference images and produce additional views."},
   {role:"geometry",title:"3D geometry generation",description:"Generate meshes from reference images."},
   {role:"texture",title:"Texture generation",description:"Generate and apply surface textures to 3D assets."},
-  {role:"reasoning",title:"Language and reasoning",description:"Pipeline-specific language models."},
-  {role:"vision",title:"Vision and image understanding",description:"Pipeline-specific visual analysis models."},
-  {role:"embedding",title:"Embeddings",description:"Pipeline-specific vector representations."}
+  {role:"reasoning",title:"Language and reasoning",description:"Language models for planning, structured instructions and reasoning."},
+  {role:"vision",title:"Vision and image understanding",description:"Visual asset recognition and scene evaluation."},
+  {role:"embedding",title:"Embeddings",description:"Vector representations for retrieval and similarity search."}
 ];
 type WeightFit="gpu_candidate"|"capacity_candidate"|"offload_candidate"|"oversize"|"unknown";
 type DiscoveryCandidate={repo:string;revision:string;task:string;filename:string|null;bytes:number|null;fit:WeightFit;recipe:string|null;component:string|null;gated:boolean};
@@ -170,7 +206,7 @@ const fitLabels:Record<WeightFit,string>={gpu_candidate:"Within GPU weight budge
 
 function recipeCard(r:Recipe){
     const count=r.files.filter(f=>f.present).length;
-    return '<section class="panel hub-recipe"><div class="hub-row"><div><strong>'+esc(r.name)+'</strong><small>'+esc(roleName(r.role))+' · '+esc(r.backend)+'</small></div><span class="'+(r.files.length&&count===r.files.length?'found':'muted')+'">'+(r.files.length?count+'/'+r.files.length+' files found':'Runtime-managed')+'</span></div><p>'+esc(r.note)+'</p><details'+(r.files.some(f=>!f.present||f.overridden)?' open':'')+'><summary>Model files and locations</summary>'+r.files.map(componentRow).join("")+'</details><button data-hub="inspect" data-repo="'+esc(r.repo)+'"'+disabled()+'>Browse repository</button></section>';
+    return '<section class="panel hub-recipe"><div class="hub-row"><div><strong>'+esc(r.name)+'</strong><small>'+esc(roleName(r.role))+' · '+esc(r.backend)+'</small></div><span class="'+(r.files.length&&count===r.files.length?'found':'muted')+'">'+(r.files.length?count+'/'+r.files.length+' files found':'Runtime-managed')+'</span></div>'+recipeDefaultButton(r)+'<p>'+esc(r.note)+'</p><details'+(r.files.some(f=>!f.present||f.overridden)?' open':'')+'><summary>Model files and locations</summary>'+r.files.map(componentRow).join("")+'</details><button data-hub="inspect" data-repo="'+esc(r.repo)+'"'+disabled()+'>Browse repository</button></section>';
 }
 function localRecipe(r:Recipe){
   // A shared encoder/VAE alone must not make two diffusion recipes appear installed.
@@ -179,7 +215,7 @@ function localRecipe(r:Recipe){
 function categoryDiscovery(role:Role){
   const result=pipelineDiscovery.get(role);
   const showAll=showExcluded.has(role);
-  const local=(data?.models||[]).filter(m=>m.role===role&&m.file?.present&&m.source!=="server");
+  const local=(data?.models||[]).filter(m=>modelRoles(m).includes(role)&&m.file?.present&&m.source!=="server");
   const candidates=(result?.candidates||[]).filter(c=>!local.some(m=>m.repo===c.repo&&m.revision===c.revision&&m.filename===c.filename));
   const visible=candidates.filter(c=>showAll||c.fit==="gpu_candidate"||c.fit==="capacity_candidate"||c.fit==="offload_candidate");
   const b=result?.budget;
@@ -191,17 +227,65 @@ function categoryDiscovery(role:Role){
         '<p class="path">'+esc(c.filename||"No unambiguous supported single weight candidate")+'</p><p>'+esc(c.bytes===null?"Size unknown":weightGib(c.bytes)+" weight file")+(c.gated?' · gated':'')+'</p><small class="model-install-status">Not installed</small><small>Remote candidate · runtime compatibility unverified</small><button class="primary" data-hub="pipeline-candidate" data-type="'+esc(role)+'" data-index="'+result.candidates.indexOf(c)+'"'+disabled()+'>'+(c.filename&&c.bytes!==null?"Install":"Choose files")+'</button></section>').join("")+'</div>':'<p class="muted">No matching weight candidates passed the screen. Show oversized / unknown to review other results.</p>')+
       '<small>Inspected up to '+result.inspected+' repositories. Search is not exhaustive.</small>':'<p class="muted">Search this category using a fresh local hardware snapshot. No model weights are downloaded during discovery.</p>')+'</div>';
 }
+function providerEntries(){
+  const rows=(providers?.engines||[]).filter(e=>e.status==="API responding").flatMap(e=>e.models.map(model=>({e,model})));
+  // One API can be detected under more than one configured provider port.
+  // Preserve the preferred provider's metadata when the endpoint is shared.
+  const seen=new Set<string>();
+  return rows.sort((a,b)=>Number(b.e.id===providers?.preference.engine)-Number(a.e.id===providers?.preference.engine)).filter(({e,model})=>{
+    const key=JSON.stringify([e.endpoint,model]);if(seen.has(key))return false;seen.add(key);return true;
+  });
+}
+function detectedRoles(e:Provider,model:string):string[]{
+  const roles=new Set(observation(e,model)?.roles||[]);
+  for(const m of data?.models||[])if(m.source==="server"&&m.endpoint===e.endpoint&&m.model===model)for(const r of modelRoles(m))roles.add(r);
+  return [...roles];
+}
+function modelDirectories(){
+  const dirs=data?.scan_directories||[];
+  return '<section class="panel"><div class="section-head"><h3>Model directories</h3><button data-hub="add-scan-directory"'+disabled()+'>Add model folder…</button></div>'+
+    '<p class="muted">Standard AI3D, home, LM Studio and Hugging Face caches are checked automatically when scanning. Add other folders, including folders on secondary drives. Removing a folder only removes its scan location; existing files, registered models and defaults are retained.</p>'+
+    (dirs.length?dirs.map(p=>'<div class="hub-row"><span class="path">'+esc(p)+'</span><button data-hub="remove-scan-directory" data-path="'+esc(p)+'"'+disabled()+'>Remove folder</button></div>').join(""):'<p class="muted">No additional folders configured.</p>')+'</section>';
+}
+function localWeightsPanel(){
+  const items=localScan?.candidates||[];
+  const available=items.filter(m=>!(data?.models||[]).some(r=>r.path===m.path));
+  const main=available.filter(m=>m.kind==="unclassified");
+  const other=available.filter(m=>m.kind!=="unclassified");
+  return '<section class="panel"><div class="section-head"><h3>Existing local GGUF weights</h3><div class="actions"><button data-hub="scan-local-gguf"'+disabled()+'>Scan and classify local models</button><button data-hub="locate-local-gguf"'+disabled()+'>Locate model file…</button></div></div>'+
+    '<p class="muted">Scan standard model/cache directories and your additional folders. Reads GGUF architecture and pooling metadata, skips zero-tensor files and separates likely companion/diffusion weights. Recognized models are registered automatically and shown in every detected capability category. Unknown models remain available for manual review. No inference or download is started.</p>'+
+    (localScan?'<p>'+(localScan.registered||0)+' automatically registered · '+main.length+' unclassified weight candidates · '+other.length+' possible diffusion, companion or shard files</p><details><summary>Scanned directories and warnings</summary>'+localScan.roots.map(p=>'<p class="path">'+esc(p)+'</p>').join("")+localScan.warnings.map(w=>'<p class="muted">'+esc(w)+'</p>').join("")+'</details>':"")+
+    (main.length?'<details open><summary>Unclassified weights ('+main.length+')</summary>'+main.map(m=>'<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+size(m.bytes)+' · '+esc(m.classification?.evidence||'GGUF header declares tensors')+'</small><span class="path">'+esc(m.path)+'</span></div><form data-hub-form="register-local-weight" class="hub-inline"><input type="hidden" name="path" value="'+esc(m.path)+'"><input type="hidden" name="name" value="'+esc(m.name.slice(0,160))+'"><label>Declare role<select name="role">'+providerRoles.map(([r,n])=>'<option value="'+r+'">'+n+'</option>').join("")+'</select></label><label><input type="checkbox" name="make_default"'+disabled()+'> Use as default</label><button'+disabled()+'>Register</button></form></div>').join("")+'</details>':"")+
+    (localScan?.managed_models?.length?'<details open><summary>Ollama managed models ('+localScan.managed_models.length+')</summary><p class="muted">Found in local manifests; run Ollama and Detect providers to establish model capabilities. No server has been started.</p>'+localScan.managed_models.map(m=>'<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+size(m.bytes)+' · '+(m.files_present?'Manifest blobs present (size check)':'Missing or mismatched blobs')+'</small><span class="path">'+esc(m.store)+'</span></div></div>').join("")+'</details>':'')+
+    (other.length?'<details><summary>Possible diffusion / companion / split weights ('+other.length+')</summary>'+other.map(m=>'<p class="path">'+esc(m.path)+' · '+esc(m.kind)+'</p>').join("")+'</details>':"")+
+    '<p class="muted">Use Locate model file for weights stored elsewhere. Registering a file does not start a provider or demonstrate that the model fits this machine.</p></section>';
+}
+function providerDiscoveryPanel(){
+  const rows=providerEntries();
+  const unknown=rows.filter(({e,model})=>!detectedRoles(e,model).length);
+  const blocked=busy||providerBusy?" disabled":"";
+  const offline=(data?.models||[]).filter(m=>m.source==="server"&&!rows.some(({e,model})=>m.endpoint===e.endpoint&&m.model===model));
+  return '<section class="panel"><div class="section-head"><h3>Local language and vision providers</h3><div class="actions"><button data-hub="refresh-providers"'+blocked+'>Detect providers</button><button data-hub="detect-all-capabilities"'+blocked+'>Detect all capabilities</button></div></div>'+
+  '<p class="muted">Detect existing local APIs without loading models or downloading weights. Provider-reported models are separate from disk files; reported availability does not establish GPU residency or successful inference.</p>'+
+  (providerBusy?'<p role="status">Detecting providers…</p>':"")+(providerError?'<p role="alert" class="notice error">'+esc(providerError)+'</p>':"")+
+  '<p>'+rows.length+' distinct responding model endpoint(s) · '+unknown.length+' with unclassified capability</p>'+
+  (!rows.length&&!providerBusy?'<p class="muted">No models reported by a responding provider. Start your existing inference server, or locate existing local weights below.</p>':"")+
+  (unknown.length?'<details open><summary>Detected models — capability not yet established ('+unknown.length+')</summary>'+unknown.map(({e,model})=>'<p class="muted">'+esc(e.name)+' · '+esc(e.endpoint)+'</p>'+providerModelCard(e,model)).join("")+'</details>':"")+
+  (offline.length?'<details><summary>Registered but not currently reported ('+offline.length+')</summary>'+offline.map(m=>modelRow(m)).join("")+'</details>':"")+'</section>';
+}
 function pipelineSection(role:Role,title:string,description:string,recipes:Recipe[]){
   const installed=recipes.filter(localRecipe);
-  const registered=(data?.models||[]).filter(m=>m.role===role&&m.file?.present&&m.source!=="server"&&!installed.some(r=>r.files.some(f=>f.path===m.path)));
+  const registered=(data?.models||[]).filter(m=>modelRoles(m).includes(role)&&m.file?.present&&m.source!=="server"&&!installed.some(r=>r.files.some(f=>f.path===m.path)));
   const setup=recipes.filter(r=>!localRecipe(r));
+  const detected=providerEntries().filter(({e,model})=>detectedRoles(e,model).includes(role));
   const counts=installed.length+registered.length;
-  return '<section class="pipeline-category"><div class="pipeline-category-heading"><div><h3>'+esc(title)+'</h3><p class="muted">'+esc(description)+'</p></div><small>'+counts+' local '+(counts===1?"entry":"entries")+'</small></div>'+
+  return '<section class="pipeline-category"><div class="pipeline-category-heading"><div><h3>'+esc(title)+'</h3><p class="muted">'+esc(description)+'</p></div><small>'+counts+' local '+(counts===1?"entry":"entries")+(detected.length?' · '+detected.length+' provider model(s)':'')+'</small></div>'+
     '<h4>Local models</h4>'+
     (installed.length?'<div class="hub-catalogue pipeline-recipes">'+installed.map(recipeCard).join("")+'</div>':'')+
-    (registered.length?'<section class="panel">'+registered.map(modelRow).join("")+'</section>':'')+
+    (registered.length?'<section class="panel">'+registered.map(m=>modelRow(m,role)).join("")+'</section>':'')+
     (!counts?'<p class="muted">No local model weights detected in this category.</p>':'')+
     (setup.length?'<details class="pipeline-setup" '+(openedSetup.has(role)?"open":"")+' data-pipeline-setup="'+esc(role)+'"><summary>Configure existing weights / recipes ('+setup.length+')</summary><p class="muted">These are expected recipe configurations, not installed models. Runtime-managed cache completeness is not checked.</p><div class="hub-catalogue pipeline-recipes">'+setup.map(recipeCard).join("")+'</div></details>':'')+
+    (providerRoles.some(([r])=>r===role)?'<h4>Detected provider models</h4>'+(detected.length?detected.map(({e,model})=>'<section class="panel"><p class="muted">'+esc(e.name)+' · '+esc(e.endpoint)+'</p>'+providerModelCard(e,model,role)+'</section>').join(""):'<p class="muted">No provider model classified in this category. Check unclassified models or detect capabilities above.</p>'):"")+
     categoryDiscovery(role)+'</section>';
 }
 function overview(){
@@ -210,12 +294,13 @@ function overview(){
   const other=catalogue.filter(r=>!pipelineCategories.some(c=>c.role===r.role));
   const filters=[{role:"all",title:"All types"},...groups.map(c=>({role:c.role,title:c.title}))];
   const active=filters.some(f=>f.role===pipelineFilter)?pipelineFilter:"all";
-  return '<h2>Pipeline models by capability</h2><p class="muted">Local models are shown only when weights are detected. Discover available Hugging Face candidates by category, screened against this machine’s hardware. Provider-managed language models remain in Provider models.</p>'+
+  return '<h2>Pipeline models by capability</h2><p class="muted">Inspect local weight files and provider-managed models by capability. Discover Hugging Face candidates screened against this machine’s hardware. Provider metadata, manual declarations and inference tests are distinct.</p>'+
     (data?.catalogue_warning?'<p class="notice" role="status">'+esc(data.catalogue_warning)+'</p>':"")+
     '<div class="pipeline-filters" role="group" aria-label="Filter pipeline model types">'+filters.map(f=>'<button type="button" data-hub="pipeline-filter" data-type="'+esc(f.role)+'" aria-pressed="'+String(f.role===active)+'">'+esc(f.title)+'</button>').join("")+'</div>'+
+    (active==="all"||providerRoles.some(([r])=>r===active)?providerDiscoveryPanel()+modelDirectories()+localWeightsPanel():"")+
     groups.filter(c=>active==="all"||active===c.role).map(c=>pipelineSection(c.role,c.title,c.description,c.recipes)).join("")+
     (other.length&&active==="all"?'<section class="pipeline-category"><h3>Other / unclassified recipes</h3>'+other.filter(localRecipe).map(recipeCard).join("")+'<details><summary>Configure other recipes</summary>'+other.filter(r=>!localRecipe(r)).map(recipeCard).join("")+'</details></section>':"")+
-    ((data?.models||[]).some(m=>m.file?.present&&!m.role)?'<p class="muted">Some local downloads have no declared category. <button data-hub="tab" data-tab="library">Classify in My models</button></p>':'');
+    ((data?.models||[]).some(m=>m.file?.present&&!modelRoles(m).length)?'<p class="muted">Some local downloads have no declared category. <button data-hub="tab" data-tab="library">Classify in My models</button></p>':'');
 }
 function effectiveDownloadDirectory(){return data?.download_directory||data?.default_download_directory||"AI3D workspace / models";}
 function downloadLocation(){
@@ -235,26 +320,67 @@ function browse(){
     (file?'<div class="hub-confirm"><p><strong>'+size(file.bytes)+'</strong> · exact revision</p>'+(candidateContext&&candidateContext.candidate.filename===file.name?'<p class="muted">Download as a '+esc(roleName(candidateContext.role))+' candidate; category is a declaration, not compatibility validation.</p>':'')+'<p class="path">Destination: '+esc(effectiveDownloadDirectory())+'</p><div class="actions"><button type="button" data-hub="browse-cache"'+disabled()+'>Choose custom location…</button><button type="button" data-hub="reset-cache"'+disabled()+'>Use AI3D default</button></div><label><input type="checkbox" id="hub-confirm"> I reviewed the license and want to download this file.</label><button class="primary" data-hub="download"'+disabled()+'>'+(candidateContext&&candidateContext.candidate.filename===file.name?"Install model":"Download selected file")+'</button></div>':'')+'</section>':'');
 }
 function library(){
-  return '<h2>Registered models</h2><section class="panel">'+(data?.models.length?data.models.map(modelRow).join(""):'<p>No models registered yet. Download a file or register an existing local model or inference server.</p>')+'</section>'+
-    '<section class="panel"><h2>Register existing model</h2><form data-hub-form="register" class="hub-form"><label>Source<select id="hub-source" name="source"><option value="server"'+(registerSource==="server"?' selected':'')+'>OpenAI-compatible server</option><option value="local"'+(registerSource==="local"?' selected':'')+'>Local model weights</option></select></label><label>Display name<input name="name" required placeholder="My local model"></label>'+
+  return '<h2>Registered models</h2><section class="panel">'+(data?.models.length?data.models.map(m=>modelRow(m)).join(""):'<p>No models registered yet. Download a file or register an existing local model or inference server.</p>')+'</section>'+
+    '<section class="panel"><h2>Register existing model</h2><form data-hub-form="register" class="hub-form"><label>Source<select id="hub-source" name="source"><option value="server"'+(registerSource==="server"?' selected':'')+'>OpenAI-compatible server</option><option value="local"'+(registerSource==="local"?' selected':'')+'>Local model weights</option></select></label><label>Display name<input name="name" required placeholder="My local model" value="'+esc(registerSource==="local"?localRegistrationPath.split(/[\\/]/).pop()?.slice(0,160)||"":"")+'"></label>'+
     '<label>Capability<select name="role">'+roleOptions()+'</select></label>'+
-    (registerSource==="server"?'<label>API base URL<input name="endpoint" required placeholder="http://127.0.0.1:8080/v1"></label><label>Model ID<input name="model" required placeholder="Server model identifier"></label>':'<label>Absolute weight path<input name="path" required placeholder="/home/user/models/model.gguf"></label><label>Backend<input name="backend" placeholder="llama.cpp"></label><label>Vision projector (optional)<input name="projector" placeholder="/home/user/models/mmproj.gguf"></label>')+
-    '<p class="muted">Capability is user-declared. Credentials, connections and inference testing are not part of this milestone.</p><button class="primary"'+disabled()+'>Register model</button></form></section>';
+    (registerSource==="server"?'<label>API base URL<input name="endpoint" required placeholder="http://127.0.0.1:8080/v1"></label><label>Model ID<input name="model" required placeholder="Server model identifier"></label>':'<label>Absolute weight path<input name="path" required placeholder="/home/user/models/model.gguf" value="'+esc(localRegistrationPath)+'"></label><label>Backend<input name="backend" placeholder="llama.cpp"></label><label>Vision projector (optional)<input name="projector" placeholder="/home/user/models/mmproj.gguf"></label>')+
+    '<p class="muted">Capability is user-declared. Registering does not load the model.</p><label><input type="checkbox" name="make_default"'+disabled()+'> Use as default for selected role</label><button class="primary"'+disabled()+'>Register model</button></form></section>';
 }
 function assignments(){
-  return '<h2>Default model assignments</h2><p class="muted">Choose a registered model for each role. These preferences are saved locally; pipeline execution is not connected yet.</p><section class="panel">'+roles.map(([r,l])=>'<form class="hub-row hub-inline" data-hub-form="assign"><strong>'+l+'</strong><input type="hidden" name="role" value="'+r+'"><select name="id" aria-label="'+l+'"><option value="">Unassigned</option>'+ (data?.models||[]).filter(m=>m.role===r).map(m=>'<option value="'+esc(m.id)+'"'+(data?.assignments[r]===m.id?' selected':'')+'>'+esc(m.name)+'</option>').join("")+'</select><button'+disabled()+'>Save</button></form>').join("")+'</section>';
+  return '<h2>Default model assignments</h2><p class="muted">Choose a registered model or configured pipeline recipe for each role. Missing or unverified recipe files must be configured before selection. Reasoning / LLM is the primary assistant. Defaults do not start inference.</p><section class="panel">'+roles.map(([r,l])=>{
+    const selected=data?.assignments[r];
+    const models=(data?.models||[]).filter(m=>modelRoles(m).includes(r));
+    const recipes=(data?.catalogue||[]).filter(m=>m.role===r);
+    const unknown=selected&&!models.some(m=>m.id===selected)&&!recipes.some(m=>recipeId(m)===selected);
+    return '<form class="hub-row hub-inline" data-hub-form="assign"><strong>'+esc(l)+'</strong><input type="hidden" name="role" value="'+r+'"><select name="id" aria-label="'+esc(l)+'"><option value="">Unassigned</option>'+
+      (unknown?'<option selected disabled value="'+esc(selected)+'">Saved selection unavailable</option>':'')+
+      models.map(m=>'<option value="'+esc(m.id)+'"'+(selected===m.id?' selected':'')+(m.file?.present===false&&selected!==m.id?' disabled':'')+'>'+esc(m.name)+(m.file?.present===false?' · File missing':'')+'</option>').join("")+
+      recipes.map(m=>'<option value="'+esc(recipeId(m))+'"'+(selected===recipeId(m)?' selected':'')+(!recipeSelectable(m)&&selected!==recipeId(m)?' disabled':'')+'>'+esc(m.name)+(recipeSelectable(m)?' · Configured recipe':' · Files missing / unverified')+'</option>').join("")+
+      '</select><button'+disabled()+'>Save</button></form>';
+  }).join("")+'</section>';
 }
 export function renderModelHub(){
   return '<h1>Model Hub</h1><p class="lead">Discover, manage and assign AI models. Local-first, powered by Hugging Face.</p>'+
-    '<div class="hub-tabs">'+([["providers","Provider models"],["overview","Pipeline models"],["browse","Discover"],["library","My models"],["assignments","Assignments"]] as [Tab,string][]).map(([t,l])=>'<button data-hub="tab" data-tab="'+t+'" class="'+(tab===t?'active':'')+'">'+l+'</button>').join("")+'<button data-hub="refresh"'+disabled()+'>Refresh</button></div>'+
+    '<div class="hub-tabs">'+([["providers","Provider models"],["overview","Pipeline models"],["browse","Discover"],["library","My models"],["assignments","Default models"]] as [Tab,string][]).map(([t,l])=>'<button data-hub="tab" data-tab="'+t+'" class="'+(tab===t?'active':'')+'">'+l+'</button>').join("")+'<button data-hub="refresh"'+disabled()+'>Refresh</button></div>'+
     (busy?'<div class="notice" role="status">'+esc(busy)+'</div>':'')+(error?'<div class="notice error" role="alert">'+esc(error)+'</div>':'')+(notice?'<div class="notice">'+esc(notice)+'</div>':'')+
     (data&&!data.hub_available?'<div class="notice">Hugging Face support is not installed in the selected Python environment. See apps/studio/README.md for setup. Local discovery and registration still work.</div>':'')+
-    (tab==="providers"?providerModels():!data?'<p class="muted">Model inventory not loaded.</p>':tab==="overview"?overview():tab==="browse"?browse():tab==="library"?library():assignments());
+    (tab==="providers"?providerModels():!data?'<p class="muted">Model inventory not loaded.</p>':tab==="overview"?overview():tab==="browse"?browse():tab==="library"?library():defaultSummary()+assignments());
 }
 async function inspectRepo(repo:string){candidateContext=null;tab="browse";current=null;selectedFile="";current=await request<Repository>({action:"inspect",repo});}
 export async function handleHubClick(target:HTMLElement,redraw:()=>void){
   const action=target.dataset.hub;
   if(action==="tab"){tab=target.dataset.tab as Tab;redraw();if(tab==="providers"&&!providers)void refreshProviders(redraw);return;}
+  if(action==="set-recipe-default"){
+    const r=data?.catalogue.find(r=>r.id===target.dataset.id);
+    if(!r||!recipeSelectable(r)||busy)return;
+    await operation("Saving pipeline default…",async()=>{await request({action:"assign",role:r.role,id:recipeId(r)});await refresh();notice=r.name+" is now the default for "+roleName(r.role)+".";},redraw);
+    return;
+  }
+  if(action==="set-default"){
+    const m=data?.models.find(m=>m.id===target.dataset.id);
+    const role=target.dataset.type as Role;
+    if(!m||!modelRoles(m).includes(role)||m.file?.present===false||busy)return;
+    await operation("Saving default model…",async()=>{await request({action:"assign",role,id:m.id});await refresh();notice=m.name+" is now the default for "+roleName(role)+".";},redraw);
+    return;
+  }
+  if(action==="add-scan-directory"||action==="remove-scan-directory"){
+    await operation("Updating model scan directories…",async()=>{
+      const path=action==="add-scan-directory"?await invoke<string|null>("browse_model_cache"):target.dataset.path;
+      if(!path)return;
+      await request({action:action==="add-scan-directory"?"add_scan_directory":"remove_scan_directory",path});
+      localScan=null;await refresh();notice="Model folders updated. Scan and classify local models to refresh discovery.";
+    },redraw);return;
+  }
+  if(action==="scan-local-gguf"){
+    await operation("Scanning local GGUF weights…",async()=>{localScan=await request<LocalScan>({action:"scan_local_gguf",register_detected:true});await refresh();notice=(localScan.registered||0)+" models classified and registered. No defaults changed.";},redraw);return;
+  }
+  if(action==="locate-local-gguf"){
+    await operation("Locating existing GGUF file…",async()=>{
+      const path=await invoke<string|null>("browse_model_weight",{suffix:".gguf"});
+      if(!path)return;
+      registerSource="local";localRegistrationPath=path;tab="library";notice="Review the model name, capability and optional projector before registering.";
+    },redraw);return;
+  }
   if(action==="pipeline-filter"){pipelineFilter=target.dataset.type||"all";redraw();return;}
   if(action==="pipeline-show-excluded"){const role=target.dataset.type as Role;if(showExcluded.has(role))showExcluded.delete(role);else showExcluded.add(role);redraw();return;}
   if(action==="pipeline-discover"){
@@ -286,13 +412,15 @@ export async function handleHubClick(target:HTMLElement,redraw:()=>void){
     const jobs=action==="detect-capability"?(engine?[{engine,model}]:[]):(providers?.engines||[]).filter(e=>e.status==="API responding").flatMap(e=>e.models.map(model=>({engine:e,model})));
     if(!jobs.length){error="Detect a responding provider first.";redraw();return;}
     await operation("Inspecting model metadata…",async()=>{
-      let failed=0;
+      let failed=0,classified=0;
       for(const [i,job] of jobs.entries()){
         busy="Detecting capabilities "+(i+1)+"/"+jobs.length+" · "+job.model;redraw();
         await detectCapability(job.engine,job.model);
-        if(detectionErrors.has(providerKey(job.engine,job.model)))failed++;
+        if(detectionErrors.has(providerKey(job.engine,job.model))){failed++;continue;}
+        const detected=(observation(job.engine,job.model)?.roles||[]).filter(r=>providerRoles.some(([p])=>p===r));
+        if(detected.length){await request({action:"register",source:"server",name:job.model.slice(0,160),model:job.model,endpoint:job.engine.endpoint,role:detected[0],roles:detected});classified++;}
       }
-      notice="Metadata detection finished: "+(jobs.length-failed)+" responses, "+failed+" errors. No inference was requested.";
+      await refresh();notice="Metadata detection finished: "+(jobs.length-failed)+" responses, "+classified+" classified, "+failed+" errors. No defaults changed or inference requested.";
     },redraw);
     return;
   }
@@ -359,19 +487,29 @@ export async function handleHubForm(form:HTMLFormElement,redraw:()=>void){
   const action=form.dataset.hubForm;
   if(!action||busy)return;
   const fields=Object.fromEntries(new FormData(form));
+  if(action==="declare"&&!window.confirm("Add this capability as a manual declaration? It is not an inference test."))return;
+  if(action==="register-local-weight"){
+    const path=String(fields.path||""),role=String(fields.role||""),candidate=localScan?.candidates.find(m=>m.path===path&&m.kind==="unclassified");
+    if(!candidate||!providerRoles.some(([r])=>r===role)){error="Rescan and choose a local weight candidate.";redraw();return;}
+    if(!window.confirm("Register "+candidate.name+" as "+roleName(role as Role)+"? This is a manual declaration, not verified model capability."))return;
+    await operation("Registering existing weights…",async()=>{
+      await request({action:"register",source:"local",name:candidate.name.slice(0,160),path,role,backend:"Unspecified",make_default:fields.make_default==="on"});
+      await refresh();notice=fields.make_default==="on"?"Local weight registered and selected as default. Engine management is not yet connected.":"Local weight registered. Configure an inference provider before using it.";
+    },redraw);return;
+  }
   if(action==="register-provider"){
     const engine=providers?.engines.find(e=>e.id===fields.provider&&e.status==="API responding");
     const model=String(fields.model||""),role=String(fields.role||"");
     if(!engine||!engine.models.includes(model)||!["reasoning","vision","embedding"].includes(role)){error="Refresh provider discovery and select a reported model.";redraw();return;}
     if(!observation(engine,model)?.roles.includes(role)&&!window.confirm("This role is not advertised in the detected metadata. Register it as a manual declaration?"))return;
     await operation("Registering provider model…",async()=>{
-      await request({action:"register",source:"server",name:model.slice(0,160),model,endpoint:engine.endpoint,role});
-      await refresh();notice="Provider model registered. Choose it in Assignments.";
+      await request({action:"register",source:"server",name:model.slice(0,160),model,endpoint:engine.endpoint,role,roles:(observation(engine,model)?.roles||[]).filter(r=>providerRoles.some(([p])=>p===r)),make_default:fields.make_default==="on"});
+      await refresh();notice=fields.make_default==="on"?"Provider model registered and selected as default.":"Provider model registered with all reported capabilities. Choose defaults in Default models.";
     },redraw);
   }
   else if(action==="search"){term=String(fields.query||"");await operation("Searching Hugging Face…",async()=>{results=await request<Result[]>({action:"search",query:term});if(!results.length)notice="No matching models.";},redraw);}
   else if(action==="inspect")await operation("Inspecting repository…",()=>inspectRepo(String(fields.repo||"")),redraw);
   else await operation("Saving local model registry…",async()=>{
-    await request({action,...fields});await refresh();notice=action==="set_component_location"?"Model location saved and inventory refreshed.":"Model registry saved.";
+    await request(action==="register"?{action,...fields,make_default:fields.make_default==="on"}:{action,...fields});await refresh();notice=action==="set_component_location"?"Model location saved and inventory refreshed.":"Model registry saved.";
   },redraw);
 }

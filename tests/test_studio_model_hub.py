@@ -7,6 +7,207 @@ from unittest.mock import patch
 from ai3d import studio_model_hub as hub
 
 class ModelHubTests(unittest.TestCase):
+    def test_cross_platform_cache_roots_and_custom_directories(self):
+        import os
+        import struct
+        def model(path):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            key, val = b"general.architecture", b"qwen3"
+            path.write_bytes(b"GGUF" + struct.pack("<IQQQ",3,1,1,len(key)) + key
+                             + struct.pack("<IQ",8,len(val)) + val)
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp).resolve()
+            root=base/"workspace"
+            root.mkdir()
+            home=base/"home"
+            home.mkdir()
+            extra=base/"Other drive models"
+            model(extra/"extra.gguf")
+            cache=base/"hf custom"/"hub"
+            model(cache/"models--owner--model"/"snapshots"/"revision"/"hf.gguf")
+            model(home/".lmstudio"/"models"/"vendor"/"lm.gguf")
+            with patch.object(Path,"home",return_value=home), patch.dict(os.environ,
+                    {"HF_HOME":str(cache.parent),"OLLAMA_MODELS":str(base/"empty-ollama")},clear=True), patch.object(hub,"catalogue",return_value=[]):
+                hub.dispatch(root,{"action":"add_scan_directory","path":str(extra)})
+                hub.dispatch(root,{"action":"add_scan_directory","path":str(extra)})
+                self.assertEqual(hub.inventory(root)["scan_directories"],[str(extra)])
+                result=hub.dispatch(root,{"action":"scan_local_gguf","register_detected":True})
+                self.assertEqual(result["registered"],3)
+                self.assertEqual({m["name"] for m in hub.inventory(root)["models"]},{"extra.gguf","hf.gguf","lm.gguf"})
+                hub.dispatch(root,{"action":"remove_scan_directory","path":str(extra)})
+                self.assertEqual(hub.inventory(root)["scan_directories"],[])
+                self.assertEqual(len(hub.inventory(root)["models"]),3)
+                self.assertTrue((extra/"extra.gguf").exists())
+                with self.assertRaises(ValueError):
+                    hub.dispatch(root,{"action":"add_scan_directory","path":str(home)})
+                with self.assertRaises(ValueError):
+                    hub.dispatch(root,{"action":"add_scan_directory","path":base.anchor})
+
+    def test_hf_snapshot_alias_keeps_filename_and_blocks_external_link(self):
+        import os
+        import struct
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            cache=root/"cache"
+            repo=cache/"models--org--model"
+            blob=repo/"blobs"/"hash"
+            blob.parent.mkdir(parents=True)
+            key,val=b"general.architecture",b"qwen3"
+            blob.write_bytes(b"GGUF"+struct.pack("<IQQQ",3,1,1,len(key))+key+struct.pack("<IQ",8,len(val))+val)
+            snap=repo/"snapshots"/"revision"
+            snap.mkdir(parents=True)
+            alias=snap/"model.gguf"
+            outside=root/"outside.gguf"
+            outside.write_bytes(blob.read_bytes())
+            try:
+                alias.symlink_to(blob)
+                (snap/"outside.gguf").symlink_to(outside)
+            except (OSError,NotImplementedError):
+                self.skipTest("Symbolic links unavailable on this host")
+            with patch.object(Path,"home",return_value=root/"fake-home"),patch.dict(os.environ,
+                    {"HF_HUB_CACHE":str(cache)},clear=True),patch.object(hub,"catalogue",return_value=[]):
+                result=hub.dispatch(root,{"action":"scan_local_gguf","register_detected":True})
+                self.assertEqual(result["registered"],1)
+                model=hub.inventory(root)["models"][0]
+                self.assertEqual(model["path"],str(alias))
+                self.assertEqual(model["roles"],["reasoning"])
+                self.assertEqual(hub.dispatch(root,{"action":"scan_local_gguf","register_detected":True})["registered"],0)
+
+    def test_offline_ollama_manifest_inventory_checks_blob_sizes(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            store=Path(tmp).resolve()
+            manifest=store/"manifests"/"registry.ollama.ai"/"library"/"qwen"/"latest"
+            manifest.parent.mkdir(parents=True)
+            blobs=store/"blobs"
+            blobs.mkdir()
+            digest="sha256:"+"a"*64
+            blob=blobs/digest.replace(":","-")
+            blob.write_bytes(b"test")
+            layer={"digest":digest,"size":4}
+            manifest.write_text(json.dumps({"config":layer,"layers":[layer]}),encoding="utf-8")
+            with patch.dict(os.environ,{"OLLAMA_MODELS":str(store)},clear=True):
+                rows,warnings=hub.ollama_manifest_inventory()
+                self.assertFalse(warnings)
+                self.assertEqual(rows[0]["name"],"registry.ollama.ai/library/qwen:latest")
+                self.assertTrue(rows[0]["files_present"])
+                blob.unlink()
+                self.assertFalse(hub.ollama_manifest_inventory()[0][0]["files_present"])
+
+
+    def test_gguf_metadata_classification_and_multirole_defaults(self):
+        import struct
+        def gguf(path, architecture, pooling=None, endian="<"):
+            def string(s):
+                b=s.encode()
+                return struct.pack(endian+"Q",len(b))+b
+            fields=[string("general.architecture")+struct.pack(endian+"I",8)+string(architecture)]
+            if pooling is not None:
+                fields.append(string(architecture+".pooling_type")+struct.pack(endian+"II",4,pooling))
+            path.write_bytes(b"GGUF"+struct.pack(endian+"IQQ",3,1,len(fields))+b"".join(fields))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            models=root/"models"
+            models.mkdir()
+            gguf(models/"arbitrary.gguf","qwen3")
+            gguf(models/"multimodal.gguf","qwen3vl",endian=">")
+            gguf(models/"embedding.gguf","qwen3",3)
+            gguf(models/"rerank.gguf","qwen3",4)
+            gguf(models/"unknown.gguf","unknown")
+            gguf(models/"auxiliary.gguf","clip")
+            (models/"broken.gguf").write_bytes(b"GGUF"+struct.pack("<IQQ",3,1,1))
+            with patch.object(Path,"home",return_value=root/"fake-home"), patch.object(hub,"catalogue",return_value=[]):
+                result=hub.dispatch(root,{"action":"scan_local_gguf","register_detected":True})
+                self.assertEqual(result["registered"],3)
+                inv=hub.inventory(root)
+                self.assertEqual(inv["assignments"],{})
+                by_name={m["name"]:m for m in inv["models"]}
+                self.assertEqual(by_name["arbitrary.gguf"]["roles"],["reasoning"])
+                self.assertEqual(by_name["embedding.gguf"]["roles"],["embedding"])
+                m=by_name["multimodal.gguf"]
+                self.assertEqual(m["roles"],["reasoning","vision"])
+                self.assertTrue(m["classification"]["requires_projector"])
+                hub.assign(root,{"role":"reasoning","id":m["id"]})
+                hub.assign(root,{"role":"vision","id":m["id"]})
+                self.assertEqual(hub.inventory(root)["assignments"],{"reasoning":m["id"],"vision":m["id"]})
+                self.assertEqual(hub.dispatch(root,{"action":"scan_local_gguf","register_detected":True})["registered"],0)
+                self.assertEqual(len(hub.inventory(root)["models"]),3)
+
+    def test_provider_multirole_registration_preserves_identity_and_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            req=dict(source="server",name="Multimodal",model="model",endpoint="http://127.0.0.1:8080")
+            a=hub.register(root,dict(req,role="reasoning",make_default=True))
+            b=hub.register(root,dict(req,role="vision",roles=["reasoning","vision"],make_default=True))
+            self.assertEqual(a["id"],b["id"])
+            self.assertEqual(len(hub.inventory(root)["models"]),1)
+            self.assertEqual(set(b["roles"]),{"reasoning","vision"})
+            self.assertEqual(hub.inventory(root)["assignments"],{"reasoning":a["id"],"vision":a["id"]})
+
+
+    def test_pipeline_recipe_defaults_share_role_assignments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recipes = [
+                {"id":"mini","role":"geometry","files":[{"present":True}]},
+                {"id":"mv","role":"geometry","files":[{"present":True}]},
+                {"id":"image","role":"image","files":[{"present":True},{"present":True}]},
+                {"id":"incomplete","role":"image_edit","files":[{"present":True},{"present":False}]},
+                {"id":"paint","role":"texture","files":[]},
+            ]
+            with patch.object(hub, "catalogue", return_value=recipes):
+                hub.assign(root, dict(role="geometry", id="recipe:mini"))
+                hub.assign(root, dict(role="image", id="recipe:image"))
+                hub.assign(root, dict(role="geometry", id="recipe:mv"))
+                self.assertEqual(hub.inventory(root)["assignments"],
+                                 {"geometry":"recipe:mv", "image":"recipe:image"})
+                for role, ident in (("image_edit","recipe:incomplete"), ("texture","recipe:paint"),
+                                    ("geometry","recipe:image"), ("geometry","recipe:unknown")):
+                    with self.assertRaises(ValueError):
+                        hub.assign(root, dict(role=role, id=ident))
+                hub.assign(root, dict(role="geometry", id=""))
+                self.assertEqual(hub.inventory(root)["assignments"], {"image":"recipe:image"})
+
+
+    def test_register_as_default_is_persistent_and_role_specific(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            weights = root / "model.gguf"
+            weights.write_bytes(b"GGUF")
+            llm = hub.register(root, dict(source="local", name="Planner", role="reasoning",
+                                         path=str(weights), make_default=True))
+            req = dict(source="server", name="Vision", role="vision",
+                       endpoint="http://127.0.0.1:8080/v1", model="vision-model")
+            vlm = hub.register(root, req)
+            self.assertEqual(hub.inventory(root)["assignments"], {"reasoning":llm["id"]})
+            self.assertEqual(hub.register(root, dict(req, make_default=True))["id"], vlm["id"])
+            self.assertEqual(hub.inventory(root)["assignments"], {"reasoning":llm["id"], "vision":vlm["id"]})
+            self.assertEqual(len(hub.read_registry(root)["models"]), 2)
+            with self.assertRaises(ValueError):
+                hub.register(root, dict(req, make_default="false"))
+            hub.assign(root, dict(role="reasoning", id=""))
+            self.assertEqual(hub.inventory(root)["assignments"], {"vision":vlm["id"]})
+
+    def test_local_gguf_scan_excludes_registered_and_pipeline_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            models = root / "models"
+            models.mkdir()
+            for name in ("qwen.gguf", "mmproj.gguf", "split-00001-of-00002.gguf",
+                         "registered.gguf", "pipeline.gguf", "qwen-image-edit.gguf"):
+                (models / name).write_bytes(b"GGUF" + (3).to_bytes(4,"little") + (1).to_bytes(8,"little") + (0).to_bytes(8,"little"))
+            (models / "ggml-vocab-llama.gguf").write_bytes(b"GGUF" + (3).to_bytes(4,"little") + bytes(16))
+            (models / "invalid.gguf").write_bytes(b"not a gguf")
+            hub.register(root, dict(source="local", name="Registered", role="reasoning",
+                                    path=str(models / "registered.gguf")))
+            with patch.object(Path, "home", return_value=root / "fake-home"), patch.object(
+                    hub, "catalogue", return_value=[{"files":[{"path":str(models / "pipeline.gguf")}]}]):
+                result = hub.dispatch(root, {"action":"scan_local_gguf"})
+            self.assertEqual({c["name"]:c["kind"] for c in result["candidates"]},
+                             {"qwen.gguf":"unclassified", "mmproj.gguf":"companion",
+                              "split-00001-of-00002.gguf":"shard", "qwen-image-edit.gguf":"possible_diffusion"})
+            self.assertEqual(len(hub.read_registry(root)["models"]), 1)
+
     def test_provider_registration_deduplicates_without_local_weights(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
