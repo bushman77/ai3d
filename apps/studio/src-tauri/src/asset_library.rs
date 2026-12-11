@@ -1,0 +1,170 @@
+//! Local asset kits. Import data only; never execute archive contents.
+use serde::{Deserialize,Serialize};
+use sha2::{Digest,Sha256};
+use std::{collections::HashSet,fs,io::{self,Read,Seek,SeekFrom,Write},path::{Path,PathBuf},sync::Mutex};
+use tauri::{Manager,AppHandle};
+use tauri_plugin_dialog::DialogExt;
+use super::{checked_root,display_path,load_settings};
+const MAX_BYTES:u64=2*1024*1024*1024;
+const MAX_ENTRIES:usize=20_000;
+static LOCK:Mutex<()>=Mutex::new(());
+#[derive(Clone,Serialize,Deserialize)]
+pub struct AssetKit{
+    id:String,name:String,source_archive:String,sha256:String,files:usize,bytes:u64,
+    models:Vec<String>,license_files:Vec<String>
+}
+fn regular_dir(path:&Path)->Result<(),String>{
+    match fs::create_dir(path){Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::AlreadyExists=>(),Err(e)=>return Err(e.to_string())}
+    let m=fs::symlink_metadata(path).map_err(|e|e.to_string())?;
+    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return Err("Asset library cannot be a reparse point.".into());}}
+    if !m.is_dir()||m.file_type().is_symlink(){return Err("Asset library must be a real directory.".into());}
+    Ok(())
+}
+fn library(root:&Path)->Result<PathBuf,String>{
+    let assets=root.join("assets");regular_dir(&assets)?;
+    let kits=assets.join("kits");regular_dir(&kits)?;Ok(kits)
+}
+fn safe_name(name:&str)->Result<PathBuf,String>{
+    let name=name.trim_end_matches('/');
+    if name.is_empty()||name.len()>1024||name.contains('\\'){return Err("Unsafe archive path.".into());}
+    let mut out=PathBuf::new();
+    for part in name.split('/'){
+        let stem=part.split('.').next().unwrap_or("").to_ascii_uppercase();
+        let reserved=matches!(stem.as_str(),"CON"|"PRN"|"AUX"|"NUL"|"CONIN$"|"CONOUT$")
+            ||(stem.len()==4&&(stem.starts_with("COM")||stem.starts_with("LPT"))&&stem.as_bytes()[3].is_ascii_digit());
+        if part.is_empty()||part=="."||part==".."||part.len()>240||part.ends_with(['.',' '])||reserved
+            ||part.chars().any(|c|c.is_control()||matches!(c,':'|'*'|'?'|'"'|'<'|'>'|'|')){
+            return Err(format!("Unsafe archive entry: {name}"));
+        }
+        out.push(part);
+    }
+    Ok(out)
+}
+fn model(path:&str)->bool{
+    matches!(Path::new(path).extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase().as_str(),
+        "glb"|"gltf"|"fbx"|"obj"|"blend"|"dae"|"stl"|"ply"|"usd"|"usdz"|"usda"|"usdc")
+}
+fn license(path:&str)->bool{
+    let name=path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+    ["license","licence","copying","copyright","attribution","readme","credits"].iter().any(|p|name.starts_with(p))
+}
+fn read_manifest(path:&Path)->Result<AssetKit,String>{
+    let m=fs::symlink_metadata(path).map_err(|e|e.to_string())?;
+    if !m.is_file()||m.file_type().is_symlink()||m.len()>32*1024*1024{return Err("Invalid asset kit manifest.".into());}
+    serde_json::from_reader(fs::File::open(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())
+}
+fn import(root:&Path,source:&Path)->Result<AssetKit,String>{
+    let dest=library(root)?;
+    let source_archive=source.file_name().and_then(|s|s.to_str()).ok_or("Archive name is not valid UTF-8.")?.to_owned();
+    if !source_archive.to_ascii_lowercase().ends_with(".zip"){return Err("Select a ZIP archive.".into());}
+    let mut input=fs::File::open(source).map_err(|e|e.to_string())?;
+    let meta=input.metadata().map_err(|e|e.to_string())?;
+    if !meta.is_file()||meta.len()>MAX_BYTES{return Err("ZIP must be a regular file no larger than 2 GiB.".into());}
+    let mut hasher=Sha256::new();let mut buffer=[0u8;64*1024];let mut hashed=0u64;
+    loop{let n=input.read(&mut buffer).map_err(|e|e.to_string())?;if n==0{break;}hashed+=n as u64;if hashed>MAX_BYTES{return Err("ZIP exceeds size limit.".into());}hasher.update(&buffer[..n]);}
+    let sha256=format!("{:x}",hasher.finalize());
+    input.seek(SeekFrom::Start(0)).map_err(|e|e.to_string())?;
+    let name=source_archive[..source_archive.len()-4].to_owned();
+    let slug:String=name.chars().map(|c|if c.is_ascii_alphanumeric(){c.to_ascii_lowercase()}else{'-'}).take(80).collect();
+    let id=format!("{}-{}",slug.trim_matches('-'),&sha256[..12]);
+    let target=dest.join(&id);
+    if fs::symlink_metadata(&target).is_ok(){
+        regular_dir(&target)?;
+        let old=read_manifest(&target.join("kit.json"))?;
+        if old.sha256==sha256{return Ok(old);}
+        return Err("Asset kit destination already exists; left unchanged.".into());
+    }
+    let mut archive=zip::ZipArchive::new(input).map_err(|e|format!("Invalid ZIP: {e}"))?;
+    if archive.len()>MAX_ENTRIES{return Err("ZIP exceeds 20,000 entries.".into());}
+    let staging=tempfile::Builder::new().prefix(".import-").tempdir_in(&dest).map_err(|e|e.to_string())?;
+    let stage=staging.path().join("kit");let content=stage.join("content");
+    fs::create_dir_all(&content).map_err(|e|e.to_string())?;
+    let mut kit=AssetKit{id,name,source_archive,sha256,files:0,bytes:0,models:vec![],license_files:vec![]};
+    let mut seen=HashSet::new();
+    // Keep all data files and relative paths, including .bin/.mtl/textures.
+    for i in 0..archive.len(){
+        let mut entry=archive.by_index(i).map_err(|e|e.to_string())?;
+        let name=entry.name().trim_end_matches('/').to_owned();
+        let rel=safe_name(&name)?;
+        if !seen.insert(name.to_lowercase()){return Err(format!("Duplicate or case-conflicting ZIP entry: {name}"));}
+        if let Some(mode)=entry.unix_mode(){let kind=mode&0o170000;if kind!=0&&kind!=0o100000&&kind!=0o040000{return Err(format!("Non-regular ZIP entry: {name}"));}}
+        let out=content.join(rel);
+        if entry.is_dir(){fs::create_dir_all(out).map_err(|e|e.to_string())?;continue;}
+        let expected=entry.size();
+        if expected>MAX_BYTES.saturating_sub(kit.bytes){return Err("Unpacked ZIP exceeds 2 GiB.".into());}
+        fs::create_dir_all(out.parent().ok_or("Invalid output path")?).map_err(|e|e.to_string())?;
+        let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&out).map_err(|e|format!("{name}: {e}"))?;
+        let n=io::copy(&mut (&mut entry).take(expected+1),&mut file).map_err(|e|format!("{name}: {e}"))?;
+        if n!=expected{return Err(format!("Archive entry size mismatch: {name}"));}
+        kit.bytes+=n;kit.files+=1;
+        if model(&name){kit.models.push(name.clone());}
+        if license(&name){kit.license_files.push(name);}
+    }
+    if kit.models.is_empty(){return Err("No supported 3D model files found in this ZIP.".into());}
+    kit.models.sort();kit.license_files.sort();
+    let mut manifest=fs::File::create(stage.join("kit.json")).map_err(|e|e.to_string())?;
+    serde_json::to_writer_pretty(&mut manifest,&kit).map_err(|e|e.to_string())?;
+    manifest.flush().map_err(|e|e.to_string())?;drop(manifest);
+    fs::rename(&stage,&target).map_err(|e|format!("Could not publish kit: {e}"))?;
+    Ok(kit)
+}
+#[derive(Serialize)]
+pub struct AssetLibrary{path:String,kits:Vec<AssetKit>,warnings:Vec<String>}
+fn catalog(root:&Path)->Result<AssetLibrary,String>{
+    let dir=library(root)?;
+    let mut result=AssetLibrary{path:display_path(&dir),kits:vec![],warnings:vec![]};
+    for item in fs::read_dir(&dir).map_err(|e|e.to_string())?.take(10_000){
+        let item=item.map_err(|e|e.to_string())?;
+        let name=item.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.')||!item.file_type().map_err(|e|e.to_string())?.is_dir(){continue;}
+        match read_manifest(&item.path().join("kit.json")){
+            Ok(kit) if kit.id==name=>result.kits.push(kit),
+            _=>result.warnings.push(format!("Skipped unrecognized kit: {name}"))
+        }
+    }
+    result.kits.sort_by(|a,b|a.name.to_lowercase().cmp(&b.name.to_lowercase()));Ok(result)
+}
+fn root(app:AppHandle,repository:&str)->Result<PathBuf,String>{
+    let root=checked_root(&load_settings(app)?.repository)?;
+    if checked_root(repository)?!=root{return Err("Workspace changed; refresh and retry.".into());}
+    Ok(root)
+}
+#[tauri::command]
+pub async fn list_asset_kits(app:AppHandle,repository:String)->Result<AssetLibrary,String>{
+    tauri::async_runtime::spawn_blocking(move||catalog(&root(app,&repository)?)).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn import_asset_zip(app:AppHandle,repository:String)->Result<Option<AssetKit>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let root_path=root(app.clone(),&repository)?;
+        let mut dialog=app.dialog().file().set_title("Import 3D asset kit ZIP").add_filter("ZIP archives",&["zip"]);
+        if let Ok(downloads)=app.path().download_dir(){dialog=dialog.set_directory(downloads);}
+        let Some(file)=dialog.blocking_pick_file()else{return Ok(None);};
+        let path=file.into_path().map_err(|e|e.to_string())?;
+        let _guard=LOCK.try_lock().map_err(|_|"Another asset kit import is running.")?;
+        if root(app,&repository)?!=root_path{return Err("Workspace changed during selection.".into());}
+        import(&root_path,&path).map(Some)
+    }).await.map_err(|e|e.to_string())?
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    fn archive(path:&Path,entries:&[(&str,&[u8])]){
+        let mut zip=zip::ZipWriter::new(fs::File::create(path).unwrap());
+        for (name,data) in entries{zip.start_file(*name,zip::write::SimpleFileOptions::default()).unwrap();zip.write_all(data).unwrap();}
+        zip.finish().unwrap();
+    }
+    #[test] fn asset_library_import_preserves_kit_and_deduplicates(){
+        let tmp=tempfile::tempdir().unwrap();let zip=tmp.path().join("SciFi[Standard].zip");
+        archive(&zip,&[("glTF/Wall.gltf",b"{}"),("glTF/Wall.bin",b"mesh"),("glTF/Textures/a.png",b"image"),("LICENSE.txt",b"CC0")]);
+        let kit=import(tmp.path(),&zip).unwrap();assert_eq!(kit.files,4);assert_eq!(kit.models,vec!["glTF/Wall.gltf"]);assert_eq!(kit.license_files,vec!["LICENSE.txt"]);
+        assert_eq!(fs::read(tmp.path().join("assets/kits").join(&kit.id).join("content/glTF/Textures/a.png")).unwrap(),b"image");
+        assert_eq!(import(tmp.path(),&zip).unwrap().id,kit.id);assert_eq!(catalog(tmp.path()).unwrap().kits.len(),1);assert!(zip.is_file());
+    }
+    #[test] fn asset_library_rejects_traversal_and_partial_import(){
+        let tmp=tempfile::tempdir().unwrap();let zip=tmp.path().join("bad.zip");
+        archive(&zip,&[("valid.glb",b"model"),("../escape",b"bad")]);
+        assert!(import(tmp.path(),&zip).is_err());assert!(catalog(tmp.path()).unwrap().kits.is_empty());assert!(!tmp.path().join("escape").exists());
+        for path in ["C:/a","/absolute","a/../b","a\\b","a/CON.txt","a/evil:stream"]{assert!(safe_name(path).is_err());}
+    }
+}
