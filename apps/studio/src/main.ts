@@ -458,7 +458,7 @@ app.addEventListener("click",async event=>{
   const target=(event.target as Element).closest<HTMLElement>("button");if(!target)return;
   if(starting)return;
   if(target.dataset.action==="open-world-import"){if(!busy&&page==="Worlds"&&!selected){openWorldImport();render();}return;}
-  if(page==="Worlds"&&worldImportOpen()&&(target.dataset.worldImportAction!==undefined||target.dataset.worldImportGame!==undefined)){await handleWorldImportClick(target,render);return;}
+  if(page==="Worlds"&&worldImportOpen()&&(target.dataset.worldImportAction!==undefined||target.dataset.worldImportGame!==undefined||target.dataset.worldImportFolder!==undefined||target.dataset.worldImportMap!==undefined)){await handleWorldImportClick(target,render,settings.repository);return;}
   if(target.hasAttribute("data-character-menu")){
     const shell=target.closest<HTMLElement>(".character-card-shell");
     const menu=shell?.querySelector<HTMLElement>(".character-card-menu");
