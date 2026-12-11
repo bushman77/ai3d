@@ -117,6 +117,23 @@ function imageRuntimeCard(){
     '<div class="actions"><button data-hub="tab" data-tab="overview">Configure pipeline models</button><button data-hub="refresh-providers"'+(busy||providerBusy?' disabled':'')+'>Detect runtime</button></div>'+
     '<p class="muted">Configure the sd-cli executable or view release candidates in Settings / Dependencies. Image generation testing and runtime execution through Studio are not connected here yet.</p></section>';
 }
+function providerModelCard(e:Provider,model:string,role?:Role){
+  const blocked=Boolean(busy)||providerBusy,buttonDisabled=blocked?" disabled":"";
+      const registered=(data?.models||[]).filter(m=>m.source==="server"&&m.endpoint===e.endpoint&&m.model===model);
+      const observed=observation(e,model), reported=observed?.roles||[];
+      const preferred=role||reported[0]||"reasoning";
+      const choices=providerRoles.map(([r,label])=>'<option value="'+r+'"'+(r===preferred?' selected':'')+'>'+label+(reported.includes(r)?' · reported':' · manual')+'</option>').join("");
+      const attrs=' data-provider="'+esc(e.id)+'" data-model="'+esc(model)+'"';
+      return '<div class="provider-model-card"><strong>'+esc(model)+'</strong><small>'+ (registered.length?esc(registered.map(m=>roleName(m.role)).join(", ")):"Provider-managed · no separate file required")+'</small>'+
+      capabilitySummary(e,model)+
+      (registered.some(m=>m.role&&data?.assignments[m.role]===m.id)?'<small class="found">Assigned as default for '+esc(registered.filter(m=>m.role&&data?.assignments[m.role]===m.id).map(m=>roleName(m.role)).join(", "))+'</small>':"")+
+      '<form class="hub-inline provider-model-actions" data-hub-form="register-provider"><input type="hidden" name="provider" value="'+esc(e.id)+'"><input type="hidden" name="model" value="'+esc(model)+'">'+
+      '<label>Role<select name="role" aria-label="Declare model capability"'+buttonDisabled+'>'+choices+'</select></label>'+
+      '<button type="submit"'+(blocked||!data?" disabled":"")+'>Register model</button>'+
+      '<button type="button" data-hub="detect-capability"'+attrs+buttonDisabled+'>Detect</button>'+
+      '<button type="button" data-hub="test-model"'+attrs+buttonDisabled+'>Test model</button></form></div>';
+
+}
 function providerModels(){
   const engines=(providers?.engines||[]).filter(e=>e.status==="API responding"||e.executable||e.id===providers?.preference.engine);
   const blocked=Boolean(busy)||providerBusy;
@@ -129,18 +146,7 @@ function providerModels(){
     engines.map(e=>'<section class="panel"><div class="hub-row"><div><strong>'+esc(e.name)+(e.id===providers?.preference.engine?' · Default':'')+'</strong><small>'+esc(e.endpoint)+'</small></div><span>'+esc(e.status)+'</span></div>'+
     '<p class="muted">'+esc(e.evidence)+'</p>'+
     (e.models.length?e.models.map(model=>{
-      const registered=(data?.models||[]).filter(m=>m.source==="server"&&m.endpoint===e.endpoint&&m.model===model);
-      const observed=observation(e,model), reported=observed?.roles||[];
-      const preferred=reported[0]||"reasoning";
-      const choices=providerRoles.map(([r,label])=>'<option value="'+r+'"'+(r===preferred?' selected':'')+'>'+label+(reported.includes(r)?' · reported':' · manual')+'</option>').join("");
-      const attrs=' data-provider="'+esc(e.id)+'" data-model="'+esc(model)+'"';
-      return '<div class="provider-model-card"><strong>'+esc(model)+'</strong><small>'+ (registered.length?esc(registered.map(m=>roleName(m.role)).join(", ")):"Provider-managed · no separate file required")+'</small>'+
-      capabilitySummary(e,model)+
-      '<form class="hub-inline provider-model-actions" data-hub-form="register-provider"><input type="hidden" name="provider" value="'+esc(e.id)+'"><input type="hidden" name="model" value="'+esc(model)+'">'+
-      '<label>Role<select name="role" aria-label="Declare model capability"'+buttonDisabled+'>'+choices+'</select></label>'+
-      '<button type="submit"'+(blocked||!data?" disabled":"")+'>Register model</button>'+
-      '<button type="button" data-hub="detect-capability"'+attrs+buttonDisabled+'>Detect</button>'+
-      '<button type="button" data-hub="test-model"'+attrs+buttonDisabled+'>Test model</button></form></div>';
+      return providerModelCard(e,model);
     }).join(""):'<p>No model IDs currently reported.</p>')+'</section>').join("")+
     imageRuntimeCard()+
     '<p class="muted">Reported roles are suggested from metadata. Manual declarations remain available and require confirmation if not advertised. Text and embedding smoke tests are available; image/vision, tool-use and reasoning quality tests are not yet implemented. Register a model for each desired role, then choose defaults in Assignments.</p>';
@@ -151,9 +157,9 @@ const pipelineCategories:readonly {role:Role;title:string;description:string}[]=
   {role:"image_edit",title:"Image editing",description:"Modify reference images and produce additional views."},
   {role:"geometry",title:"3D geometry generation",description:"Generate meshes from reference images."},
   {role:"texture",title:"Texture generation",description:"Generate and apply surface textures to 3D assets."},
-  {role:"reasoning",title:"Language and reasoning",description:"Pipeline-specific language models."},
-  {role:"vision",title:"Vision and image understanding",description:"Pipeline-specific visual analysis models."},
-  {role:"embedding",title:"Embeddings",description:"Pipeline-specific vector representations."}
+  {role:"reasoning",title:"Language and reasoning",description:"Language models for planning, structured instructions and reasoning."},
+  {role:"vision",title:"Vision and image understanding",description:"Visual asset recognition and scene evaluation."},
+  {role:"embedding",title:"Embeddings",description:"Vector representations for retrieval and similarity search."}
 ];
 type WeightFit="gpu_candidate"|"capacity_candidate"|"offload_candidate"|"oversize"|"unknown";
 type DiscoveryCandidate={repo:string;revision:string;task:string;filename:string|null;bytes:number|null;fit:WeightFit;recipe:string|null;component:string|null;gated:boolean};
@@ -191,17 +197,46 @@ function categoryDiscovery(role:Role){
         '<p class="path">'+esc(c.filename||"No unambiguous supported single weight candidate")+'</p><p>'+esc(c.bytes===null?"Size unknown":weightGib(c.bytes)+" weight file")+(c.gated?' · gated':'')+'</p><small class="model-install-status">Not installed</small><small>Remote candidate · runtime compatibility unverified</small><button class="primary" data-hub="pipeline-candidate" data-type="'+esc(role)+'" data-index="'+result.candidates.indexOf(c)+'"'+disabled()+'>'+(c.filename&&c.bytes!==null?"Install":"Choose files")+'</button></section>').join("")+'</div>':'<p class="muted">No matching weight candidates passed the screen. Show oversized / unknown to review other results.</p>')+
       '<small>Inspected up to '+result.inspected+' repositories. Search is not exhaustive.</small>':'<p class="muted">Search this category using a fresh local hardware snapshot. No model weights are downloaded during discovery.</p>')+'</div>';
 }
+function providerEntries(){
+  const rows=(providers?.engines||[]).filter(e=>e.status==="API responding").flatMap(e=>e.models.map(model=>({e,model})));
+  // One API can be detected under more than one configured provider port.
+  // Preserve the preferred provider's metadata when the endpoint is shared.
+  const seen=new Set<string>();
+  return rows.sort((a,b)=>Number(b.e.id===providers?.preference.engine)-Number(a.e.id===providers?.preference.engine)).filter(({e,model})=>{
+    const key=JSON.stringify([e.endpoint,model]);if(seen.has(key))return false;seen.add(key);return true;
+  });
+}
+function detectedRoles(e:Provider,model:string):string[]{
+  const roles=new Set(observation(e,model)?.roles||[]);
+  for(const m of data?.models||[])if(m.source==="server"&&m.endpoint===e.endpoint&&m.model===model&&m.role)roles.add(m.role);
+  return [...roles];
+}
+function providerDiscoveryPanel(){
+  const rows=providerEntries();
+  const unknown=rows.filter(({e,model})=>!detectedRoles(e,model).length);
+  const blocked=busy||providerBusy?" disabled":"";
+  const offline=(data?.models||[]).filter(m=>m.source==="server"&&!rows.some(({e,model})=>m.endpoint===e.endpoint&&m.model===model));
+  return '<section class="panel"><div class="section-head"><h3>Local language and vision providers</h3><div class="actions"><button data-hub="refresh-providers"'+blocked+'>Detect providers</button><button data-hub="detect-all-capabilities"'+blocked+'>Detect all capabilities</button></div></div>'+
+  '<p class="muted">Detect existing local APIs without loading models or downloading weights. Provider-reported models are separate from disk files; reported availability does not establish GPU residency or successful inference.</p>'+
+  (providerBusy?'<p role="status">Detecting providers…</p>':"")+(providerError?'<p role="alert" class="notice error">'+esc(providerError)+'</p>':"")+
+  '<p>'+rows.length+' distinct responding model endpoint(s) · '+unknown.length+' with unclassified capability</p>'+
+  (!rows.length&&!providerBusy?'<p class="muted">No models reported by a responding provider. Start your existing inference server, or locate existing local weights below.</p>':"")+
+  (unknown.length?'<details open><summary>Detected models — capability not yet established ('+unknown.length+')</summary>'+unknown.map(({e,model})=>'<p class="muted">'+esc(e.name)+' · '+esc(e.endpoint)+'</p>'+providerModelCard(e,model)).join("")+'</details>':"")+
+  (offline.length?'<details><summary>Registered but not currently reported ('+offline.length+')</summary>'+offline.map(modelRow).join("")+'</details>':"")+'</section>';
+}
 function pipelineSection(role:Role,title:string,description:string,recipes:Recipe[]){
   const installed=recipes.filter(localRecipe);
   const registered=(data?.models||[]).filter(m=>m.role===role&&m.file?.present&&m.source!=="server"&&!installed.some(r=>r.files.some(f=>f.path===m.path)));
   const setup=recipes.filter(r=>!localRecipe(r));
+  const detected=providerEntries().filter(({e,model})=>detectedRoles(e,model).includes(role));
   const counts=installed.length+registered.length;
-  return '<section class="pipeline-category"><div class="pipeline-category-heading"><div><h3>'+esc(title)+'</h3><p class="muted">'+esc(description)+'</p></div><small>'+counts+' local '+(counts===1?"entry":"entries")+'</small></div>'+
+  return '<section class="pipeline-category"><div class="pipeline-category-heading"><div><h3>'+esc(title)+'</h3><p class="muted">'+esc(description)+'</p></div><small>'+counts+' local '+(counts===1?"entry":"entries")+(detected.length?' · '+detected.length+' provider model(s)':'')+'</small></div>'+
     '<h4>Local models</h4>'+
     (installed.length?'<div class="hub-catalogue pipeline-recipes">'+installed.map(recipeCard).join("")+'</div>':'')+
     (registered.length?'<section class="panel">'+registered.map(modelRow).join("")+'</section>':'')+
     (!counts?'<p class="muted">No local model weights detected in this category.</p>':'')+
     (setup.length?'<details class="pipeline-setup" '+(openedSetup.has(role)?"open":"")+' data-pipeline-setup="'+esc(role)+'"><summary>Configure existing weights / recipes ('+setup.length+')</summary><p class="muted">These are expected recipe configurations, not installed models. Runtime-managed cache completeness is not checked.</p><div class="hub-catalogue pipeline-recipes">'+setup.map(recipeCard).join("")+'</div></details>':'')+
+    (providerRoles.some(([r])=>r===role)?'<h4>Detected provider models</h4>'+(detected.length?detected.map(({e,model})=>'<section class="panel"><p class="muted">'+esc(e.name)+' · '+esc(e.endpoint)+'</p>'+providerModelCard(e,model,role)+'</section>').join(""):'<p class="muted">No provider model classified in this category. Check unclassified models or detect capabilities above.</p>'):"")+
     categoryDiscovery(role)+'</section>';
 }
 function overview(){
@@ -210,9 +245,10 @@ function overview(){
   const other=catalogue.filter(r=>!pipelineCategories.some(c=>c.role===r.role));
   const filters=[{role:"all",title:"All types"},...groups.map(c=>({role:c.role,title:c.title}))];
   const active=filters.some(f=>f.role===pipelineFilter)?pipelineFilter:"all";
-  return '<h2>Pipeline models by capability</h2><p class="muted">Local models are shown only when weights are detected. Discover available Hugging Face candidates by category, screened against this machine’s hardware. Provider-managed language models remain in Provider models.</p>'+
+  return '<h2>Pipeline models by capability</h2><p class="muted">Inspect local weight files and provider-managed models by capability. Discover Hugging Face candidates screened against this machine’s hardware. Provider metadata, manual declarations and inference tests are distinct.</p>'+
     (data?.catalogue_warning?'<p class="notice" role="status">'+esc(data.catalogue_warning)+'</p>':"")+
     '<div class="pipeline-filters" role="group" aria-label="Filter pipeline model types">'+filters.map(f=>'<button type="button" data-hub="pipeline-filter" data-type="'+esc(f.role)+'" aria-pressed="'+String(f.role===active)+'">'+esc(f.title)+'</button>').join("")+'</div>'+
+    (active==="all"||providerRoles.some(([r])=>r===active)?providerDiscoveryPanel():"")+
     groups.filter(c=>active==="all"||active===c.role).map(c=>pipelineSection(c.role,c.title,c.description,c.recipes)).join("")+
     (other.length&&active==="all"?'<section class="pipeline-category"><h3>Other / unclassified recipes</h3>'+other.filter(localRecipe).map(recipeCard).join("")+'<details><summary>Configure other recipes</summary>'+other.filter(r=>!localRecipe(r)).map(recipeCard).join("")+'</details></section>':"")+
     ((data?.models||[]).some(m=>m.file?.present&&!m.role)?'<p class="muted">Some local downloads have no declared category. <button data-hub="tab" data-tab="library">Classify in My models</button></p>':'');
