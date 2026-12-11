@@ -153,6 +153,57 @@ pub async fn import_asset_zip(app:AppHandle,repository:String)->Result<Option<As
         import(&root_path,&path).map(Some)
     }).await.map_err(|e|e.to_string())?
 }
+fn preview_metadata(path:&Path)->Result<fs::Metadata,String>{
+    let m=fs::symlink_metadata(path).map_err(|e|format!("{}: {e}",display_path(path)))?;
+    if m.file_type().is_symlink(){return Err("Linked asset resources are not allowed.".into());}
+    #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return Err("Linked asset resources are not allowed.".into());}}
+    Ok(m)
+}
+// Resolve case differences introduced by Windows-authored asset packages.
+fn case_path(content:&Path,rel:&Path)->Result<Option<PathBuf>,String>{
+    let mut current=content.to_path_buf();
+    for part in rel.components(){
+        let name=part.as_os_str();
+        let exact=current.join(name);
+        match fs::symlink_metadata(&exact){
+            Ok(_)=>{preview_metadata(&exact)?;current=exact;continue;}
+            Err(e) if e.kind()==io::ErrorKind::NotFound=>(),
+            Err(e)=>return Err(e.to_string())
+        }
+        let wanted=name.to_string_lossy().to_lowercase();
+        let mut found=None;
+        for entry in fs::read_dir(&current).map_err(|e|e.to_string())?{
+            let entry=entry.map_err(|e|e.to_string())?;
+            if entry.file_name().to_string_lossy().to_lowercase()==wanted{
+                if found.is_some(){return Err(format!("Ambiguous case-insensitive resource: {}",display_path(rel)));}
+                found=Some(entry.path());
+            }
+        }
+        let Some(path)=found else{return Ok(None);};
+        preview_metadata(&path)?;current=path;
+    }
+    Ok(Some(current))
+}
+// Some kits distribute a shared texture folder separately from model formats.
+// Only recover an image when its filename uniquely identifies a local file.
+// Never guess mesh buffers or choose arbitrarily between competing textures.
+fn unique_texture(content:&Path,rel:&Path)->Result<Option<PathBuf>,String>{
+    let name=rel.file_name().ok_or("Missing resource filename")?.to_string_lossy().to_lowercase();
+    let mut stack=vec![content.to_path_buf()];let mut count=0;let mut found=None;
+    while let Some(dir)=stack.pop(){
+        for entry in fs::read_dir(&dir).map_err(|e|e.to_string())?{
+            let entry=entry.map_err(|e|e.to_string())?;count+=1;
+            if count>MAX_ENTRIES+1024{return Err("Texture lookup exceeded kit entry budget.".into());}
+            let path=entry.path();let Ok(m)=preview_metadata(&path)else{continue;};
+            if m.is_dir(){stack.push(path);}
+            else if m.is_file()&&entry.file_name().to_string_lossy().to_lowercase()==name{
+                if found.is_some(){return Err(format!("Multiple texture candidates for {}; no automatic substitution made.",display_path(rel)));}
+                found=Some(path);
+            }
+        }
+    }
+    Ok(found)
+}
 fn preview_file(root:&Path,id:&str,relative:&str)->Result<Vec<u8>,String>{
     if id.is_empty()||id.len()>100||!id.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'-'){return Err("Invalid kit ID.".into());}
     let dir=library(root)?.join(id);
@@ -164,13 +215,12 @@ fn preview_file(root:&Path,id:&str,relative:&str)->Result<Vec<u8>,String>{
     let rel=safe_name(relative)?;
     let ext=rel.extension().and_then(|v|v.to_str()).unwrap_or("").to_ascii_lowercase();
     if !matches!(ext.as_str(),"glb"|"gltf"|"bin"|"png"|"jpg"|"jpeg"|"webp"|"ktx2"|"obj"|"mtl"|"fbx"){return Err("Unsupported preview resource.".into());}
-    let mut path=content.clone();
-    for part in rel.components(){
-        path.push(part);
-        let m=fs::symlink_metadata(&path).map_err(|e|e.to_string())?;
-        if m.file_type().is_symlink(){return Err("Linked asset resources are not allowed.".into());}
-        #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return Err("Linked asset resources are not allowed.".into());}}
-    }
+    let path=match case_path(&content,&rel)?{
+        Some(path)=>path,
+        None if matches!(ext.as_str(),"png"|"jpg"|"jpeg"|"webp"|"ktx2")=>unique_texture(&content,&rel)?
+            .ok_or_else(||format!("Missing texture: {relative} (no unique matching filename in kit)"))?,
+        None=>return Err(format!("Missing model resource: {relative}"))
+    };
     let path=path.canonicalize().map_err(|e|e.to_string())?;
     if !path.starts_with(content.canonicalize().map_err(|e|e.to_string())?){return Err("Asset is outside kit.".into());}
     let mut file=fs::File::open(path).map_err(|e|e.to_string())?;
@@ -202,6 +252,15 @@ mod tests{
         assert_eq!(preview_file(tmp.path(),&kit.id,"glTF/Wall.bin").unwrap(),b"mesh");
         assert!(preview_file(tmp.path(),&kit.id,"../kit.json").is_err());
         assert!(preview_file(tmp.path(),&kit.id,"LICENSE.txt").is_err());
+    }
+    #[test] fn asset_library_resolves_case_and_unique_shared_texture(){
+        let tmp=tempfile::tempdir().unwrap();let zip=tmp.path().join("shared.zip");
+        archive(&zip,&[("glTF/Wall.gltf",b"{}"),("glTF/Wall.bin",b"mesh"),("Textures/Metal.PNG",b"image"),("Other/Duplicate.png",b"a"),("Textures/Duplicate.png",b"b")]);
+        let kit=import(tmp.path(),&zip).unwrap();
+        assert_eq!(preview_file(tmp.path(),&kit.id,"gltf/wall.BIN").unwrap(),b"mesh");
+        assert_eq!(preview_file(tmp.path(),&kit.id,"glTF/metal.png").unwrap(),b"image");
+        assert!(preview_file(tmp.path(),&kit.id,"glTF/duplicate.png").unwrap_err().contains("Multiple texture"));
+        assert!(preview_file(tmp.path(),&kit.id,"Wall.bin").unwrap_err().contains("Missing model resource"));
     }
     #[test] fn asset_library_rejects_case_conflicting_directories(){
         let tmp=tempfile::tempdir().unwrap();let zip=tmp.path().join("case.zip");
