@@ -44,7 +44,7 @@ function jsonOf(data:ArrayBuffer, path:string):any{
   const n=v.getUint32(12,true);if(n>v.byteLength-20)throw Error("Invalid GLB JSON length");
   return JSON.parse(new TextDecoder().decode(new Uint8Array(data,20,n)));
 }
-const mime=(p:string)=>({png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",ktx2:"image/ktx2"}[ext(p)]||"application/octet-stream");
+const mime=(p:string)=>(({png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",ktx2:"image/ktx2"} as Record<string,string>)[ext(p)]||"application/octet-stream");
 async function load(repository:string,kit:string,path:string){
   const data=await bytes(repository,kit,path),json=jsonOf(data,path);
   const urls=new Map<string,string>();
