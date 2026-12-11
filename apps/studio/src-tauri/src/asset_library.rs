@@ -153,6 +153,38 @@ pub async fn import_asset_zip(app:AppHandle,repository:String)->Result<Option<As
         import(&root_path,&path).map(Some)
     }).await.map_err(|e|e.to_string())?
 }
+fn preview_file(root:&Path,id:&str,relative:&str)->Result<Vec<u8>,String>{
+    if id.is_empty()||id.len()>100||!id.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'-'){return Err("Invalid kit ID.".into());}
+    let dir=library(root)?.join(id);
+    if !dir.is_dir(){return Err("Kit not found.".into());}
+    regular_dir(&dir)?;
+    let manifest=read_manifest(&dir.join("kit.json"))?;
+    if manifest.id!=id{return Err("Kit manifest mismatch.".into());}
+    let content=dir.join("content");if !content.is_dir(){return Err("Missing kit content.".into());}regular_dir(&content)?;
+    let rel=safe_name(relative)?;
+    let ext=rel.extension().and_then(|v|v.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !matches!(ext.as_str(),"glb"|"gltf"|"bin"|"png"|"jpg"|"jpeg"|"webp"|"ktx2"|"obj"|"mtl"|"fbx"){return Err("Unsupported preview resource.".into());}
+    let mut path=content.clone();
+    for part in rel.components(){
+        path.push(part);
+        let m=fs::symlink_metadata(&path).map_err(|e|e.to_string())?;
+        if m.file_type().is_symlink(){return Err("Linked asset resources are not allowed.".into());}
+        #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return Err("Linked asset resources are not allowed.".into());}}
+    }
+    let path=path.canonicalize().map_err(|e|e.to_string())?;
+    if !path.starts_with(content.canonicalize().map_err(|e|e.to_string())?){return Err("Asset is outside kit.".into());}
+    let mut file=fs::File::open(path).map_err(|e|e.to_string())?;
+    let m=file.metadata().map_err(|e|e.to_string())?;
+    const LIMIT:u64=64*1024*1024;
+    if !m.is_file()||m.len()>LIMIT{return Err("Preview resource exceeds 64 MiB or is not a file.".into());}
+    let mut bytes=Vec::new();Read::by_ref(&mut file).take(LIMIT+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+    if bytes.len() as u64>LIMIT{return Err("Preview resource exceeds 64 MiB.".into());}
+    Ok(bytes)
+}
+#[tauri::command]
+pub async fn read_kit_preview_file(app:AppHandle,repository:String,kit:String,relative:String)->Result<tauri::ipc::Response,String>{
+    tauri::async_runtime::spawn_blocking(move||preview_file(&root(app,&repository)?,&kit,&relative).map(tauri::ipc::Response::new)).await.map_err(|e|e.to_string())?
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -167,6 +199,9 @@ mod tests{
         let kit=import(tmp.path(),&zip).unwrap();assert_eq!(kit.files,4);assert_eq!(kit.models,vec!["glTF/Wall.gltf"]);assert_eq!(kit.license_files,vec!["LICENSE.txt"]);
         assert_eq!(fs::read(tmp.path().join("assets/kits").join(&kit.id).join("content/glTF/Textures/a.png")).unwrap(),b"image");
         assert_eq!(import(tmp.path(),&zip).unwrap().id,kit.id);assert_eq!(catalog(tmp.path()).unwrap().kits.len(),1);assert!(zip.is_file());
+        assert_eq!(preview_file(tmp.path(),&kit.id,"glTF/Wall.bin").unwrap(),b"mesh");
+        assert!(preview_file(tmp.path(),&kit.id,"../kit.json").is_err());
+        assert!(preview_file(tmp.path(),&kit.id,"LICENSE.txt").is_err());
     }
     #[test] fn asset_library_rejects_case_conflicting_directories(){
         let tmp=tempfile::tempdir().unwrap();let zip=tmp.path().join("case.zip");
