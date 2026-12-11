@@ -7,6 +7,56 @@ from unittest.mock import patch
 from ai3d import studio_model_hub as hub
 
 class ModelHubTests(unittest.TestCase):
+    def test_gguf_metadata_classification_and_multirole_defaults(self):
+        import struct
+        def gguf(path, architecture, pooling=None, endian="<"):
+            def string(s):
+                b=s.encode()
+                return struct.pack(endian+"Q",len(b))+b
+            fields=[string("general.architecture")+struct.pack(endian+"I",8)+string(architecture)]
+            if pooling is not None:
+                fields.append(string(architecture+".pooling_type")+struct.pack(endian+"II",4,pooling))
+            path.write_bytes(b"GGUF"+struct.pack(endian+"IQQ",3,1,len(fields))+b"".join(fields))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            models=root/"models"
+            models.mkdir()
+            gguf(models/"arbitrary.gguf","qwen3")
+            gguf(models/"multimodal.gguf","qwen3vl",endian=">")
+            gguf(models/"embedding.gguf","qwen3",3)
+            gguf(models/"rerank.gguf","qwen3",4)
+            gguf(models/"unknown.gguf","unknown")
+            gguf(models/"auxiliary.gguf","clip")
+            (models/"broken.gguf").write_bytes(b"GGUF"+struct.pack("<IQQ",3,1,1))
+            with patch.object(Path,"home",return_value=root/"fake-home"), patch.object(hub,"catalogue",return_value=[]):
+                result=hub.dispatch(root,{"action":"scan_local_gguf","register_detected":True})
+                self.assertEqual(result["registered"],3)
+                inv=hub.inventory(root)
+                self.assertEqual(inv["assignments"],{})
+                by_name={m["name"]:m for m in inv["models"]}
+                self.assertEqual(by_name["arbitrary.gguf"]["roles"],["reasoning"])
+                self.assertEqual(by_name["embedding.gguf"]["roles"],["embedding"])
+                m=by_name["multimodal.gguf"]
+                self.assertEqual(m["roles"],["reasoning","vision"])
+                self.assertTrue(m["classification"]["requires_projector"])
+                hub.assign(root,{"role":"reasoning","id":m["id"]})
+                hub.assign(root,{"role":"vision","id":m["id"]})
+                self.assertEqual(hub.inventory(root)["assignments"],{"reasoning":m["id"],"vision":m["id"]})
+                self.assertEqual(hub.dispatch(root,{"action":"scan_local_gguf","register_detected":True})["registered"],0)
+                self.assertEqual(len(hub.inventory(root)["models"]),3)
+
+    def test_provider_multirole_registration_preserves_identity_and_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            req=dict(source="server",name="Multimodal",model="model",endpoint="http://127.0.0.1:8080")
+            a=hub.register(root,dict(req,role="reasoning",make_default=True))
+            b=hub.register(root,dict(req,role="vision",roles=["reasoning","vision"],make_default=True))
+            self.assertEqual(a["id"],b["id"])
+            self.assertEqual(len(hub.inventory(root)["models"]),1)
+            self.assertEqual(set(b["roles"]),{"reasoning","vision"})
+            self.assertEqual(hub.inventory(root)["assignments"],{"reasoning":a["id"],"vision":a["id"]})
+
+
     def test_pipeline_recipe_defaults_share_role_assignments(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
