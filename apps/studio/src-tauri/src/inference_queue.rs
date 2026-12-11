@@ -63,7 +63,10 @@ fn with_queue<T>(app:&tauri::AppHandle,f:impl FnOnce(&Path,&mut Queue)->Result<T
             if q.jobs.iter().any(live){
                 q.paused=true;
                 for j in &mut q.jobs{
-                    if j.phase=="starting"{j.phase="interrupted".into();j.message="Studio exited during dispatch. Inspect character checkpoints before resuming.".into();}
+                    if j.phase=="starting"{
+                        if j.unit.is_some(){j.phase="running".into();j.message="Checking previous dispatch scope.".into();}
+                        else{j.phase="interrupted".into();j.message="Studio exited during dispatch. Inspect character checkpoints before resuming.".into();}
+                    }
                 }
                 save(&p,&q)?;
             }
@@ -86,10 +89,10 @@ fn next(q:&Queue,root:&Path)->Option<usize>{
 fn reconcile(q:&mut Queue)->Result<bool,String>{
     let mut changed=false;
     for j in &mut q.jobs{
-        if j.phase!="running"{continue;}
+        if !matches!(j.phase.as_str(),"running"|"starting"){continue;}
         let unit=j.unit.as_deref().ok_or("Running queue job has no scope identifier")?;
         let (phase,message)=character_jobs::queue_run_status(&j.workspace,&j.name,unit)?;
-        if phase!="running"{
+        if phase!="running"||j.phase=="starting"{
             j.phase=phase;j.message=message;changed=true;
         }
     }
@@ -108,10 +111,12 @@ fn tick(app:&tauri::AppHandle)->Result<(),String>{
             j.phase="failed".into();j.message="Saved design changed or is unavailable; submit a new job.".into();
             return save(p,q);
         }
+        let unit=format!("ai3d-character-{}.scope",j.id);
+        j.unit=Some(unit.clone());
         j.phase="starting".into();j.message="Preparing managed generation scope.".into();
         save(p,q)?; // write intent before spawning; interrupted dispatch is never replayed
         let j=&mut q.jobs[i];
-        match character_jobs::launch_character_job(app.clone(),&root,j.name.clone(),j.mode.clone(),Some(j.review_action.clone())){
+        match character_jobs::launch_character_job(app.clone(),&root,j.name.clone(),j.mode.clone(),Some(j.review_action.clone()),unit){
             Ok(unit)=>{j.unit=Some(unit);j.phase="running".into();j.message="Managed generation scope launched.".into();}
             Err(e)=>{j.phase="failed".into();j.message=e;}
         }
