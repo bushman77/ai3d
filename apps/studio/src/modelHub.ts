@@ -48,7 +48,7 @@ function reportedModel(provider:string,model:string){
 let root="", tab:Tab="providers", data:Inventory|null=null, results:Result[]=[];
 let current:Repository|null=null, selectedFile="", term="", busy="", error="", notice="";
 let loaded=false, registerSource="server";
-type LocalWeight={path:string;name:string;bytes:number;kind:"companion"|"shard"|"unclassified"};
+type LocalWeight={path:string;name:string;bytes:number;kind:"companion"|"shard"|"possible_diffusion"|"unclassified"};
 type LocalScan={roots:string[];candidates:LocalWeight[];warnings:string[]};
 let localScan:LocalScan|null=null,localRegistrationPath="";
 const esc=(v:unknown)=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
@@ -220,10 +220,10 @@ function localWeightsPanel(){
   const main=available.filter(m=>m.kind==="unclassified");
   const other=available.filter(m=>m.kind!=="unclassified");
   return '<section class="panel"><div class="section-head"><h3>Existing local GGUF weights</h3><div class="actions"><button data-hub="scan-local-gguf"'+disabled()+'>Scan local models</button><button data-hub="locate-local-gguf"'+disabled()+'>Locate model file…</button></div></div>'+
-    '<p class="muted">Scan the workspace models folder, configured download folder, ~/models and ~/llama.cpp/models. The scan checks file signatures, not model architecture, capabilities or runnable state. Registered models and known pipeline components are excluded. No inference or download is started.</p>'+
-    (localScan?'<p>'+main.length+' unclassified weight candidates · '+other.length+' possible companion or shard files</p><details><summary>Scanned directories and warnings</summary>'+localScan.roots.map(p=>'<p class="path">'+esc(p)+'</p>').join("")+localScan.warnings.map(w=>'<p class="muted">'+esc(w)+'</p>').join("")+'</details>':"")+
-    (main.length?'<details open><summary>Unclassified weights ('+main.length+')</summary>'+main.map(m=>'<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+size(m.bytes)+' · GGUF signature found</small><span class="path">'+esc(m.path)+'</span></div><form data-hub-form="register-local-weight" class="hub-inline"><input type="hidden" name="path" value="'+esc(m.path)+'"><input type="hidden" name="name" value="'+esc(m.name.slice(0,160))+'"><label>Declare role<select name="role">'+providerRoles.map(([r,n])=>'<option value="'+r+'">'+n+'</option>').join("")+'</select></label><button'+disabled()+'>Register</button></form></div>').join("")+'</details>':"")+
-    (other.length?'<details><summary>Possible companion files / split weights ('+other.length+')</summary>'+other.map(m=>'<p class="path">'+esc(m.path)+' · '+esc(m.kind)+'</p>').join("")+'</details>':"")+
+    '<p class="muted">Scan the workspace models folder, configured download folder, ~/models and ~/llama.cpp/models. The scan checks GGUF headers and skips zero-tensor files. Filename hints separate possible diffusion weights and companions; architecture and capability remain unverified. Registered models and known pipeline components are excluded. No inference or download is started.</p>'+
+    (localScan?'<p>'+main.length+' unclassified weight candidates · '+other.length+' possible diffusion, companion or shard files</p><details><summary>Scanned directories and warnings</summary>'+localScan.roots.map(p=>'<p class="path">'+esc(p)+'</p>').join("")+localScan.warnings.map(w=>'<p class="muted">'+esc(w)+'</p>').join("")+'</details>':"")+
+    (main.length?'<details open><summary>Unclassified weights ('+main.length+')</summary>'+main.map(m=>'<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+size(m.bytes)+' · GGUF header declares tensors</small><span class="path">'+esc(m.path)+'</span></div><form data-hub-form="register-local-weight" class="hub-inline"><input type="hidden" name="path" value="'+esc(m.path)+'"><input type="hidden" name="name" value="'+esc(m.name.slice(0,160))+'"><label>Declare role<select name="role">'+providerRoles.map(([r,n])=>'<option value="'+r+'">'+n+'</option>').join("")+'</select></label><button'+disabled()+'>Register</button></form></div>').join("")+'</details>':"")+
+    (other.length?'<details><summary>Possible diffusion / companion / split weights ('+other.length+')</summary>'+other.map(m=>'<p class="path">'+esc(m.path)+' · '+esc(m.kind)+'</p>').join("")+'</details>':"")+
     '<p class="muted">Use Locate model file for weights stored elsewhere. Registering a file does not start a provider or demonstrate that the model fits this machine.</p></section>';
 }
 function providerDiscoveryPanel(){
