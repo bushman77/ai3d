@@ -333,8 +333,7 @@ export function renderModelHub(){
     '<div class="hub-tabs">'+([["providers","Provider models"],["overview","Pipeline models"],["browse","Discover"],["library","My models"],["assignments","Default models"]] as [Tab,string][]).map(([t,l])=>'<button data-hub="tab" data-tab="'+t+'" class="'+(tab===t?'active':'')+'">'+l+'</button>').join("")+'<button data-hub="refresh"'+disabled()+'>Refresh</button></div>'+
     (busy?'<div class="notice" role="status">'+esc(busy)+'</div>':'')+(error?'<div class="notice error" role="alert">'+esc(error)+'</div>':'')+(notice?'<div class="notice">'+esc(notice)+'</div>':'')+
     (data&&!data.hub_available?'<div class="notice">Hugging Face support is not installed in the selected Python environment. See apps/studio/README.md for setup. Local discovery and registration still work.</div>':'')+
-    (data?defaultSummary():"")+
-    (tab==="providers"?providerModels():!data?'<p class="muted">Model inventory not loaded.</p>':tab==="overview"?overview():tab==="browse"?browse():tab==="library"?library():assignments());
+    (tab==="providers"?providerModels():!data?'<p class="muted">Model inventory not loaded.</p>':tab==="overview"?overview():tab==="browse"?browse():tab==="library"?library():defaultSummary()+assignments());
 }
 async function inspectRepo(repo:string){candidateContext=null;tab="browse";current=null;selectedFile="";current=await request<Repository>({action:"inspect",repo});}
 export async function handleHubClick(target:HTMLElement,redraw:()=>void){
