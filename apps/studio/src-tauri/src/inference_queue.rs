@@ -8,6 +8,7 @@ use tauri::Manager;
 const LIMIT:usize=1000;
 static LOCK:Mutex<Option<fs::File>>=Mutex::new(None);
 static EXITING:AtomicBool=AtomicBool::new(false);
+static SCHEDULER_ERROR:Mutex<String>=Mutex::new(String::new());
 #[derive(Clone,Debug,Serialize,Deserialize)]
 struct Job {
     id:String, workspace:PathBuf, name:String, mode:String, review_action:String,
@@ -127,7 +128,8 @@ pub(super) fn start(app:tauri::AppHandle){
     if !cfg!(target_os="linux"){return;}
     std::thread::spawn(move||{
         while !EXITING.load(Ordering::SeqCst){
-            if let Err(e)=tick(&app){eprintln!("Inference queue: {e}");}
+            let error=tick(&app).err().unwrap_or_default();
+            if let Ok(mut last)=SCHEDULER_ERROR.lock(){if *last!=error&&!error.is_empty(){eprintln!("Inference queue: {error}");}*last=error;}
             std::thread::sleep(Duration::from_secs(1));
         }
     });
@@ -161,7 +163,7 @@ pub async fn inference_queue_snapshot(app:tauri::AppHandle)->Result<serde_json::
         let root=checked_root(&load_settings(app.clone())?.repository)?;
         with_queue(&app,|p,q|{
             if reconcile(q)?{save(p,q)?;}
-            Ok(serde_json::json!({"supported":true,"paused":q.paused,"jobs":q.jobs,"workspace":root}))
+            Ok(serde_json::json!({"supported":true,"paused":q.paused,"jobs":q.jobs,"workspace":root,"scheduler_error":SCHEDULER_ERROR.lock().map(|e|e.clone()).unwrap_or_default()}))
         })
     }).await.map_err(|e|e.to_string())?
 }
