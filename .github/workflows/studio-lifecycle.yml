@@ -28,3 +28,5 @@ jobs:
         run: npm install --no-audit --no-fund && npm run build
       - name: Native world lifecycle regression
         run: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml archive_world_preserves_other_projects_and_external_reports
+      - name: Steam discovery regression
+        run: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml steam_discovery
