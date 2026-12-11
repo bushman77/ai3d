@@ -7,6 +7,30 @@ from unittest.mock import patch
 from ai3d import studio_model_hub as hub
 
 class ModelHubTests(unittest.TestCase):
+    def test_pipeline_recipe_defaults_share_role_assignments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            recipes = [
+                {"id":"mini","role":"geometry","files":[{"present":True}]},
+                {"id":"mv","role":"geometry","files":[{"present":True}]},
+                {"id":"image","role":"image","files":[{"present":True},{"present":True}]},
+                {"id":"incomplete","role":"image_edit","files":[{"present":True},{"present":False}]},
+                {"id":"paint","role":"texture","files":[]},
+            ]
+            with patch.object(hub, "catalogue", return_value=recipes):
+                hub.assign(root, dict(role="geometry", id="recipe:mini"))
+                hub.assign(root, dict(role="image", id="recipe:image"))
+                hub.assign(root, dict(role="geometry", id="recipe:mv"))
+                self.assertEqual(hub.inventory(root)["assignments"],
+                                 {"geometry":"recipe:mv", "image":"recipe:image"})
+                for role, ident in (("image_edit","recipe:incomplete"), ("texture","recipe:paint"),
+                                    ("geometry","recipe:image"), ("geometry","recipe:unknown")):
+                    with self.assertRaises(ValueError):
+                        hub.assign(root, dict(role=role, id=ident))
+                hub.assign(root, dict(role="geometry", id=""))
+                self.assertEqual(hub.inventory(root)["assignments"], {"image":"recipe:image"})
+
+
     def test_register_as_default_is_persistent_and_role_specific(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
