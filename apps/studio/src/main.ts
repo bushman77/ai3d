@@ -173,6 +173,15 @@ function card(p: Project) {
     ${art(p)}
     <span class="project-info"><strong>${escape(p.name)}</strong><span>${isDraft(p)?"Saved design · Open draft":p.character_complete?"Rigged character · Open 3D scene":p.has_design?escape(p.detail)+" · Open pipeline":escape(p.detail)}</span><small>${escape(date)}</small></span>
   </button>`;
+  if(p.kind==="Worlds"&&page==="Worlds"){
+    return '<div class="character-card-shell">'+preview+
+      '<button type="button" class="character-card-menu-toggle" data-character-menu aria-label="Options for '+escape(p.name)+'" aria-expanded="false" '+(busy?"disabled":"")+'>⋮</button>'+
+      '<div class="character-card-menu" hidden>'+
+      '<button type="button" data-project="'+escape(p.path)+'">Open world</button>'+
+      '<button type="button" data-world-info="'+escape(p.path)+'">Project information</button>'+
+      '<button type="button" class="character-card-delete" data-world-archive="'+escape(p.path)+'" '+(busy?"disabled":"")+'>Delete world (recoverable)</button>'+
+      '</div></div>';
+  }
   if(p.kind!=="Characters"||page!=="Characters")return preview;
   return '<div class="character-card-shell">'+preview+
     '<button type="button" class="character-card-menu-toggle" data-character-menu aria-label="Options for '+escape(p.name)+'" aria-expanded="false" '+(busy?"disabled":"")+'>⋮</button>'+
@@ -218,7 +227,7 @@ function content() {
   const emptyMessage=page==="Characters"&&characterFilter==="drafts"?(search?"No saved drafts match this filter.":"No saved character drafts in this workspace. Click Create New, enter a name and positive prompt, then Save draft."):undefined;
   return `<h1>${escape(label(page))}</h1><p class="lead">${escape(descriptions[page]||"Browse all recognized local pipeline outputs.")}</p>
     <div class="actions"><input id="search" aria-label="Filter projects" placeholder="Filter projects…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button>${page==="Characters"?'<button class="primary" data-action="new-character">+ Create New</button><button data-action="image-generation-settings">Generation settings</button>'+ (characterDesign&&characterDirty&&characterRepository===settings.repository?'<button data-action="resume-character-design">Continue unsaved design</button>':""):""}</div>
-    ${page==="Characters"?characterTabs():""}
+    ${page==="Characters"?characterTabs():page==="Worlds"?'<div class="actions"><button data-action="archive-worlds" '+(busy||!rows.length?"disabled":"")+'>Delete displayed worlds (recoverable)</button></div><p class="muted">Deleted worlds move into a local archive. Shared inputs and reports are kept; disk space is not freed.</p>':""}
     <p class="muted">${rows.length} matching ${page==="Characters"?(characterFilter==="drafts"?(rows.length===1?"draft":"drafts"):(rows.length===1?"character":"characters")):"output"+(rows.length===1?"":"s")}</p>${cards(rows,emptyMessage)}`;
 }
 function render() {
@@ -348,6 +357,36 @@ async function characterLibraryAction(name:string,action:string){
   }catch(e){if(stillHere())error=String(e);}
   finally{busy=false;render();}
 }
+async function archiveWorlds(worlds:Project[]){
+  if(busy||selected||page!=="Worlds"||!worlds.length)return;
+  const repository=settings.repository,version=navigationVersion;
+  const names=worlds.map(p=>p.name).join("\n");
+  if(!window.confirm("Remove "+worlds.length+" world(s) from the library?\n\n"+names+"\n\nThe selected world folders will move to a recoverable local archive. Shared inputs, inspection reports and original game files will not be deleted. Disk space will not be freed."))return;
+  busy=true;error="";message="";render();
+  let completed=0,lastArchive="",failure="";
+  try{
+    for(const world of worlds){
+      if(repository!==settings.repository)throw Error("Workspace changed; operation stopped.");
+      lastArchive=await invoke<string>("archive_world_project",{repository,project:world.path,confirmed:true});
+      completed++;
+      if(settings.last_project===world.path)settings.last_project=null;
+    }
+  }catch(e){failure=String(e);}
+  try{
+    if(repository===settings.repository){
+      replaceInventory(await invoke<Inventory>("scan_workspace",{repository}));
+      if(version===navigationVersion&&page==="Worlds"&&!selected){
+        if(completed)message=completed+" world(s) removed from library. Latest archive: "+lastArchive;
+        if(failure)error="Stopped after "+completed+" of "+worlds.length+": "+failure;
+      }
+    }
+  }catch(e){
+    if(repository===settings.repository){
+      inventory=null;
+      error="Archived "+completed+" of "+worlds.length+". Refresh inventory: "+String(e)+(failure?" / "+failure:"");
+    }
+  }finally{busy=false;render();}
+}
 async function scan() {
   if (busy||selected) return;
   busy=true;error="";message="";render();
@@ -368,6 +407,23 @@ app.addEventListener("click",async event=>{
       target.setAttribute("aria-expanded",String(open));
       if(open)menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
     }
+    return;
+  }
+  if(target.dataset.worldInfo){
+    closeCharacterMenus();
+    const p=projects().find(p=>p.kind==="Worlds"&&p.path===target.dataset.worldInfo);
+    if(p)window.alert(p.name+"\n"+p.path+"\n"+p.detail+"\nViewer profile: "+(p.viewer_available?"Available":"Not available"));
+    return;
+  }
+  if(target.dataset.worldArchive){
+    closeCharacterMenus();
+    const p=projects().find(p=>p.kind==="Worlds"&&p.path===target.dataset.worldArchive);
+    if(p)await archiveWorlds([p]);
+    return;
+  }
+  if(target.dataset.action==="archive-worlds"){
+    closeCharacterMenus();
+    await archiveWorlds(projects().filter(p=>p.kind==="Worlds"&&(!search||[p.name,p.detail,p.path].join(" ").toLowerCase().includes(search.toLowerCase()))));
     return;
   }
   if(target.dataset.characterAction){
