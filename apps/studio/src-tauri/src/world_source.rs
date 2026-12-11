@@ -37,7 +37,7 @@ fn inspect(root:&Path,name:&str)->AssetScan{
         out.engine="Unreal Engine (cooked container layout detected)".into();
         // Profile is a known adapter choice, not inferred engine minor version.
         let dune_layout=root.join("DuneSandbox/Content/Paks");
-        if name.eq_ignore_ascii_case("Dune: Awakening")&&out.folders.iter().any(|p|Path::new(&p.path).canonicalize().ok()==dune_layout.canonicalize().ok()&&dune_layout.is_dir()){
+        if name.eq_ignore_ascii_case("Dune: Awakening")&&dune_layout.canonicalize().ok().is_some_and(|dune|out.folders.iter().any(|p|Path::new(&p.path).canonicalize().ok().as_ref()==Some(&dune))){
             out.profile=Some("GAME_DuneAwakening".into());
         }
     }
@@ -91,9 +91,11 @@ pub async fn scan_game_maps(app:tauri::AppHandle,repository:String,library:Strin
         let requested=Path::new(&container).canonicalize().map_err(|e|e.to_string())?;
         if !source.folders.iter().any(|f|Path::new(&f.path).canonicalize().ok().as_ref()==Some(&requested)){return Err("Select a detected container folder.".into());}
         let (root,p)=project(app,&repository)?;
+        let dll=p.parent().ok_or("Missing adapter directory")?.join("bin/Debug/net10.0/UnrealInterchange.dll");
+        if !dll.is_file(){return Err("Unreal adapter is not built. Click Prepare Unreal Adapter, then retry Discover Maps.".into());}
         let tmp=tempfile::tempdir().map_err(|e|e.to_string())?;
         let index=tmp.path().join("maps.txt");
-        let (stdout,stderr)=super::hardware::run_capture("dotnet",&["run","--project",&display_path(&p),"--no-build","--","index-mounted-maps",&display_path(&requested),&profile,&display_path(&index),"--authorized"],300,&[],Some(&root))
+        let (stdout,stderr)=super::hardware::run_capture("dotnet",&[&display_path(&dll),"index-mounted-maps",&display_path(&requested),&profile,&display_path(&index),"--authorized"],300,&[],Some(&root))
             .map_err(|e|format!("Map indexing failed. If the adapter is not built, use Prepare Unreal Adapter. No encrypted or inaccessible packages are bypassed. {e}"))?;
         let maps=read_maps(&index)?;
         let mounted_containers=stdout.lines().find_map(|s|s.trim().strip_prefix("Mounted containers: ").and_then(|v|v.parse().ok()));
