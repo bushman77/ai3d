@@ -149,9 +149,7 @@ pub async fn character_library_action(app:tauri::AppHandle,name:String,action:St
         library_action(&root,&name,&action)
     }).await.map_err(|e|e.to_string())?
 }
-#[tauri::command]
-pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String,review_action:Option<String>)->Result<(),String>{
-    tauri::async_runtime::spawn_blocking(move||{
+pub(super) fn launch_character_job(app:tauri::AppHandle,expected_root:&Path,name:String,mode:String,review_action:Option<String>)->Result<String,String>{
         if !cfg!(target_os="linux"){return Err("Generation execution currently requires Linux systemd scopes. Windows job control is not yet enabled.".into());}
         if !["manual","guided","automatic"].contains(&mode.as_str()){return Err("Unknown generation mode".into());}
         let review_action=review_action.unwrap_or_else(||"continue".into());
@@ -160,6 +158,7 @@ pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String,re
         let settings=load_settings(app.clone())?;
         settings.performance.validate()?;
         let root=checked_root(&settings.repository)?;
+        if root!=expected_root{return Err("Workspace changed before dispatch.".into());}
         read_character_design(&root,&name)?;
         let dir=home(&root,&name);
         let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
@@ -205,9 +204,46 @@ pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String,re
             .arg(python).args(["-u","-X","utf8","-m","ai3d.studio_character_job","--name",name.as_str(),"--mode",mode.as_str(),"--unit",unit.as_str(),"--runtimes",runtime_json.as_str(),"--performance",performance_json.as_str(),"--review-action",review_action.as_str()])
             .current_dir(&root).stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(err))
             .spawn().map_err(|e|format!("Cannot launch managed Linux generation scope: {e}"))?;
-        *slot=Some(Active{child,root,name,unit,mode});Ok(())
-    }).await.map_err(|e|e.to_string())?
+        let launched=unit.clone();
+        *slot=Some(Active{child,root,name,unit,mode});Ok(launched)
 }
+pub(super) fn runner_busy(root:&Path)->Result<bool,String>{
+    let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
+    if slot.is_some(){return Ok(true);}
+    let mut warnings=vec![];
+    for dir in super::folders(&root.join("outputs"),&mut warnings){
+        if let Some(s)=read_state(&dir){
+            if scope_active(s["unit"].as_str().unwrap_or("")){return Ok(true);}
+        }
+    }
+    Ok(false)
+}
+pub(super) fn queue_run_status(root:&Path,name:&str,unit:&str)->Result<(String,String),String>{
+    let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
+    if slot.as_ref().is_some_and(|a|a.unit==unit&&a.root==root&&a.name==name)||scope_active(unit){
+        return Ok(("running".into(),"Managed generation scope is active.".into()));
+    }
+    if let Some(s)=read_state(&home(root,name)){
+        if s["unit"].as_str()==Some(unit){
+            let phase=s["phase"].as_str().unwrap_or("interrupted");
+            let phase=if phase=="running"{"interrupted"}else{phase};
+            return Ok((phase.into(),s["message"].as_str().unwrap_or("Worker exited.").into()));
+        }
+    }
+    Ok(("interrupted".into(),"Worker no longer active; inspect checkpoints before resuming.".into()))
+}
+pub(super) fn cancel_owned_run(root:&Path,name:&str,unit:&str)->Result<(),String>{
+    let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
+    if !slot.as_ref().is_some_and(|a|a.root==root&&a.name==name&&a.unit==unit){
+        return Err("This Studio session does not own the active generation scope.".into());
+    }
+    stop(&mut slot,Some(name))
+}
+#[tauri::command]
+pub async fn start_character_job(app:tauri::AppHandle,name:String,mode:String,review_action:Option<String>)->Result<(),String>{
+    super::inference_queue::enqueue_character(app,name,mode,review_action).await
+}
+
 fn stop(slot:&mut Option<Active>,name:Option<&str>)->Result<(),String>{
     reap(slot);
     let a=slot.as_mut().ok_or("No active Studio job")?;
