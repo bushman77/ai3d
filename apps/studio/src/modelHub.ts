@@ -83,12 +83,22 @@ function defaultButton(m:Model){
   if(data?.assignments[m.role]===m.id)return '<span class="found">Default '+esc(roleName(m.role))+'</span>';
   return '<button type="button" data-hub="set-default" data-id="'+esc(m.id)+'"'+(busy||m.file?.present===false?" disabled":"")+'>Set as default</button>';
 }
+const recipeId=(r:Recipe)=>"recipe:"+r.id;
+const recipeSelectable=(r:Recipe)=>r.files.length>0&&r.files.every(f=>f.present);
+function recipeDefaultButton(r:Recipe){
+  const selected=data?.assignments[r.role]===recipeId(r);
+  return '<div class="actions">'+(selected?'<span class="'+(recipeSelectable(r)?'found':'muted')+'">Default '+esc(roleName(r.role))+(recipeSelectable(r)?'':' · Files missing or unverified')+'</span>':'<button type="button" data-hub="set-recipe-default" data-id="'+esc(r.id)+'"'+(busy||!recipeSelectable(r)?" disabled":"")+'>Set as default</button>')+
+    (!recipeSelectable(r)?'<small class="muted">'+(r.files.length?'Locate all required files first.':'Runtime-managed weights are not yet verified.')+'</small>':'')+'</div>';
+}
 function defaultSummary(){
   return '<section class="panel"><div class="section-head"><h3>Studio default models</h3><button data-hub="tab" data-tab="assignments">Manage defaults</button></div>'+
-    providerRoles.map(([r,l])=>{
-      const m=data?.models.find(m=>m.id===data?.assignments[r]&&m.role===r);
-      return '<div class="hub-row"><div><strong>'+esc(l)+(r==="reasoning"?' · Primary assistant':'')+'</strong><small>'+esc(m?.name||"Not assigned")+'</small>'+(m?'<span class="path">'+esc(m.path||m.endpoint||"")+'</span>':"")+'</div><span class="'+(m&&m.file?.present!==false?"found":"muted")+'">'+(m?(m.file?.present===false?"File missing":"Selected"):"Unassigned")+'</span></div>';
-    }).join("")+'<p class="muted">Defaults are saved in this workspace. Selecting a default does not start an engine or load weights. Inference execution is not connected yet.</p></section>';
+    roles.map(([r,l])=>{
+      const id=data?.assignments[r];
+      const m=data?.models.find(m=>m.id===id&&m.role===r);
+      const recipe=data?.catalogue.find(x=>recipeId(x)===id&&x.role===r);
+      const missing=m?.file?.present===false||(recipe&&!recipeSelectable(recipe));
+      return '<div class="hub-row"><div><strong>'+esc(l)+(r==="reasoning"?' · Primary assistant':'')+'</strong><small>'+esc(m?.name||recipe?.name||(id?"Saved selection unavailable":"Not assigned"))+'</small>'+(m?'<span class="path">'+esc(m.path||m.endpoint||"")+'</span>':recipe?'<small>'+esc(recipe.backend)+'</small>':"")+'</div><span class="'+((m||recipe)&&!missing?"found":"muted")+'">'+(missing?"Files missing / unverified":m||recipe?"Selected":id?"Unavailable":"Unassigned")+'</span></div>';
+    }).join("")+'<p class="muted">Defaults are saved in this workspace. Selecting a model or recipe does not start inference. File presence is not runtime compatibility; execution is not connected to these defaults yet.</p></section>';
 }
 function modelRow(m:Model){
   return '<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+esc(roleName(m.role))+' · '+esc(m.source)+(m.file?' · '+(m.file.present?'File found':'File missing'):'')+'</small><span class="path">'+esc(m.path||m.endpoint||"")+'</span>'+(m.model?'<small>'+esc(m.model)+'</small>':'')+(m.revision?'<small>Revision '+esc(m.revision.slice(0,12))+'</small>':'')+'</div>'+defaultButton(m)+
@@ -192,7 +202,7 @@ const fitLabels:Record<WeightFit,string>={gpu_candidate:"Within GPU weight budge
 
 function recipeCard(r:Recipe){
     const count=r.files.filter(f=>f.present).length;
-    return '<section class="panel hub-recipe"><div class="hub-row"><div><strong>'+esc(r.name)+'</strong><small>'+esc(roleName(r.role))+' · '+esc(r.backend)+'</small></div><span class="'+(r.files.length&&count===r.files.length?'found':'muted')+'">'+(r.files.length?count+'/'+r.files.length+' files found':'Runtime-managed')+'</span></div><p>'+esc(r.note)+'</p><details'+(r.files.some(f=>!f.present||f.overridden)?' open':'')+'><summary>Model files and locations</summary>'+r.files.map(componentRow).join("")+'</details><button data-hub="inspect" data-repo="'+esc(r.repo)+'"'+disabled()+'>Browse repository</button></section>';
+    return '<section class="panel hub-recipe"><div class="hub-row"><div><strong>'+esc(r.name)+'</strong><small>'+esc(roleName(r.role))+' · '+esc(r.backend)+'</small></div><span class="'+(r.files.length&&count===r.files.length?'found':'muted')+'">'+(r.files.length?count+'/'+r.files.length+' files found':'Runtime-managed')+'</span></div>'+recipeDefaultButton(r)+'<p>'+esc(r.note)+'</p><details'+(r.files.some(f=>!f.present||f.overridden)?' open':'')+'><summary>Model files and locations</summary>'+r.files.map(componentRow).join("")+'</details><button data-hub="inspect" data-repo="'+esc(r.repo)+'"'+disabled()+'>Browse repository</button></section>';
 }
 function localRecipe(r:Recipe){
   // A shared encoder/VAE alone must not make two diffusion recipes appear installed.
@@ -306,7 +316,17 @@ function library(){
     '<p class="muted">Capability is user-declared. Registering does not load the model.</p><label><input type="checkbox" name="make_default"'+disabled()+'> Use as default for selected role</label><button class="primary"'+disabled()+'>Register model</button></form></section>';
 }
 function assignments(){
-  return '<h2>Default model assignments</h2><p class="muted">Choose a registered model for each role. Reasoning / LLM is the primary assistant model. These preferences are saved locally; selecting a default does not start inference.</p><section class="panel">'+roles.map(([r,l])=>'<form class="hub-row hub-inline" data-hub-form="assign"><strong>'+l+'</strong><input type="hidden" name="role" value="'+r+'"><select name="id" aria-label="'+l+'"><option value="">Unassigned</option>'+ (data?.models||[]).filter(m=>m.role===r).map(m=>'<option value="'+esc(m.id)+'"'+(data?.assignments[r]===m.id?' selected':'')+'>'+esc(m.name)+'</option>').join("")+'</select><button'+disabled()+'>Save</button></form>').join("")+'</section>';
+  return '<h2>Default model assignments</h2><p class="muted">Choose a registered model or configured pipeline recipe for each role. Missing or unverified recipe files must be configured before selection. Reasoning / LLM is the primary assistant. Defaults do not start inference.</p><section class="panel">'+roles.map(([r,l])=>{
+    const selected=data?.assignments[r];
+    const models=(data?.models||[]).filter(m=>m.role===r);
+    const recipes=(data?.catalogue||[]).filter(m=>m.role===r);
+    const unknown=selected&&!models.some(m=>m.id===selected)&&!recipes.some(m=>recipeId(m)===selected);
+    return '<form class="hub-row hub-inline" data-hub-form="assign"><strong>'+esc(l)+'</strong><input type="hidden" name="role" value="'+r+'"><select name="id" aria-label="'+esc(l)+'"><option value="">Unassigned</option>'+
+      (unknown?'<option selected disabled value="'+esc(selected)+'">Saved selection unavailable</option>':'')+
+      models.map(m=>'<option value="'+esc(m.id)+'"'+(selected===m.id?' selected':'')+(m.file?.present===false&&selected!==m.id?' disabled':'')+'>'+esc(m.name)+(m.file?.present===false?' · File missing':'')+'</option>').join("")+
+      recipes.map(m=>'<option value="'+esc(recipeId(m))+'"'+(selected===recipeId(m)?' selected':'')+(!recipeSelectable(m)&&selected!==recipeId(m)?' disabled':'')+'>'+esc(m.name)+(recipeSelectable(m)?' · Configured recipe':' · Files missing / unverified')+'</option>').join("")+
+      '</select><button'+disabled()+'>Save</button></form>';
+  }).join("")+'</section>';
 }
 export function renderModelHub(){
   return '<h1>Model Hub</h1><p class="lead">Discover, manage and assign AI models. Local-first, powered by Hugging Face.</p>'+
@@ -320,6 +340,12 @@ async function inspectRepo(repo:string){candidateContext=null;tab="browse";curre
 export async function handleHubClick(target:HTMLElement,redraw:()=>void){
   const action=target.dataset.hub;
   if(action==="tab"){tab=target.dataset.tab as Tab;redraw();if(tab==="providers"&&!providers)void refreshProviders(redraw);return;}
+  if(action==="set-recipe-default"){
+    const r=data?.catalogue.find(r=>r.id===target.dataset.id);
+    if(!r||!recipeSelectable(r)||busy)return;
+    await operation("Saving pipeline default…",async()=>{await request({action:"assign",role:r.role,id:recipeId(r)});await refresh();notice=r.name+" is now the default for "+roleName(r.role)+".";},redraw);
+    return;
+  }
   if(action==="set-default"){
     const m=data?.models.find(m=>m.id===target.dataset.id);
     if(!m?.role||m.file?.present===false||busy)return;
