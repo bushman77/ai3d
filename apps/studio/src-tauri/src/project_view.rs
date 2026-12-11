@@ -301,6 +301,71 @@ pub async fn stop_world_viewer()->Result<(),String>{
     tauri::async_runtime::spawn_blocking(move||{stop();Ok(())}).await.map_err(|e|e.to_string())?
 }
 
+
+ // Only move an entire recognized direct-child page library. Do not infer
+ // ownership of external profiles, inspection reports, source assets or hardlinks.
+fn world_archive_source(root:&Path,project:&str)->Result<PathBuf,String>{
+    let outputs=root.join("outputs");
+    let parent=outputs.join("unreal");
+    for folder in [&outputs,&parent]{
+        let m=fs::symlink_metadata(folder).map_err(|e|e.to_string())?;
+        if !m.is_dir()||m.file_type().is_symlink()||folder.canonicalize().map_err(|e|e.to_string())?!=*folder{
+            return Err("World output directory must be a real workspace directory.".into());
+        }
+    }
+    let requested=Path::new(project);
+    let name=requested.file_name().ok_or("Missing world name")?;
+    let dir=parent.join(name);
+    // The exact discovered path is required; reject aliases and traversal.
+    if project!=dir.to_string_lossy().as_ref()&&project!=display_path(&dir){
+        return Err("Select a direct world library from the current workspace.".into());
+    }
+    for item in [&dir, &dir.join("pages"), &dir.join("meshes"), &dir.join("index.json")]{
+        let m=fs::symlink_metadata(item).map_err(|e|e.to_string())?;
+        if m.file_type().is_symlink()||item.canonicalize().map_err(|e|e.to_string())?!=*item{
+            return Err("World library contains an aliased root or required entry.".into());
+        }
+    }
+    if !super::world_index(&dir){return Err("Not a recognized world page library.".into());}
+    Ok(dir)
+}
+fn archive_world(root:&Path,project:&str)->Result<PathBuf,String>{
+    let dir=world_archive_source(root,project)?;
+    let archive=dir.parent().ok_or("Missing world parent")?.join(".studio-world-archive");
+    match fs::create_dir(&archive){
+        Ok(())=>{},
+        Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{},
+        Err(e)=>return Err(e.to_string())
+    }
+    let m=fs::symlink_metadata(&archive).map_err(|e|e.to_string())?;
+    if !m.is_dir()||m.file_type().is_symlink()||archive.canonicalize().map_err(|e|e.to_string())?!=archive{
+        return Err("Unsafe world archive directory.".into());
+    }
+    let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();
+    let container=archive.join(format!("{}-{}",std::process::id(),stamp));
+    // Exclusive directory creation makes the destination collision-safe.
+    fs::create_dir(&container).map_err(|e|e.to_string())?;
+    let destination=container.join(dir.file_name().ok_or("Missing world name")?);
+    if let Err(e)=fs::rename(&dir,&destination){
+        let _=fs::remove_dir(&container);
+        return Err(format!("World was not archived: {e}"));
+    }
+    Ok(destination)
+}
+#[tauri::command]
+pub async fn archive_world_project(app:tauri::AppHandle,repository:String,project:String,confirmed:bool)->Result<String,String>{
+    if !confirmed{return Err("Confirm removal of this world from the library.".into());}
+    tauri::async_runtime::spawn_blocking(move||{
+        // Serialize against opening/stopping the embedded viewer.
+        let mut slot=SESSION.try_lock().map_err(|_|"A world viewer operation is already running.")?;
+        let root=checked_root(&load_settings(app.clone())?.repository)?;
+        if checked_root(&repository)?!=root{return Err("Workspace changed; refresh and retry.".into());}
+        let dir=world_archive_source(&root,&project)?;
+        if slot.as_ref().is_some_and(|s|s.project==display_path(&dir)){stop_session(&mut slot);}
+        archive_world(&root,&project).map(|p|display_path(&p))
+    }).await.map_err(|e|e.to_string())?
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -316,6 +381,31 @@ mod tests{
         assert!(asset_path(&root,"../building.glb").is_err());
         assert!(asset_path(&root,&display_path(&root.join("building.glb"))).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test] fn archive_world_preserves_other_projects_and_external_reports(){
+        let tmp=std::env::temp_dir().join(format!("ai3d-world-archive-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir_all(&tmp).unwrap();
+        let root=tmp.canonicalize().unwrap();
+        let parent=root.join("outputs/unreal");
+        let a=parent.join("world_a");
+        let b=parent.join("world_b");
+        for dir in [&a,&b]{
+            fs::create_dir_all(dir.join("pages")).unwrap();
+            fs::create_dir_all(dir.join("meshes")).unwrap();
+            fs::write(dir.join("index.json"),r#"{"schema":"ai3d.world-preview-pages.v1"}"#).unwrap();
+        }
+        fs::write(a.join("meshes/shared.bin"),b"shared").unwrap();
+        fs::hard_link(a.join("meshes/shared.bin"),b.join("meshes/shared.bin")).unwrap();
+        fs::write(parent.join("shared-report.json"),b"report").unwrap();
+        assert!(archive_world(&root,&display_path(&parent)).is_err());
+        assert!(archive_world(&root,&display_path(&a.join("pages"))).is_err());
+        let archived=archive_world(&root,&display_path(&a)).unwrap();
+        assert!(!a.exists());
+        assert_eq!(fs::read(archived.join("meshes/shared.bin")).unwrap(),b"shared");
+        assert_eq!(fs::read(b.join("meshes/shared.bin")).unwrap(),b"shared");
+        assert_eq!(fs::read(parent.join("shared-report.json")).unwrap(),b"report");
+        assert!(archive_world(&root,&display_path(&a)).is_err());
+        fs::remove_dir_all(&root).unwrap();
     }
     #[test] fn refuses_to_guess_world_profiles(){
         let root=Path::new("/example");
