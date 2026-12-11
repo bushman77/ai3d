@@ -31,6 +31,17 @@ let inventory: Inventory | null = null;
 let selected: Project | null = null;
 let search = "";
 let busy = false;
+type ArchivedWorld={id:string;name:string;logical_bytes:number;exclusive_allocated_bytes:number|null;files:number};
+let archiveRepository="",worldArchive:ArchivedWorld[]|null=null;
+const storageSize=(bytes:number)=>bytes>=1024**3?(bytes/1024**3).toFixed(2)+" GiB":bytes>=1024**2?(bytes/1024**2).toFixed(2)+" MiB":bytes>=1024?(bytes/1024).toFixed(1)+" KiB":bytes+" B";
+function worldArchivePanel(){
+  if(archiveRepository!==settings.repository||worldArchive===null)return "";
+  const rows=worldArchive;
+  return '<section class="panel world-archive-panel"><div class="section-head"><h2>World archive ('+rows.length+')</h2><button data-action="close-world-archive">Close</button></div>'+
+    '<p class="muted">Recover removed worlds or permanently delete their archived folders. Logical size includes hard links. On Unix, exclusive allocated size excludes multiply-linked files; actual freed space may differ. External reports and source assets are not included.</p>'+
+    (rows.length?'<div class="actions"><button class="character-card-delete" data-action="purge-world-archive" '+(busy?"disabled":"")+'>Permanently delete all '+rows.length+' archived worlds</button></div>': '<p>No archived worlds.</p>')+
+    rows.map(w=>'<div class="world-archive-row"><div><strong>'+escape(w.name)+'</strong><small class="muted">'+escape(w.id)+' · '+w.files.toLocaleString()+' files · '+storageSize(w.logical_bytes)+' logical'+(w.exclusive_allocated_bytes===null?' · reclaimable space unknown':' · '+storageSize(w.exclusive_allocated_bytes)+' exclusively allocated')+'</small></div><div class="actions"><button data-world-restore="'+escape(w.id)+'" '+(busy?"disabled":"")+'>Restore</button><button class="character-card-delete" data-world-purge="'+escape(w.id)+'" '+(busy?"disabled":"")+'>Delete permanently</button></div></div>').join("")+'</section>';
+}
 let starting = true;
 type CharacterDesign={name:string;positive_prompt:string;negative_prompt:string;generation:ImageGeneration};
 let characterDesign:CharacterDesign|null=null;
@@ -227,8 +238,8 @@ function content() {
   const emptyMessage=page==="Characters"&&characterFilter==="drafts"?(search?"No saved drafts match this filter.":"No saved character drafts in this workspace. Click Create New, enter a name and positive prompt, then Save draft."):undefined;
   return `<h1>${escape(label(page))}</h1><p class="lead">${escape(descriptions[page]||"Browse all recognized local pipeline outputs.")}</p>
     <div class="actions"><input id="search" aria-label="Filter projects" placeholder="Filter projects…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button>${page==="Characters"?'<button class="primary" data-action="new-character">+ Create New</button><button data-action="image-generation-settings">Generation settings</button>'+ (characterDesign&&characterDirty&&characterRepository===settings.repository?'<button data-action="resume-character-design">Continue unsaved design</button>':""):""}</div>
-    ${page==="Characters"?characterTabs():page==="Worlds"?'<div class="actions"><button data-action="archive-worlds" '+(busy||!rows.length?"disabled":"")+'>Delete displayed worlds (recoverable)</button></div><p class="muted">Deleted worlds move into a local archive. Shared inputs and reports are kept; disk space is not freed.</p>':""}
-    <p class="muted">${rows.length} matching ${page==="Characters"?(characterFilter==="drafts"?(rows.length===1?"draft":"drafts"):(rows.length===1?"character":"characters")):"output"+(rows.length===1?"":"s")}</p>${cards(rows,emptyMessage)}`;
+    ${page==="Characters"?characterTabs():page==="Worlds"?'<div class="actions"><button data-action="archive-worlds" '+(busy||!rows.length?"disabled":"")+'>Delete displayed worlds (recoverable)</button><button data-action="show-world-archive" '+(busy?"disabled":"")+'>World archive</button></div><p class="muted">Deleted worlds move into a local archive. Shared inputs and reports are kept; disk space is not freed until permanent deletion.</p>':""}
+    <p class="muted">${rows.length} matching ${page==="Characters"?(characterFilter==="drafts"?(rows.length===1?"draft":"drafts"):(rows.length===1?"character":"characters")):"output"+(rows.length===1?"":"s")}</p>${cards(rows,emptyMessage)}${page==="Worlds"?worldArchivePanel():""}`;
 }
 function render() {
   // The editor owns its viewport lifecycle. Do not tear it down because
@@ -357,6 +368,49 @@ async function characterLibraryAction(name:string,action:string){
   }catch(e){if(stillHere())error=String(e);}
   finally{busy=false;render();}
 }
+async function refreshWorldArchive(){
+  if(busy||selected||page!=="Worlds")return;
+  const repository=settings.repository;
+  busy=true;error="";message="";archiveRepository=repository;worldArchive=null;render();
+  try{
+    const rows=await invoke<ArchivedWorld[]>("list_archived_worlds",{repository});
+    if(repository===settings.repository){archiveRepository=repository;worldArchive=rows;}
+  }catch(e){if(repository===settings.repository)error=String(e);}
+  finally{busy=false;render();}
+}
+async function changeArchivedWorlds(rows:ArchivedWorld[],action:"restore"|"purge"){
+  if(busy||selected||page!=="Worlds"||archiveRepository!==settings.repository||!rows.length)return;
+  const repository=settings.repository;
+  const names=rows.map(w=>w.name+" ("+w.id+")").join("\n");
+  if(action==="purge"){
+    if(window.prompt("Permanently delete "+rows.length+" archived world(s)? This cannot be undone. External reports and original game data are not removed.\n\n"+names+"\n\nType DELETE to confirm.")!=="DELETE")return;
+  }else if(!window.confirm("Restore "+names+" to the active Worlds library? Existing folders are never intentionally overwritten."))return;
+  busy=true;error="";message="";render();
+  let completed=0,fail="";
+  try{
+    for(const w of rows){
+      if(repository!==settings.repository)throw Error("Workspace changed; stopped.");
+      await invoke("archived_world_action",{repository,id:w.id,action,confirmation:action==="purge"?"DELETE":"RESTORE"});
+      completed++;
+    }
+  }catch(e){fail=String(e);}
+  try{
+    if(repository===settings.repository){
+      worldArchive=null;
+      const next=await invoke<Inventory>("scan_workspace",{repository});
+      if(repository===settings.repository)replaceInventory(next);
+      const archives=await invoke<ArchivedWorld[]>("list_archived_worlds",{repository});
+      if(repository===settings.repository){archiveRepository=repository;worldArchive=archives;}
+    }
+  }catch(e){fail+=(fail?" / ":"")+String(e);}
+  finally{
+    if(repository===settings.repository){
+      message=completed+" of "+rows.length+" archived world(s) "+(action==="purge"?"permanently removed.":"restored.");
+      if(fail)error=fail;
+    }
+    busy=false;render();
+  }
+}
 async function archiveWorlds(worlds:Project[]){
   if(busy||selected||page!=="Worlds"||!worlds.length)return;
   const repository=settings.repository,version=navigationVersion;
@@ -375,6 +429,7 @@ async function archiveWorlds(worlds:Project[]){
   try{
     if(repository===settings.repository){
       replaceInventory(await invoke<Inventory>("scan_workspace",{repository}));
+      if(worldArchive!==null&&archiveRepository===repository){worldArchive=null;worldArchive=await invoke<ArchivedWorld[]>("list_archived_worlds",{repository});}
       if(version===navigationVersion&&page==="Worlds"&&!selected){
         if(completed)message=completed+" world(s) removed from library. Latest archive: "+lastArchive;
         if(failure)error="Stopped after "+completed+" of "+worlds.length+": "+failure;
@@ -407,6 +462,14 @@ app.addEventListener("click",async event=>{
       target.setAttribute("aria-expanded",String(open));
       if(open)menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
     }
+    return;
+  }
+  if(target.dataset.action==="show-world-archive"){await refreshWorldArchive();return;}
+  if(target.dataset.action==="close-world-archive"){worldArchive=null;render();return;}
+  if(target.dataset.action==="purge-world-archive"){await changeArchivedWorlds(worldArchive||[],"purge");return;}
+  if(target.dataset.worldRestore||target.dataset.worldPurge){
+    const row=worldArchive?.find(w=>w.id===(target.dataset.worldRestore||target.dataset.worldPurge));
+    if(row)await changeArchivedWorlds([row],target.dataset.worldRestore?"restore":"purge");
     return;
   }
   if(target.dataset.worldInfo){
