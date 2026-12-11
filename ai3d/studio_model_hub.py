@@ -389,6 +389,8 @@ def register(root, req):
     role = req.get("role")
     require(0 < len(name) <= 160 and role in ROLES, "Enter a name and model capability")
     source = req.get("source")
+    make_default = req.get("make_default", False)
+    require(isinstance(make_default, bool), "Invalid default model selection")
     record = dict(id=uuid.uuid4().hex, name=name, role=role, source=source)
     if source == "local":
         path = resolve(root, req.get("path", "")).resolve()
@@ -416,8 +418,13 @@ def register(root, req):
                          if m.get("source") == "server" and m.get("endpoint") == record["endpoint"]
                          and m.get("model") == record["model"] and m.get("role") == role), None)
         if existing is not None:
+            if make_default:
+                data["assignments"][role] = existing["id"]
+                save_registry(root, data)
             return existing
     data["models"].append(record)
+    if make_default:
+        data["assignments"][role] = record["id"]
     save_registry(root, data)
     return record
 
