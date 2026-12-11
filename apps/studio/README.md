@@ -1026,3 +1026,20 @@ In Worlds, open the three-dot card menu to open a world, inspect its project inf
 Removal is an atomic directory rename for each recognized direct-child library under `outputs/unreal`, into `outputs/unreal/.studio-world-archive/<unique-id>/<original-name>`. The archive is outside active discovery. It does not reclaim storage, delete external terrain/profile dependencies or inspection reports, alter hard-linked geometry belonging to other libraries, or access original game files. A matching embedded viewer session is stopped before the move. The native action rejects aliases, unrelated projects and changed workspace roots. Open **World archive** in Worlds to see archived names, file counts, logical bytes and (on Unix) allocated blocks belonging to singly-linked files. These estimates are not guaranteed reclaimed space; batch deletion of shared hard links can reclaim more than their individual estimates, and filesystem compression, snapshots and open handles can change actual storage usage. Windows shows logical size only. Restore refuses an occupied original name. Permanent deletion of one or all displayed archive entries requires typing DELETE. Purge is scoped to recognized archived world folders and refuses symlinks, unexpected special files, Windows reparse points and cross-device descendants. A filesystem error can leave a partially purged archive; Studio reports the failure rather than claiming success. Keep external dependency reports until a later ownership-aware cleanup feature; legacy profiles do not establish exclusive ownership.
 
 Native regression: `cargo test --manifest-path apps/studio/src-tauri/Cargo.toml archive_world_preserves_other_projects_and_external_reports`.
+
+## WI-001B: Steam game discovery
+
+In Worlds, click **Import World**, then explicitly click **Scan Steam Games**.
+Studio reads local Steam metadata on Linux (including Flatpak and common
+Steam roots) and Windows (registry and standard installation paths). It reads
+registered secondary libraries and verifies the directories recorded by
+appmanifest files. Choose **Browse Steam Library** to include an additional
+library containing steamapps. Results are filterable by game name, App ID or
+installation path; selecting a result shows its local source and build ID.
+
+This native read-only stage does not run games, contact Steam, download images,
+mount archives or extract geometry. A manifest and existing directory establish
+an installation candidate, not proof of complete files or importability.
+Missing libraries and malformed metadata are reported. Other launchers,
+engine identification, local artwork, asset scan and map enumeration are
+follow-up stages. Tests: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml steam_discovery.
