@@ -282,3 +282,11 @@ main.editor-main{padding:0;display:flex;flex-direction:column;overflow:hidden}
 .turnaround-missing{display:grid;place-items:center;aspect-ratio:2/3;background:#0e151e;color:#9aabba}
 .turnaround-card>small{font-size:11px;color:#a8b6c5}
 @media(max-width:950px){.turnaround-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.world-archive-panel{margin-top:24px}
+.world-archive-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid var(--line)}
+.world-archive-row>div:first-child{min-width:0;overflow-wrap:anywhere}
+.world-archive-row small{display:block;margin-top:5px}
+.world-archive-row .actions{flex-shrink:0;margin:0}
+.world-archive-panel .character-card-delete{color:#ff9c9c}
+@media(max-width:850px){.world-archive-row{align-items:stretch;flex-direction:column}}
