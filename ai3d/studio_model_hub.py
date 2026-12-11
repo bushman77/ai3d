@@ -449,7 +449,7 @@ def declare(root, req):
     return item
 
 def scan_local_gguf(root):
-    """Bounded offline discovery; GGUF magic is evidence of format, not capability."""
+    """Bounded offline discovery of GGUF files with nonzero declared tensor counts."""
     data = read_registry(root)
     roots = [root / "models", Path.home() / "models", Path.home() / "llama.cpp" / "models"]
     if data.get("download_directory"):
@@ -499,14 +499,22 @@ def scan_local_gguf(root):
                             known.add(p)
                             try:
                                 with p.open("rb") as handle:
-                                    if handle.read(4) != b"GGUF":
-                                        continue
+                                    header = handle.read(24)
+                                if len(header) != 24 or header[:4] != b"GGUF":
+                                    continue
+                                endian = "little" if int.from_bytes(header[4:8], "little") in (2, 3) else "big"
+                                if int.from_bytes(header[4:8], endian) not in (2, 3):
+                                    continue
+                                tensors = int.from_bytes(header[8:16], endian)
+                                if tensors == 0:
+                                    continue
                                 n = item.stat(follow_symlinks=False).st_size
                                 lower = item.name.lower()
                                 companion = any(k in lower for k in ("mmproj","projector","vae","encoder","lora","adapter","controlnet"))
+                                diffusion = any(k in lower for k in ("qwen-image", "qwen_image", "stable-diffusion", "stable_diffusion", "flux.1", "flux1", "sdxl"))
                                 shard = bool(re.search(r"\d{5}-of-\d{5}", lower))
                                 candidates.append(dict(path=str(p), name=item.name, bytes=n,
-                                                       kind="companion" if companion else "shard" if shard else "unclassified"))
+                                                       kind="companion" if companion else "shard" if shard else "possible_diffusion" if diffusion else "unclassified"))
                             except OSError as exc:
                                 if len(warnings) < 30:
                                     warnings.append(f"{p}: {exc}")
