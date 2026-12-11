@@ -74,7 +74,10 @@ def validate_turnaround(home, stage):
         # Exact file duplicates are a cheap sanity check, not a semantic
         # orientation classifier. Human inspection is still mandatory.
         with path.open("rb") as image:
-            digest = hashlib.file_digest(image, "sha256").hexdigest()
+            hasher = hashlib.sha256()
+            for chunk in iter(lambda: image.read(1024 * 1024), b""):
+                hasher.update(chunk)
+            digest = hasher.hexdigest()
         if digest in seen:
             raise RuntimeError(f"Exact duplicate views: {seen[digest]} and {filename}; regenerate one.")
         seen[digest] = filename
