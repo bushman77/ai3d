@@ -13,8 +13,9 @@ class ModelHubTests(unittest.TestCase):
             models = root / "models"
             models.mkdir()
             for name in ("qwen.gguf", "mmproj.gguf", "split-00001-of-00002.gguf",
-                         "registered.gguf", "pipeline.gguf"):
-                (models / name).write_bytes(b"GGUF" + b"fixture")
+                         "registered.gguf", "pipeline.gguf", "qwen-image-edit.gguf"):
+                (models / name).write_bytes(b"GGUF" + (3).to_bytes(4,"little") + (1).to_bytes(8,"little") + (0).to_bytes(8,"little"))
+            (models / "ggml-vocab-llama.gguf").write_bytes(b"GGUF" + (3).to_bytes(4,"little") + bytes(16))
             (models / "invalid.gguf").write_bytes(b"not a gguf")
             hub.register(root, dict(source="local", name="Registered", role="reasoning",
                                     path=str(models / "registered.gguf")))
@@ -23,7 +24,7 @@ class ModelHubTests(unittest.TestCase):
                 result = hub.dispatch(root, {"action":"scan_local_gguf"})
             self.assertEqual({c["name"]:c["kind"] for c in result["candidates"]},
                              {"qwen.gguf":"unclassified", "mmproj.gguf":"companion",
-                              "split-00001-of-00002.gguf":"shard"})
+                              "split-00001-of-00002.gguf":"shard", "qwen-image-edit.gguf":"possible_diffusion"})
             self.assertEqual(len(hub.read_registry(root)["models"]), 1)
 
     def test_provider_registration_deduplicates_without_local_weights(self):
