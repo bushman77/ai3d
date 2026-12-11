@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
-import {pipelinePanel,turnaroundReview,jobsPanel,jobFor,jobLocked,jobLaunchAvailable,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView} from "./characterJobs";
+import {pipelinePanel,turnaroundReview,jobsPanel,jobFor,jobLocked,jobLaunchAvailable,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView, queueAction } from "./characterJobs";
 import {mountProjectEditor} from "./projectEditor";
 import {groupAssets,assetFormatLabel,hydrateAssetThumbnails,stopAssetThumbnails,retryAssetThumbnails,mountAssetInspector,type Asset} from "./assetBrowser";
 import { testCompute } from "./computeSettings";
@@ -586,6 +586,7 @@ app.addEventListener("click",async event=>{
     return;
   }
   if(target.dataset.action==="cancel-character-job"){if(characterDesign)await cancelJob(characterDesign.name,refreshJobPanels);return;}
+  if(target.dataset.queueAction){await queueAction(target.dataset.queueAction,target.dataset.queueId||null,refreshJobPanels);return;}
   if(target.dataset.cancelCharacterJob){await cancelJob(target.dataset.cancelCharacterJob,refreshJobPanels);return;}
   if(target.dataset.openCharacterJob){await openCharacter(target.dataset.openCharacterJob);return;}
   if(target.dataset.action==="inspect-character-assets"){
