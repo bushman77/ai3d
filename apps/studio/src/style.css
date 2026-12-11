@@ -291,3 +291,5 @@ main.editor-main{padding:0;display:flex;flex-direction:column;overflow:hidden}
 .world-archive-panel .character-card-delete{color:#ff9c9c}
 @media(max-width:850px){.world-archive-row{align-items:stretch;flex-direction:column}}
 
+
+.asset-kit{margin-top:12px;padding:14px}.asset-kit h3{margin:0}.asset-kit-files{max-height:360px;overflow:auto;border-top:1px solid var(--line);padding-top:10px}.asset-kit-files p{margin:4px 0;overflow-wrap:anywhere}#asset-kit-search{width:min(100%,480px)}
