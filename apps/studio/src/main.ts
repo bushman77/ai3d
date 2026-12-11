@@ -2,7 +2,6 @@ import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
 import {pipelinePanel,turnaroundReview,jobsPanel,jobFor,jobLocked,jobLaunchAvailable,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView} from "./characterJobs";
 import {mountProjectEditor} from "./projectEditor";
-import {worldImportOpen,openWorldImport,closeWorldImport,renderWorldImport,bindWorldImport,handleWorldImportClick} from "./worldImport";
 import { testCompute } from "./computeSettings";
 import { openInference, saveInference } from "./inferenceSettings";
 import { requestManagedInstall, cancelManagedInstall, confirmManagedInstall, requestPackageInstall, cancelPackageInstall, confirmPackageInstall, recordEntryToggle, saveInstallLocation, openDependencies, setDependencyFilter, setDependencyScope, recordDependencyToggle, configureDependency, findRuntimeRelease, closeRuntimeRelease } from "./dependencySettings";
@@ -112,7 +111,7 @@ const webgl = (() => {
   } catch { return "WebGL2 unavailable"; }
 })();
 function leaveEditor(){unmountEditor?.();unmountEditor=null;selected=null;}
-function navigate(next: Page) { closeWorldImport(); navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
+function navigate(next: Page) { navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
 const previewFailures=new Map<string,string>();
 function art(p:Project){
   if(isDraft(p))return '<span class="project-art draft-art"><span aria-hidden="true">▤</span><small>Draft</small><span class="preview-state">Not generated</span></span>';
@@ -230,7 +229,6 @@ function home() {
 function content() {
   if(selected)return `<section class="project-editor" data-editor-root="${escape(selected.path)}"></section>`;
   if (page==="Characters"&&characterEditorOpen&&characterRepository===settings.repository) return characterEditor();
-  if (page==="Worlds"&&worldImportOpen()) return renderWorldImport();
   if (page==="Home") return home();
   if (page==="Model Hub") return renderModelHub();
   if (page==="Settings") return (returnToCharacterSettings&&characterDesign&&characterRepository===settings.repository?'<div class="actions"><button data-action="return-character-settings">← Return to character design</button></div>':"")+renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">Project renderers open in the central Studio workspace.</p></section>`,settings.performance,settings.image_generation);
@@ -240,7 +238,7 @@ function content() {
   const emptyMessage=page==="Characters"&&characterFilter==="drafts"?(search?"No saved drafts match this filter.":"No saved character drafts in this workspace. Click Create New, enter a name and positive prompt, then Save draft."):undefined;
   return `<h1>${escape(label(page))}</h1><p class="lead">${escape(descriptions[page]||"Browse all recognized local pipeline outputs.")}</p>
     <div class="actions"><input id="search" aria-label="Filter projects" placeholder="Filter projects…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button>${page==="Characters"?'<button class="primary" data-action="new-character">+ Create New</button><button data-action="image-generation-settings">Generation settings</button>'+ (characterDesign&&characterDirty&&characterRepository===settings.repository?'<button data-action="resume-character-design">Continue unsaved design</button>':""):""}</div>
-    ${page==="Characters"?characterTabs():page==="Worlds"?'<div class="actions"><button class="primary" data-action="open-world-import" '+(busy?"disabled":"")+'>+ Import World</button><button data-action="archive-worlds" '+(busy||!rows.length?"disabled":"")+'>Delete displayed worlds (recoverable)</button><button data-action="show-world-archive" '+(busy?"disabled":"")+'>World archive</button></div><p class="muted">Deleted worlds move into a local archive. Shared inputs and reports are kept; disk space is not freed until permanent deletion.</p>':""}
+    ${page==="Characters"?characterTabs():page==="Worlds"?'<div class="actions"><button data-action="archive-worlds" '+(busy||!rows.length?"disabled":"")+'>Delete displayed worlds (recoverable)</button><button data-action="show-world-archive" '+(busy?"disabled":"")+'>World archive</button></div><p class="muted">Deleted worlds move into a local archive. Shared inputs and reports are kept; disk space is not freed until permanent deletion.</p>':""}
     <p class="muted">${rows.length} matching ${page==="Characters"?(characterFilter==="drafts"?(rows.length===1?"draft":"drafts"):(rows.length===1?"character":"characters")):"output"+(rows.length===1?"":"s")}</p>${cards(rows,emptyMessage)}${page==="Worlds"?worldArchivePanel():""}`;
 }
 function render() {
@@ -264,7 +262,6 @@ function render() {
     return;
   }
   hydratePreviews();
-  if(page==="Worlds"&&worldImportOpen())bindWorldImport(app);
   const input = document.querySelector<HTMLInputElement>("#search");
   if (input) input.oninput = () => {
     const pos = input.selectionStart; search = input.value; render();
@@ -457,8 +454,6 @@ async function scan() {
 app.addEventListener("click",async event=>{
   const target=(event.target as Element).closest<HTMLElement>("button");if(!target)return;
   if(starting)return;
-  if(target.dataset.action==="open-world-import"){if(!busy&&page==="Worlds"&&!selected){openWorldImport();render();}return;}
-  if(page==="Worlds"&&worldImportOpen()&&(target.dataset.worldImportAction!==undefined||target.dataset.worldImportGame!==undefined||target.dataset.worldImportFolder!==undefined||target.dataset.worldImportMap!==undefined)){await handleWorldImportClick(target,render,settings.repository);return;}
   if(target.hasAttribute("data-character-menu")){
     const shell=target.closest<HTMLElement>(".character-card-shell");
     const menu=shell?.querySelector<HTMLElement>(".character-card-menu");
