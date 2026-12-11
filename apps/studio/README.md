@@ -1018,3 +1018,11 @@ other views silently. Approve all four views to continue. Completed
 earlier checkpoints stay protected; finished characters are not modified.
 This is a human quality gate, not a trained automatic orientation detector.
 Direct CLI execution remains unchanged unless a redo flag is specified.
+
+## WI-001A: world project lifecycle (recoverable removal)
+
+In Worlds, open the three-dot card menu to open a world, inspect its project information, or delete it from the active library. Delete displayed worlds applies only to the currently filtered list and confirms the exact names before starting. Operations run sequentially, stop on the first failure and refresh the inventory; earlier successful moves remain archived.
+
+Removal is an atomic directory rename for each recognized direct-child library under `outputs/unreal`, into `outputs/unreal/.studio-world-archive/<unique-id>/<original-name>`. The archive is outside active discovery. It does not reclaim storage, delete external terrain/profile dependencies or inspection reports, alter hard-linked geometry belonging to other libraries, or access original game files. A matching embedded viewer session is stopped before the move. The native action rejects aliases, unrelated projects and changed workspace roots. Restore/purge UI and ownership-based cleanup remain future work. To recover an archived library before restore UI exists, close the viewer and move its original named directory back to `outputs/unreal` only if that name is unused.
+
+Native regression: `cargo test --manifest-path apps/studio/src-tauri/Cargo.toml archive_world_preserves_other_projects_and_external_reports`.
