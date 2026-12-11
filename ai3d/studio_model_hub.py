@@ -498,7 +498,7 @@ def classify_record(model):
     if path and Path(path).suffix.lower() == ".gguf" and file_status(Path(path))["present"]:
         model["classification"] = gguf_classification(path)
     roles = model_roles(model)
-    detected = model.get("classification", {}).get("roles", [])
+    detected = (model.get("classification") or {}).get("roles", [])
     model["roles"] = list(dict.fromkeys(roles + detected))
     return model
 
@@ -507,7 +507,7 @@ def import_detected_weights(root, scan):
     existing = {str(Path(m["path"]).resolve()) for m in data["models"] if m.get("path")}
     added = 0
     for candidate in scan["candidates"]:
-        detected = candidate.get("classification", {}).get("roles", [])
+        detected = (candidate.get("classification") or {}).get("roles", [])
         if candidate["kind"] != "unclassified" or not detected or candidate["path"] in existing:
             continue
         # Re-inspect at registration rather than trusting arbitrary UI declarations.
@@ -516,7 +516,7 @@ def import_detected_weights(root, scan):
         if not info["roles"]:
             continue
         data["models"].append(dict(id=uuid.uuid4().hex, name=candidate["name"][:160],
-            role=info["roles"][0], roles=[], source="local", path=str(path), backend="llama.cpp"))
+            role=None, roles=[], source="local", path=str(path), backend="llama.cpp"))
         existing.add(candidate["path"])
         added += 1
     if added:
