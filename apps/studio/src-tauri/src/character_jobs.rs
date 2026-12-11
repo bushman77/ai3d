@@ -149,7 +149,7 @@ pub async fn character_library_action(app:tauri::AppHandle,name:String,action:St
         library_action(&root,&name,&action)
     }).await.map_err(|e|e.to_string())?
 }
-pub(super) fn launch_character_job(app:tauri::AppHandle,expected_root:&Path,name:String,mode:String,review_action:Option<String>)->Result<String,String>{
+pub(super) fn launch_character_job(app:tauri::AppHandle,expected_root:&Path,name:String,mode:String,review_action:Option<String>,unit:String)->Result<String,String>{
         if !cfg!(target_os="linux"){return Err("Generation execution currently requires Linux systemd scopes. Windows job control is not yet enabled.".into());}
         if !["manual","guided","automatic"].contains(&mode.as_str()){return Err("Unknown generation mode".into());}
         let review_action=review_action.unwrap_or_else(||"continue".into());
@@ -183,8 +183,7 @@ pub(super) fn launch_character_job(app:tauri::AppHandle,expected_root:&Path,name
         let python=super::dependencies::model_hub_python(&app,&root)?;
         let runtimes=super::dependencies::character_runtime_paths(&app,&root)?;
         let runtime_json=serde_json::to_string(&runtimes).map_err(|e|e.to_string())?;
-        let nanos=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-        let unit=format!("ai3d-character-{}-{nanos}.scope",std::process::id());
+        if !valid_unit(&unit){return Err("Invalid queue scope identifier.".into());}
         let log=fs::OpenOptions::new().create(true).append(true).open(dir.join(LOG)).map_err(|e|e.to_string())?;
         let err=log.try_clone().map_err(|e|e.to_string())?;
         // A small bootstrap scope contains only the lightweight Python controller.
@@ -207,20 +206,30 @@ pub(super) fn launch_character_job(app:tauri::AppHandle,expected_root:&Path,name
         let launched=unit.clone();
         *slot=Some(Active{child,root,name,unit,mode});Ok(launched)
 }
-pub(super) fn runner_busy(root:&Path)->Result<bool,String>{
-    let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
-    if slot.is_some(){return Ok(true);}
-    let mut warnings=vec![];
-    for dir in super::folders(&root.join("outputs"),&mut warnings){
-        if let Some(s)=read_state(&dir){
-            if scope_active(s["unit"].as_str().unwrap_or("")){return Ok(true);}
+// Query the user manager rather than treating a failed systemctl call as
+// evidence that no inference process remains. Include scopes in other workspaces.
+fn live_character_scopes()->Result<Vec<String>,String>{
+    let out=Command::new("systemctl").args(["--user","list-units","--type=scope","--all","--no-legend","--plain","--no-pager","ai3d-character-*.scope"])
+        .output().map_err(|e|format!("Cannot query managed generation scopes: {e}"))?;
+    if !out.status.success(){return Err("Cannot verify managed generation scopes; queue will not dispatch.".into());}
+    let text=String::from_utf8_lossy(&out.stdout);
+    let mut units=vec![];
+    for line in text.lines(){
+        let fields:Vec<_>=line.split_whitespace().collect();
+        if fields.len()>=4&&valid_unit(fields[0])&&!matches!(fields[2],"inactive"|"failed"){
+            units.push(fields[0].to_owned());
         }
     }
-    Ok(false)
+    Ok(units)
+}
+pub(super) fn runner_busy(_root:&Path)->Result<bool,String>{
+    let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
+    if slot.is_some(){return Ok(true);}
+    Ok(!live_character_scopes()?.is_empty())
 }
 pub(super) fn queue_run_status(root:&Path,name:&str,unit:&str)->Result<(String,String),String>{
     let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
-    if slot.as_ref().is_some_and(|a|a.unit==unit&&a.root==root&&a.name==name)||scope_active(unit){
+    if slot.as_ref().is_some_and(|a|a.unit==unit&&a.root==root&&a.name==name)||live_character_scopes()?.iter().any(|u|u==unit){
         return Ok(("running".into(),"Managed generation scope is active.".into()));
     }
     if let Some(s)=read_state(&home(root,name)){
