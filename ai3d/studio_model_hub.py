@@ -448,6 +448,76 @@ def declare(root, req):
     save_registry(root, data)
     return item
 
+def scan_local_gguf(root):
+    """Bounded offline discovery; GGUF magic is evidence of format, not capability."""
+    data = read_registry(root)
+    roots = [root / "models", Path.home() / "models", Path.home() / "llama.cpp" / "models"]
+    if data.get("download_directory"):
+        roots.append(resolve(root, data["download_directory"]))
+    known = {Path(m["path"]).resolve() for m in data["models"] if m.get("path")}
+    warnings = []
+    try:
+        known.update(Path(f["path"]).resolve() for r in catalogue(root) for f in r["files"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        warnings.append(f"Could not exclude configured pipeline components: {exc}")
+    scanned, seen, candidates = [], set(), []
+    directories = entries = 0
+    for source in roots:
+        try:
+            source = source.resolve()
+            if source in seen or not source.is_dir():
+                continue
+            # Never walk an entire drive or home directory.
+            if source == Path.home().resolve() or source == Path(source.anchor):
+                warnings.append(f"Skipped broad scan root: {source}")
+                continue
+            seen.add(source)
+            scanned.append(str(source))
+            stack = [(source, 0)]
+            while stack:
+                folder, depth = stack.pop()
+                directories += 1
+                if directories > 4000:
+                    return dict(roots=scanned, candidates=candidates, warnings=warnings+["Directory scan limit reached; results incomplete."])
+                try:
+                    with os.scandir(folder) as items:
+                        for item in items:
+                            entries += 1
+                            if entries > 50000 or len(candidates) >= 1000:
+                                return dict(roots=scanned, candidates=candidates, warnings=warnings+["Scan limit reached; results incomplete."])
+                            if item.is_symlink():
+                                continue
+                            if item.is_dir(follow_symlinks=False):
+                                if depth < 8 and not item.name.startswith("."):
+                                    stack.append((Path(item.path), depth+1))
+                                continue
+                            if not item.name.lower().endswith(".gguf") or not item.is_file(follow_symlinks=False):
+                                continue
+                            p = Path(item.path).resolve()
+                            if p in known:
+                                continue
+                            known.add(p)
+                            try:
+                                with p.open("rb") as handle:
+                                    if handle.read(4) != b"GGUF":
+                                        continue
+                                n = item.stat(follow_symlinks=False).st_size
+                                lower = item.name.lower()
+                                companion = any(k in lower for k in ("mmproj","projector","vae","encoder","lora","adapter","controlnet"))
+                                shard = bool(re.search(r"\d{5}-of-\d{5}", lower))
+                                candidates.append(dict(path=str(p), name=item.name, bytes=n,
+                                                       kind="companion" if companion else "shard" if shard else "unclassified"))
+                            except OSError as exc:
+                                if len(warnings) < 30:
+                                    warnings.append(f"{p}: {exc}")
+                except OSError as exc:
+                    if len(warnings) < 30:
+                        warnings.append(f"{folder}: {exc}")
+        except OSError as exc:
+            if len(warnings) < 30:
+                warnings.append(f"{source}: {exc}")
+    return dict(roots=scanned, candidates=sorted(candidates,key=lambda c:c["path"].lower()), warnings=warnings)
+
 def inventory(root):
     import importlib.util
     data = read_registry(root)
@@ -466,6 +536,7 @@ def inventory(root):
 def dispatch(root, req):
     action = req["action"]
     if action=="inventory": return inventory(root)
+    if action=="scan_local_gguf": return scan_local_gguf(root)
     if action=="search": return search(req["query"])
     if action=="discover_pipeline": return discover_pipeline(root, req)
     if action=="inspect": return inspect(req["repo"])
