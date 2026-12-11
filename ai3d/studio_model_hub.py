@@ -378,6 +378,7 @@ def download(root, request):
     record = dict(id=existing["id"] if existing else uuid.uuid4().hex,
                   name=name, repo=repo, revision=rev, filename=name, path=str(path),
                   source="huggingface", role=existing.get("role") if existing else None,
+                  roles=model_roles(existing) if existing else [],
                   backend=existing.get("backend") if existing else None)
     data = read_registry(root)
     data["models"] = [m for m in data["models"] if m["id"] != record["id"]] + [record]
@@ -500,6 +501,7 @@ def classify_record(model):
     roles = model_roles(model)
     detected = (model.get("classification") or {}).get("roles", [])
     model["roles"] = list(dict.fromkeys(roles + detected))
+    model["declared_roles"] = roles
     return model
 
 def import_detected_weights(root, scan):
@@ -597,7 +599,7 @@ def declare(root, req):
     require(role in ROLES, "Unknown model capability")
     data = read_registry(root)
     item = next((m for m in data["models"] if m["id"]==req.get("id")), None)
-    require(item is not None and item["source"]=="huggingface", "Choose a downloaded model")
+    require(item is not None and item["source"] in ("huggingface", "local"), "Choose a local model")
     require(Path(item["path"]).suffix.lower() in (".gguf", ".safetensors"), "A configuration file is not a model")
     item["roles"] = list(dict.fromkeys(model_roles(item)+[role]))
     if not item.get("role"):
@@ -670,9 +672,12 @@ def scan_local_gguf(root):
                                 companion = any(k in lower for k in ("mmproj","projector","vae","encoder","lora","adapter","controlnet"))
                                 diffusion = any(k in lower for k in ("qwen-image", "qwen_image", "stable-diffusion", "stable_diffusion", "flux.1", "flux1", "sdxl"))
                                 shard = bool(re.search(r"\d{5}-of-\d{5}", lower))
+                                info = gguf_classification(p) if not (companion or shard or diffusion) else None
+                                if info and "auxiliary weights" in info["evidence"]:
+                                    companion = True
                                 candidates.append(dict(path=str(p), name=item.name, bytes=n,
                                                        kind="companion" if companion else "shard" if shard else "possible_diffusion" if diffusion else "unclassified",
-                                                       classification=gguf_classification(p) if not (companion or shard or diffusion) else None))
+                                                       classification=info))
                             except OSError as exc:
                                 if len(warnings) < 30:
                                     warnings.append(f"{p}: {exc}")
