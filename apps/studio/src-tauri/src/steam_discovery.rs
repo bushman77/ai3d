@@ -166,6 +166,14 @@ fn scan_roots(roots:Vec<PathBuf>)->SteamScan{
     report.games.sort_by(|a,b|a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.appid.cmp(&b.appid)).then(a.install_dir.cmp(&b.install_dir)));
     report
 }
+pub(crate) fn verified_game(library:&str,appid:&str,installation:&str)->Result<(PathBuf,String),String>{
+    let root=Path::new(library).canonicalize().map_err(|e|format!("Steam library: {e}"))?;
+    let install=Path::new(installation).canonicalize().map_err(|e|format!("Game installation: {e}"))?;
+    let report=scan_roots(vec![root.clone()]);
+    let game=report.games.into_iter().find(|g|g.appid==appid&&Path::new(&g.install_dir).canonicalize().ok().as_ref()==Some(&install)&&Path::new(&g.library).canonicalize().ok().as_ref()==Some(&root))
+        .ok_or("Selected game is no longer a verified Steam installation. Rescan Steam Games.")?;
+    Ok((install,game.name))
+}
 #[tauri::command]
 pub async fn scan_steam_games()->Result<SteamScan,String>{
     tauri::async_runtime::spawn_blocking(||scan_roots(steam_roots())).await.map_err(|e|e.to_string())
