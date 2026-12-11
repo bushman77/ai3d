@@ -7,6 +7,25 @@ from unittest.mock import patch
 from ai3d import studio_model_hub as hub
 
 class ModelHubTests(unittest.TestCase):
+    def test_register_as_default_is_persistent_and_role_specific(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            weights = root / "model.gguf"
+            weights.write_bytes(b"GGUF")
+            llm = hub.register(root, dict(source="local", name="Planner", role="reasoning",
+                                         path=str(weights), make_default=True))
+            req = dict(source="server", name="Vision", role="vision",
+                       endpoint="http://127.0.0.1:8080/v1", model="vision-model")
+            vlm = hub.register(root, req)
+            self.assertEqual(hub.inventory(root)["assignments"], {"reasoning":llm["id"]})
+            self.assertEqual(hub.register(root, dict(req, make_default=True))["id"], vlm["id"])
+            self.assertEqual(hub.inventory(root)["assignments"], {"reasoning":llm["id"], "vision":vlm["id"]})
+            self.assertEqual(len(hub.read_registry(root)["models"]), 2)
+            with self.assertRaises(ValueError):
+                hub.register(root, dict(req, make_default="false"))
+            hub.assign(root, dict(role="reasoning", id=""))
+            self.assertEqual(hub.inventory(root)["assignments"], {"vision":vlm["id"]})
+
     def test_local_gguf_scan_excludes_registered_and_pipeline_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
