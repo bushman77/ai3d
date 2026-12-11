@@ -10,7 +10,7 @@ type FileProbe = {path:string; present:boolean; bytes:number|null};
 type Component = FileProbe & {component:string;label:string;suffix:string;default_path:string;overridden:boolean};
 type Recipe = {id:string;name:string;role:Role;backend:string;repo:string;files:Component[];note:string};
 type Classification={roles:Role[];architecture:string|null;evidence:string;requires_projector:boolean};
-type Model = {roles?:Role[];classification?:Classification;id:string;name:string;role:Role|null;source:string;path?:string;endpoint?:string;model?:string;file?:FileProbe;repo?:string;revision?:string;projector?:string;filename?:string};
+type Model = {declared_roles?:Role[];roles?:Role[];classification?:Classification;id:string;name:string;role:Role|null;source:string;path?:string;endpoint?:string;model?:string;file?:FileProbe;repo?:string;revision?:string;projector?:string;filename?:string};
 type Inventory = {catalogue:Recipe[];catalogue_warning?:string|null;models:Model[];assignments:Partial<Record<Role,string>>;hub_available:boolean;download_directory?:string;default_download_directory?:string};
 type Result = {repo:string;task:string;downloads:number};
 type Repository = {repo:string;revision:string;license:string;gated:boolean;files:{name:string;bytes:number}[];truncated:boolean};
@@ -104,8 +104,9 @@ function defaultSummary(){
 }
 function modelRow(m:Model,category?:Role){
   return '<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+esc(modelRoles(m).map(roleName).join(" · ")||"Unclassified")+' · '+esc(m.source)+(m.file?' · '+(m.file.present?'File found':'File missing'):'')+'</small><span class="path">'+esc(m.path||m.endpoint||"")+'</span>'+(m.model?'<small>'+esc(m.model)+'</small>':'')+(m.revision?'<small>Revision '+esc(m.revision.slice(0,12))+'</small>':'')+(m.classification?'<small>'+esc(m.classification.evidence)+'</small>':'')+
+    (m.declared_roles?.length?'<small>Declared / registered: '+esc(m.declared_roles.map(roleName).join(", "))+'</small>':'')+
     (m.classification?.requires_projector&&!m.projector?'<small class="muted">Vision requires matching projector configuration; not yet runnable.</small>':'')+'</div>'+defaultButton(m,category)+
-    (m.source==="huggingface"&&/\.(gguf|safetensors)$/i.test(m.path||"")?'<form data-hub-form="declare" class="hub-inline"><input type="hidden" name="id" value="'+esc(m.id)+'"><select name="role" aria-label="Declared capability">'+roleOptions(m.role||undefined)+'</select><button'+disabled()+'>Add capability</button></form>':'')+'</div>';
+    ((m.source==="huggingface"||m.source==="local")&&/\.(gguf|safetensors)$/i.test(m.path||"")?'<form data-hub-form="declare" class="hub-inline"><input type="hidden" name="id" value="'+esc(m.id)+'"><select name="role" aria-label="Declared capability">'+roleOptions(m.role||undefined)+'</select><button'+disabled()+'>Add capability</button></form>':'')+'</div>';
 }
 function componentRow(f:Component){
   return '<div class="hub-file"><strong>'+esc(f.label)+'</strong><small>'+ (f.present?'File found · '+size(f.bytes):'File not found')+' · '+(f.overridden?'Manual override':'Configured default')+'</small>'+
@@ -396,13 +397,15 @@ export async function handleHubClick(target:HTMLElement,redraw:()=>void){
     const jobs=action==="detect-capability"?(engine?[{engine,model}]:[]):(providers?.engines||[]).filter(e=>e.status==="API responding").flatMap(e=>e.models.map(model=>({engine:e,model})));
     if(!jobs.length){error="Detect a responding provider first.";redraw();return;}
     await operation("Inspecting model metadata…",async()=>{
-      let failed=0;
+      let failed=0,classified=0;
       for(const [i,job] of jobs.entries()){
         busy="Detecting capabilities "+(i+1)+"/"+jobs.length+" · "+job.model;redraw();
         await detectCapability(job.engine,job.model);
-        if(detectionErrors.has(providerKey(job.engine,job.model)))failed++;
+        if(detectionErrors.has(providerKey(job.engine,job.model))){failed++;continue;}
+        const detected=(observation(job.engine,job.model)?.roles||[]).filter(r=>providerRoles.some(([p])=>p===r));
+        if(detected.length){await request({action:"register",source:"server",name:job.model.slice(0,160),model:job.model,endpoint:job.engine.endpoint,role:detected[0],roles:detected});classified++;}
       }
-      notice="Metadata detection finished: "+(jobs.length-failed)+" responses, "+failed+" errors. No inference was requested.";
+      await refresh();notice="Metadata detection finished: "+(jobs.length-failed)+" responses, "+classified+" classified, "+failed+" errors. No defaults changed or inference requested.";
     },redraw);
     return;
   }
@@ -469,6 +472,7 @@ export async function handleHubForm(form:HTMLFormElement,redraw:()=>void){
   const action=form.dataset.hubForm;
   if(!action||busy)return;
   const fields=Object.fromEntries(new FormData(form));
+  if(action==="declare"&&!window.confirm("Add this capability as a manual declaration? It is not an inference test."))return;
   if(action==="register-local-weight"){
     const path=String(fields.path||""),role=String(fields.role||""),candidate=localScan?.candidates.find(m=>m.path===path&&m.kind==="unclassified");
     if(!candidate||!providerRoles.some(([r])=>r===role)){error="Rescan and choose a local weight candidate.";redraw();return;}
