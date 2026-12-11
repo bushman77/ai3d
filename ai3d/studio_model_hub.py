@@ -537,7 +537,9 @@ def register(root, req):
     require(isinstance(declared, list) and all(r in ROLES for r in declared), "Invalid model capabilities")
     record = dict(id=uuid.uuid4().hex, name=name, role=role, roles=list(dict.fromkeys([role, *declared])), source=source)
     if source == "local":
-        path = resolve(root, req.get("path", "")).resolve()
+        path = resolve(root, req.get("path", ""))
+        # Preserve an explicitly selected HF snapshot alias instead of the extensionless blob name.
+        path = path.parent.resolve() / path.name
         require(path.suffix.lower() in (".gguf", ".safetensors") and file_status(path)["present"],
                 "Choose an existing, nonempty GGUF or safetensors weight file")
         record.update(path=str(path), backend=req.get("backend") or "Unspecified")
@@ -559,7 +561,7 @@ def register(root, req):
     data = read_registry(root)
     existing = next((m for m in data["models"] if m.get("source")==source and (
         (source=="server" and m.get("endpoint")==record.get("endpoint") and m.get("model")==record.get("model"))
-        or (source=="local" and m.get("path")==record.get("path") and m.get("projector")==record.get("projector")))), None)
+        or (source=="local" and m.get("path") and Path(m["path"]).resolve()==Path(record["path"]).resolve() and m.get("projector")==record.get("projector")))), None)
     if existing is not None:
         existing["roles"] = list(dict.fromkeys(model_roles(existing)+record["roles"]))
         if make_default:
@@ -718,7 +720,7 @@ def ollama_manifest_inventory():
                     except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
                         if len(warnings)<20:
                             warnings.append("Could not read Ollama manifest: " + str(p))
-    except (OSError, RuntimeError) as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         warnings.append("Ollama storage: " + str(exc))
     return sorted(rows,key=lambda r:r["name"]), warnings
 
@@ -741,6 +743,9 @@ def scan_local_gguf(root):
     directories = entries = 0
     for source in roots:
         try:
+            if not source.is_absolute():
+                warnings.append(f"Skipped non-absolute scan root: {source}")
+                continue
             source = source.resolve()
             if source in seen or not source.is_dir():
                 continue
@@ -801,7 +806,7 @@ def scan_local_gguf(root):
                 except OSError as exc:
                     if len(warnings) < 30:
                         warnings.append(f"{folder}: {exc}")
-        except OSError as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
             if len(warnings) < 30:
                 warnings.append(f"{source}: {exc}")
     return result()
