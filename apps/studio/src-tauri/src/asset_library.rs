@@ -1,7 +1,7 @@
 //! Local asset kits. Import data only; never execute archive contents.
 use serde::{Deserialize,Serialize};
 use sha2::{Digest,Sha256};
-use std::{collections::HashSet,fs,io::{self,Read,Seek,SeekFrom,Write},path::{Path,PathBuf},sync::Mutex};
+use std::{collections::{HashMap,HashSet},fs,io::{self,Read,Seek,SeekFrom,Write},path::{Path,PathBuf},sync::Mutex};
 use tauri::{Manager,AppHandle};
 use tauri_plugin_dialog::DialogExt;
 use super::{checked_root,display_path,load_settings};
@@ -80,13 +80,20 @@ fn import(root:&Path,source:&Path)->Result<AssetKit,String>{
     let stage=staging.path().join("kit");let content=stage.join("content");
     fs::create_dir_all(&content).map_err(|e|e.to_string())?;
     let mut kit=AssetKit{id,name,source_archive,sha256,files:0,bytes:0,models:vec![],license_files:vec![]};
-    let mut seen=HashSet::new();
+    let mut seen=HashSet::new();let mut casing=HashMap::<String,String>::new();
     // Keep all data files and relative paths, including .bin/.mtl/textures.
     for i in 0..archive.len(){
         let mut entry=archive.by_index(i).map_err(|e|e.to_string())?;
         let name=entry.name().trim_end_matches('/').to_owned();
         let rel=safe_name(&name)?;
         if !seen.insert(name.to_lowercase()){return Err(format!("Duplicate or case-conflicting ZIP entry: {name}"));}
+        let mut prefix=String::new();
+        for part in name.split('/'){
+            if !prefix.is_empty(){prefix.push('/');}prefix.push_str(part);
+            let key=prefix.to_lowercase();
+            if let Some(previous)=casing.get(&key){if previous!=&prefix{return Err(format!("Case-conflicting ZIP path: {prefix}"));}}
+            else{casing.insert(key,prefix.clone());}
+        }
         if let Some(mode)=entry.unix_mode(){let kind=mode&0o170000;if kind!=0&&kind!=0o100000&&kind!=0o040000{return Err(format!("Non-regular ZIP entry: {name}"));}}
         let out=content.join(rel);
         if entry.is_dir(){fs::create_dir_all(out).map_err(|e|e.to_string())?;continue;}
@@ -160,6 +167,11 @@ mod tests{
         let kit=import(tmp.path(),&zip).unwrap();assert_eq!(kit.files,4);assert_eq!(kit.models,vec!["glTF/Wall.gltf"]);assert_eq!(kit.license_files,vec!["LICENSE.txt"]);
         assert_eq!(fs::read(tmp.path().join("assets/kits").join(&kit.id).join("content/glTF/Textures/a.png")).unwrap(),b"image");
         assert_eq!(import(tmp.path(),&zip).unwrap().id,kit.id);assert_eq!(catalog(tmp.path()).unwrap().kits.len(),1);assert!(zip.is_file());
+    }
+    #[test] fn asset_library_rejects_case_conflicting_directories(){
+        let tmp=tempfile::tempdir().unwrap();let zip=tmp.path().join("case.zip");
+        archive(&zip,&[("Models/A.glb",b"a"),("models/B.glb",b"b")]);
+        assert!(import(tmp.path(),&zip).is_err());assert!(catalog(tmp.path()).unwrap().kits.is_empty());
     }
     #[test] fn asset_library_rejects_traversal_and_partial_import(){
         let tmp=tempfile::tempdir().unwrap();let zip=tmp.path().join("bad.zip");
