@@ -1031,3 +1031,7 @@ Native regression: `cargo test --manifest-path apps/studio/src-tauri/Cargo.toml 
 ## World authoring direction
 
 External Steam game discovery and mounted game-package scanning are no longer exposed in Studio. The Worlds library and lifecycle controls remain available. Future authoring integration will target SpaceNova's own terrain and settlement data; existing Unreal interchange research tools are retained separately and are not invoked by the Studio interface.
+
+## Local 3D asset kits
+
+Open **Asset library → Import ZIP** and choose a downloaded asset kit. The importer preserves relative paths, model files, textures, sidecars and accompanying documents in `assets/kits/<kit-id>/content/`. A sibling `kit.json` records the archive name, SHA-256, counts, model paths and potential license documents. The original ZIP stays unchanged. Reimporting the same named archive returns its existing kit. Archives with traversal paths, special files, conflicting entries, more than 20,000 entries or over 2 GiB unpacked data are rejected. Partial imports are not published. The asset library is local and excluded from source control. Browse/filter imported models in Studio; preview, material validation, license approval, scene placement and SpaceNova publishing remain future features. A detected license document does not establish permission to redistribute.
