@@ -50,7 +50,7 @@ fn provision(source:&Path,root:&Path)->Result<PathBuf,String>{
         let mut bytes=0;
         copy_tree(source,&stage,&mut count,&mut bytes)?;
         if payload_commit(&stage)?!=sha{return Err("Pipeline copy manifest mismatch".into());}
-        for name in ["outputs","models","runtimes","cache","logs"]{
+        for name in ["outputs","models","assets","runtimes","cache","logs"]{
             fs::create_dir_all(stage.join(name)).map_err(|e|e.to_string())?;
         }
         fs::rename(&stage,&dest).map_err(|e|e.to_string())?;
