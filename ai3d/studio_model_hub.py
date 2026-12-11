@@ -435,8 +435,17 @@ def assign(root, req):
     if not ident:
         data["assignments"].pop(role, None)
     else:
-        item = next((m for m in data["models"] if m["id"] == ident), None)
-        require(item is not None and item.get("role")==role, "Register a matching capability first")
+        require(isinstance(ident, str), "Invalid model identifier")
+        if ident.startswith("recipe:"):
+            recipe = next((r for r in catalogue(root) if "recipe:" + r["id"] == ident), None)
+            require(recipe is not None and recipe["role"] == role, "Choose a matching pipeline recipe")
+            require(bool(recipe["files"]) and all(f["present"] for f in recipe["files"]),
+                    "All configured recipe files must be found before selecting this default")
+        else:
+            item = next((m for m in data["models"] if m["id"] == ident), None)
+            require(item is not None and item.get("role")==role, "Register a matching capability first")
+            require(not item.get("path") or file_status(Path(item["path"]))["present"],
+                    "Model weight file is missing")
         data["assignments"][role] = ident
     save_registry(root, data)
     return data["assignments"]
