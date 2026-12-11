@@ -10,7 +10,7 @@ const priority=(p:string)=>ext(p)==="glb"?0:ext(p)==="gltf"?1:2;
 export const html=(s:unknown)=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]!));
 function category(name:string){
   if(/chair|bed|table|desk|bench|sofa|locker|shelf|cabinet/i.test(name))return "Furniture";
-  if(/wall|floor|ceiling|door|window|column|stair|roof|balcony|rail|corridor|panel|beam|ramp/i.test(name))return "Architecture";
+  if(/wall|floor|ceiling|door|window|column|stair|roof|balcony|rail|corridor|panel|beam|ramp|^bottom(?:metal|simple)|^top(?:metal|simple)/i.test(name))return "Architecture";
   if(/spaceship|fighter|freighter|shuttle|spacecraft/i.test(name))return "Spacecraft";
   if(/character|human|alien|astronaut|npc/i.test(name))return "Characters";
   return "Props & other";
@@ -57,18 +57,21 @@ async function load(repository:string,kit:string,path:string){
     for(const item of [...(json.buffers||[]),...(json.images||[])])if(typeof item.uri==="string"&&!item.uri.startsWith("data:"))uris.add(item.uri);
     if(uris.size>64)throw Error("Too many external preview resources");
     for(const uri of uris){
-      if(/^[a-z][a-z0-9+.-]*:|^\/|\\|[?#]/i.test(uri))throw Error("External or absolute resource URI refused");
-      const resolved=new URL(uri,base);
+      const normalized=uri.replace(/\\/g,"/");
+      if(/^[a-z][a-z0-9+.-]*:|^\/|[?#]/i.test(normalized))throw Error("External or absolute resource URI refused: "+uri);
+      const resolved=new URL(normalized,base);
       if(resolved.origin!==base.origin)throw Error("External resource refused");
       const relative=resolved.pathname.slice(1).split("/").map(decodeURIComponent).join("/");
-      const resource=await bytes(repository,kit,relative);
+      let resource:ArrayBuffer;
+      try{resource=await bytes(repository,kit,relative);}
+      catch(e){throw Error(path+" references "+uri+" (resolved as "+relative+"): "+String(e));}
       total+=resource.byteLength;if(total>128*1024*1024)throw Error("Preview exceeds 128 MiB");
       const url=URL.createObjectURL(new Blob([resource],{type:mime(relative)}));
       urls.set(resolved.href,url);
     }
     manager.setURLModifier(url=>{
       if(url.startsWith("data:")||url.startsWith("blob:"))return url;
-      const result=urls.get(new URL(url,base).href);
+      const result=urls.get(new URL(url.replace(/\\/g,"/"),base).href);
       if(!result)throw Error("Unregistered preview resource");
       return result;
     });
