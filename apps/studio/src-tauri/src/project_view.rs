@@ -366,6 +366,143 @@ pub async fn archive_world_project(app:tauri::AppHandle,repository:String,projec
     }).await.map_err(|e|e.to_string())?
 }
 
+
+#[derive(Serialize)]
+pub struct ArchivedWorld{ id:String,name:String,logical_bytes:u64,exclusive_allocated_bytes:Option<u64>,files:u64 }
+fn real_directory(path:&Path)->Result<(),String>{
+    let m=fs::symlink_metadata(path).map_err(|e|e.to_string())?;
+    if !m.is_dir()||m.file_type().is_symlink()||path.canonicalize().map_err(|e|e.to_string())?!=path{
+        return Err("Unsafe or aliased directory.".into());
+    }
+    #[cfg(windows)] {
+        use std::os::windows::fs::MetadataExt;
+        if m.file_attributes()&0x400!=0{return Err("Reparse-point directories are not supported.".into());}
+    }
+    Ok(())
+}
+fn archive_parent(root:&Path)->Result<PathBuf,String>{
+    let outputs=root.join("outputs");let worlds=outputs.join("unreal");
+    real_directory(&outputs)?;real_directory(&worlds)?;
+    let archive=worlds.join(".studio-world-archive");
+    real_directory(&archive)?;
+    Ok(archive)
+}
+fn archive_id(id:&str)->bool{
+    let Some((pid,stamp))=id.split_once('-') else{return false;};
+    !pid.is_empty()&&!stamp.is_empty()&&id.len()<=64&&pid.bytes().all(|b|b.is_ascii_digit())&&stamp.bytes().all(|b|b.is_ascii_digit())
+}
+fn archived_path(root:&Path,id:&str)->Result<PathBuf,String>{
+    if !archive_id(id){return Err("Invalid world archive identifier.".into());}
+    let entry=archive_parent(root)?.join(id);
+    real_directory(&entry)?;
+    let mut children=fs::read_dir(&entry).map_err(|e|e.to_string())?;
+    let child=children.next().ok_or("Empty archive entry")?.map_err(|e|e.to_string())?.path();
+    if children.next().is_some(){return Err("Archive entry has unexpected extra files.".into());}
+    real_directory(&child)?;
+    real_directory(&child.join("pages"))?;real_directory(&child.join("meshes"))?;
+    let index=child.join("index.json");
+    let meta=fs::symlink_metadata(&index).map_err(|e|e.to_string())?;
+    if !meta.is_file()||meta.file_type().is_symlink()||!super::world_index(&child){return Err("Unrecognized archived world.".into());}
+    Ok(child)
+}
+fn archive_size(dir:&Path)->Result<(u64,Option<u64>,u64),String>{
+    let mut pending=vec![dir.to_path_buf()];let mut logical=0u64;let mut files=0u64;let mut entries=0u64;
+    #[cfg(unix)] use std::os::unix::fs::MetadataExt;
+    #[cfg(unix)] let dev=fs::metadata(dir).map_err(|e|e.to_string())?.dev();
+    let mut exclusive:Option<u64>=if cfg!(unix){Some(0)}else{None};
+    while let Some(folder)=pending.pop(){
+        real_directory(&folder)?;
+        for entry in fs::read_dir(&folder).map_err(|e|e.to_string())?{
+            let path=entry.map_err(|e|e.to_string())?.path();
+            entries+=1;if entries>2_000_000{return Err("Archive inventory exceeds safety limit.".into());}
+            let m=fs::symlink_metadata(&path).map_err(|e|e.to_string())?;
+            #[cfg(unix)] if m.dev()!=dev{return Err("Mounted filesystem inside archive; refused.".into());}
+            #[cfg(windows)] {
+                use std::os::windows::fs::MetadataExt;
+                if m.file_attributes()&0x400!=0{return Err("Reparse point inside archive; refused.".into());}
+            }
+            if m.file_type().is_symlink(){return Err("Symbolic link inside archive; refused.".into());}
+            if m.is_dir(){pending.push(path);}
+            else if m.is_file(){
+                files+=1;logical=logical.saturating_add(m.len());
+                #[cfg(unix)] if m.nlink()==1{exclusive=exclusive.map(|n|n.saturating_add(m.blocks().saturating_mul(512)));}
+            }else{return Err("Unexpected special file inside archive.".into());}
+        }
+    }
+    Ok((logical,exclusive,files))
+}
+fn archived_worlds(root:&Path)->Result<Vec<ArchivedWorld>,String>{
+    let path=root.join("outputs/unreal/.studio-world-archive");
+    match fs::symlink_metadata(&path){
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(vec![]),
+        Err(e)=>return Err(e.to_string()),Ok(_)=>{}
+    }
+    let archive=archive_parent(root)?;
+    let mut result=vec![];
+    for entry in fs::read_dir(archive).map_err(|e|e.to_string())?{
+        let entry=entry.map_err(|e|e.to_string())?;
+        let id=entry.file_name().to_string_lossy().into_owned();
+        if !archive_id(&id){continue;}
+        if result.len()>=5000{return Err("Too many archived worlds.".into());}
+        // Do not silently omit malformed archives.
+        let dir=archived_path(root,&id)?;
+        let (logical_bytes,exclusive_allocated_bytes,files)=archive_size(&dir)?;
+        result.push(ArchivedWorld{id,name:dir.file_name().unwrap_or_default().to_string_lossy().into_owned(),logical_bytes,exclusive_allocated_bytes,files});
+    }
+    result.sort_by(|a,b|a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    Ok(result)
+}
+fn restore_archived_world(root:&Path,id:&str)->Result<String,String>{
+    let source=archived_path(root,id)?;
+    let dest=root.join("outputs/unreal").join(source.file_name().ok_or("Missing world name")?);
+    match fs::symlink_metadata(&dest){
+        Ok(_)=>return Err("A world with this name already exists; nothing overwritten.".into()),
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
+        Err(e)=>return Err(e.to_string())
+    }
+    // Create the destination as an exclusive reservation before renaming.
+    // On Windows rename cannot replace a directory; use a collision check
+    // and no-overwrite rename there. The native session lock serializes Studio.
+    #[cfg(not(windows))]
+    fs::create_dir(&dest).map_err(|e|e.to_string())?;
+    if let Err(e)=fs::rename(&source,&dest){
+        #[cfg(not(windows))] {let _=fs::remove_dir(&dest);}
+        return Err(format!("Restore failed: {e}"));
+    }
+    let _=fs::remove_dir(source.parent().ok_or("Missing archive entry")?);
+    Ok(display_path(&dest))
+}
+fn purge_archived_world(root:&Path,id:&str)->Result<(),String>{
+    let source=archived_path(root,id)?;
+    archive_size(&source)?; // Refuse links, mounts and special files before mutation.
+    // remove_dir_all does not follow symlinks. Other hard links remain intact.
+    fs::remove_dir_all(&source).map_err(|e|format!("Purge did not finish; archive may be partially removed: {e}"))?;
+    let _=fs::remove_dir(source.parent().ok_or("Missing archive entry")?);
+    Ok(())
+}
+#[tauri::command]
+pub async fn list_archived_worlds(app:tauri::AppHandle,repository:String)->Result<Vec<ArchivedWorld>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let _slot=SESSION.try_lock().map_err(|_|"World operation already running.")?;
+        let root=checked_root(&load_settings(app.clone())?.repository)?;
+        if checked_root(&repository)?!=root{return Err("Workspace changed; refresh and retry.".into());}
+        archived_worlds(&root)
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn archived_world_action(app:tauri::AppHandle,repository:String,id:String,action:String,confirmation:String)->Result<(),String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let _slot=SESSION.try_lock().map_err(|_|"World operation already running.")?;
+        let root=checked_root(&load_settings(app.clone())?.repository)?;
+        if checked_root(&repository)?!=root{return Err("Workspace changed; refresh and retry.".into());}
+        match action.as_str(){
+            "restore" if confirmation=="RESTORE"=>restore_archived_world(&root,&id).map(|_|()),
+            "purge" if confirmation=="DELETE"=>purge_archived_world(&root,&id),
+            _=>Err("Invalid or unconfirmed archive action.".into())
+        }
+    }).await.map_err(|e|e.to_string())?
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -405,6 +542,22 @@ mod tests{
         assert_eq!(fs::read(b.join("meshes/shared.bin")).unwrap(),b"shared");
         assert_eq!(fs::read(parent.join("shared-report.json")).unwrap(),b"report");
         assert!(archive_world(&root,&display_path(&a)).is_err());
+        let list=archived_worlds(&root).unwrap();
+        assert_eq!(list.len(),1);
+        let id=list[0].id.clone();
+        assert!(purge_archived_world(&root,"../world_b").is_err());
+        fs::create_dir(&a).unwrap();
+        assert!(restore_archived_world(&root,&id).is_err());
+        fs::remove_dir(&a).unwrap();
+        restore_archived_world(&root,&id).unwrap();
+        assert!(a.join("meshes/shared.bin").is_file());
+        assert!(archived_worlds(&root).unwrap().is_empty());
+        archive_world(&root,&display_path(&a)).unwrap();
+        let id=archived_worlds(&root).unwrap()[0].id.clone();
+        purge_archived_world(&root,&id).unwrap();
+        assert!(archived_worlds(&root).unwrap().is_empty());
+        assert_eq!(fs::read(b.join("meshes/shared.bin")).unwrap(),b"shared");
+        assert_eq!(fs::read(parent.join("shared-report.json")).unwrap(),b"report");
         fs::remove_dir_all(&root).unwrap();
     }
     #[test] fn refuses_to_guess_world_profiles(){
