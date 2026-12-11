@@ -506,11 +506,11 @@ def classify_record(model):
 
 def import_detected_weights(root, scan):
     data = read_registry(root)
-    existing = {str(Path(m["path"]).resolve()) for m in data["models"] if m.get("path")}
+    existing = {Path(m["path"]).resolve() for m in data["models"] if m.get("path")}
     added = 0
     for candidate in scan["candidates"]:
         detected = (candidate.get("classification") or {}).get("roles", [])
-        if candidate["kind"] != "unclassified" or not detected or candidate["path"] in existing:
+        if candidate["kind"] != "unclassified" or not detected or Path(candidate["path"]).resolve() in existing:
             continue
         # Re-inspect at registration rather than trusting arbitrary UI declarations.
         path = Path(candidate["path"])
@@ -519,7 +519,7 @@ def import_detected_weights(root, scan):
             continue
         data["models"].append(dict(id=uuid.uuid4().hex, name=candidate["name"][:160],
             role=None, roles=[], source="local", path=str(path), backend="llama.cpp"))
-        existing.add(candidate["path"])
+        existing.add(path.resolve())
         added += 1
     if added:
         save_registry(root, data)
@@ -607,12 +607,125 @@ def declare(root, req):
     save_registry(root, data)
     return item
 
+def model_scan_roots(root, data):
+    """Known model directories only; no drive-wide or application-tree scan."""
+    home = Path.home()
+    roots = [root / "models", home / "models", home / "llama.cpp" / "models",
+             home / ".lmstudio" / "models", home / ".cache" / "lm-studio" / "models"]
+    if data.get("download_directory"):
+        roots.insert(0, resolve(root, data["download_directory"]))
+    roots[0:0] = [Path(p) for p in data.get("scan_directories", [])]
+    for key in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"):
+        if os.environ.get(key):
+            roots.append(Path(os.environ[key]).expanduser())
+    if os.environ.get("HF_HOME"):
+        roots.append(Path(os.environ["HF_HOME"]).expanduser() / "hub")
+    if os.environ.get("XDG_CACHE_HOME"):
+        roots.append(Path(os.environ["XDG_CACHE_HOME"]).expanduser() / "huggingface" / "hub")
+    roots.append(home / ".cache" / "huggingface" / "hub")
+    return roots
+
+def change_scan_directory(root, req):
+    value = req.get("path")
+    require(isinstance(value, str) and 0 < len(value) <= 4096, "Choose a model directory")
+    path = Path(value).expanduser()
+    require(path.is_absolute(), "Choose an absolute model directory")
+    path = path.resolve()
+    require(path != Path.home().resolve() and path != Path(path.anchor), "Choose a model subdirectory rather than a home or drive root")
+    data = read_registry(root)
+    dirs = data.get("scan_directories", [])
+    require(isinstance(dirs, list) and len(dirs) <= 32, "Invalid model directory list")
+    if req["action"] == "add_scan_directory":
+        require(path.is_dir(), "Choose an existing model directory")
+        if not any(Path(p) == path for p in dirs):
+            require(len(dirs) < 32, "Maximum 32 extra model directories")
+            dirs.append(str(path))
+    else:
+        dirs = [p for p in dirs if Path(p) != path]
+    data["scan_directories"] = dirs
+    save_registry(root, data)
+    return dirs
+
+def cache_weight_target(logical, source):
+    # Preserve GGUF aliases pointing at their own HF repository's blob store.
+    try:
+        target = logical.resolve(strict=True)
+        if not target.is_relative_to(source) or not target.is_file():
+            return None
+        if logical.is_symlink():
+            parts = logical.relative_to(source).parts
+            for i in range(len(parts)-3):
+                if parts[i].startswith("models--") and parts[i+1] == "snapshots":
+                    blobs = source.joinpath(*parts[:i+1], "blobs")
+                    if target.parent == blobs:
+                        return target
+            return None
+        return target
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+def ollama_manifest_inventory():
+    """Read local manifests without starting Ollama or parsing arbitrary blobs."""
+    store = Path(os.environ.get("OLLAMA_MODELS") or Path.home() / ".ollama" / "models").expanduser()
+    rows, warnings = [], []
+    try:
+        store = store.resolve()
+        manifests = store / "manifests"
+        if not manifests.is_dir():
+            return rows, warnings
+        if manifests.resolve() != manifests:
+            return rows, ["Linked Ollama manifest directory not scanned."]
+        stack = [(manifests, 0)]
+        entries = 0
+        while stack:
+            folder, depth = stack.pop()
+            with os.scandir(folder) as items:
+                for item in items:
+                    entries += 1
+                    if entries > 5000 or len(rows) >= 500:
+                        return rows, warnings + ["Ollama manifest scan limit reached; results incomplete."]
+                    if item.is_symlink():
+                        continue
+                    p = Path(item.path)
+                    if p.resolve() != p:
+                        continue
+                    if item.is_dir(follow_symlinks=False):
+                        if depth < 8:
+                            stack.append((p, depth+1))
+                        continue
+                    if not item.is_file(follow_symlinks=False) or item.stat().st_size > 1024*1024:
+                        continue
+                    try:
+                        manifest = json.loads(p.read_text(encoding="utf-8"))
+                        layers = manifest.get("layers", [])
+                        if not isinstance(layers, list) or not layers or len(layers)>128:
+                            continue
+                        required = [manifest.get("config", {}), *layers]
+                        present, total = True, 0
+                        for layer in required:
+                            digest = layer.get("digest", "")
+                            n = layer.get("size")
+                            if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest) or type(n) is not int or n < 0:
+                                present = False
+                                continue
+                            blob = store / "blobs" / digest.replace(":", "-")
+                            total += n
+                            if blob.resolve() != blob or not blob.is_file() or blob.stat().st_size != n:
+                                present = False
+                        parts = p.relative_to(manifests).parts
+                        name = "/".join(parts[:-1]) + ":" + parts[-1]
+                        rows.append(dict(name=name, store=str(store), bytes=total, files_present=present))
+                    except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
+                        if len(warnings)<20:
+                            warnings.append("Could not read Ollama manifest: " + str(p))
+    except (OSError, RuntimeError) as exc:
+        warnings.append("Ollama storage: " + str(exc))
+    return sorted(rows,key=lambda r:r["name"]), warnings
+
 def scan_local_gguf(root):
     """Bounded offline discovery of GGUF files with nonzero declared tensor counts."""
     data = read_registry(root)
-    roots = [root / "models", Path.home() / "models", Path.home() / "llama.cpp" / "models"]
-    if data.get("download_directory"):
-        roots.append(resolve(root, data["download_directory"]))
+    roots = model_scan_roots(root, data)
     known = {Path(m["path"]).resolve() for m in data["models"] if m.get("path")}
     warnings = []
     try:
@@ -620,6 +733,11 @@ def scan_local_gguf(root):
     except (OSError, ValueError, KeyError, TypeError) as exc:
         warnings.append(f"Could not exclude configured pipeline components: {exc}")
     scanned, seen, candidates = [], set(), []
+    managed, managed_warnings = ollama_manifest_inventory()
+    warnings.extend(managed_warnings)
+    def result(extra=None):
+        return dict(roots=scanned, candidates=sorted(candidates,key=lambda c:c["path"].lower()),
+                    warnings=warnings+([extra] if extra else []), managed_models=managed)
     directories = entries = 0
     for source in roots:
         try:
@@ -637,25 +755,24 @@ def scan_local_gguf(root):
                 folder, depth = stack.pop()
                 directories += 1
                 if directories > 4000:
-                    return dict(roots=scanned, candidates=candidates, warnings=warnings+["Directory scan limit reached; results incomplete."])
+                    return result("Directory scan limit reached; results incomplete.")
                 try:
                     with os.scandir(folder) as items:
                         for item in items:
                             entries += 1
                             if entries > 50000 or len(candidates) >= 1000:
-                                return dict(roots=scanned, candidates=candidates, warnings=warnings+["Scan limit reached; results incomplete."])
-                            if item.is_symlink():
+                                return result("Scan limit reached; results incomplete.")
+                            p = Path(item.path)
+                            if item.is_dir(follow_symlinks=False) and not item.is_symlink():
+                                if depth < 12 and not item.name.startswith(".") and p.resolve() == p:
+                                    stack.append((p, depth+1))
                                 continue
-                            if item.is_dir(follow_symlinks=False):
-                                if depth < 8 and not item.name.startswith("."):
-                                    stack.append((Path(item.path), depth+1))
+                            if not item.name.lower().endswith(".gguf"):
                                 continue
-                            if not item.name.lower().endswith(".gguf") or not item.is_file(follow_symlinks=False):
+                            target = cache_weight_target(p, source)
+                            if target is None or target in known:
                                 continue
-                            p = Path(item.path).resolve()
-                            if p in known:
-                                continue
-                            known.add(p)
+                            known.add(target)
                             try:
                                 with p.open("rb") as handle:
                                     header = handle.read(24)
@@ -667,7 +784,7 @@ def scan_local_gguf(root):
                                 tensors = int.from_bytes(header[8:16], endian)
                                 if tensors == 0:
                                     continue
-                                n = item.stat(follow_symlinks=False).st_size
+                                n = target.stat().st_size
                                 lower = item.name.lower()
                                 companion = any(k in lower for k in ("mmproj","projector","vae","encoder","lora","adapter","controlnet"))
                                 diffusion = any(k in lower for k in ("qwen-image", "qwen_image", "stable-diffusion", "stable_diffusion", "flux.1", "flux1", "sdxl"))
@@ -687,7 +804,7 @@ def scan_local_gguf(root):
         except OSError as exc:
             if len(warnings) < 30:
                 warnings.append(f"{source}: {exc}")
-    return dict(roots=scanned, candidates=sorted(candidates,key=lambda c:c["path"].lower()), warnings=warnings)
+    return result()
 
 def inventory(root):
     import importlib.util
@@ -703,6 +820,7 @@ def inventory(root):
     return dict(catalogue=recipes, catalogue_warning=warning, models=data["models"], assignments=data["assignments"],
                 hub_available=importlib.util.find_spec("huggingface_hub") is not None,
                 download_directory=data.get("download_directory", ""),
+                scan_directories=data.get("scan_directories", []),
                 default_download_directory=str(default_download_directory(root)))
 
 def dispatch(root, req):
@@ -711,6 +829,7 @@ def dispatch(root, req):
     if action=="scan_local_gguf":
         scan = scan_local_gguf(root)
         return import_detected_weights(root, scan) if req.get("register_detected") is True else scan
+    if action in ("add_scan_directory", "remove_scan_directory"): return change_scan_directory(root, req)
     if action=="search": return search(req["query"])
     if action=="discover_pipeline": return discover_pipeline(root, req)
     if action=="inspect": return inspect(req["repo"])
