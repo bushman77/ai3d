@@ -78,8 +78,20 @@ export function openModelHub(repository:string,redraw:()=>void){
   void refreshProviders(redraw);
   if(!loaded&&!busy)void operation("Checking local models…",refresh,redraw);
 }
+function defaultButton(m:Model){
+  if(!m.role)return "";
+  if(data?.assignments[m.role]===m.id)return '<span class="found">Default '+esc(roleName(m.role))+'</span>';
+  return '<button type="button" data-hub="set-default" data-id="'+esc(m.id)+'"'+(busy||m.file?.present===false?" disabled":"")+'>Set as default</button>';
+}
+function defaultSummary(){
+  return '<section class="panel"><div class="section-head"><h3>Studio default models</h3><button data-hub="tab" data-tab="assignments">Manage defaults</button></div>'+
+    providerRoles.map(([r,l])=>{
+      const m=data?.models.find(m=>m.id===data?.assignments[r]&&m.role===r);
+      return '<div class="hub-row"><div><strong>'+esc(l)+(r==="reasoning"?' · Primary assistant':'')+'</strong><small>'+esc(m?.name||"Not assigned")+'</small>'+(m?'<span class="path">'+esc(m.path||m.endpoint||"")+'</span>':"")+'</div><span class="'+(m&&m.file?.present!==false?"found":"muted")+'">'+(m?(m.file?.present===false?"File missing":"Selected"):"Unassigned")+'</span></div>';
+    }).join("")+'<p class="muted">Defaults are saved in this workspace. Selecting a default does not start an engine or load weights. Inference execution is not connected yet.</p></section>';
+}
 function modelRow(m:Model){
-  return '<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+esc(roleName(m.role))+' · '+esc(m.source)+(m.file?' · '+(m.file.present?'File found':'File missing'):'')+'</small><span class="path">'+esc(m.path||m.endpoint||"")+'</span>'+(m.model?'<small>'+esc(m.model)+'</small>':'')+(m.revision?'<small>Revision '+esc(m.revision.slice(0,12))+'</small>':'')+'</div>'+
+  return '<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+esc(roleName(m.role))+' · '+esc(m.source)+(m.file?' · '+(m.file.present?'File found':'File missing'):'')+'</small><span class="path">'+esc(m.path||m.endpoint||"")+'</span>'+(m.model?'<small>'+esc(m.model)+'</small>':'')+(m.revision?'<small>Revision '+esc(m.revision.slice(0,12))+'</small>':'')+'</div>'+defaultButton(m)+
     (m.source==="huggingface"&&/\.(gguf|safetensors)$/i.test(m.path||"")?'<form data-hub-form="declare" class="hub-inline"><input type="hidden" name="id" value="'+esc(m.id)+'"><select name="role" aria-label="Declared capability">'+roleOptions(m.role||undefined)+'</select><button'+disabled()+'>Set role</button></form>':'')+'</div>';
 }
 function componentRow(f:Component){
@@ -132,6 +144,7 @@ function providerModelCard(e:Provider,model:string,role?:Role){
       (registered.some(m=>m.role&&data?.assignments[m.role]===m.id)?'<small class="found">Assigned as default for '+esc(registered.filter(m=>m.role&&data?.assignments[m.role]===m.id).map(m=>roleName(m.role)).join(", "))+'</small>':"")+
       '<form class="hub-inline provider-model-actions" data-hub-form="register-provider"><input type="hidden" name="provider" value="'+esc(e.id)+'"><input type="hidden" name="model" value="'+esc(model)+'">'+
       '<label>Role<select name="role" aria-label="Declare model capability"'+buttonDisabled+'>'+choices+'</select></label>'+
+      '<label><input type="checkbox" name="make_default"'+buttonDisabled+'> Use as default for selected role</label>'+
       '<button type="submit"'+(blocked||!data?" disabled":"")+'>Register model</button>'+
       '<button type="button" data-hub="detect-capability"'+attrs+buttonDisabled+'>Detect</button>'+
       '<button type="button" data-hub="test-model"'+attrs+buttonDisabled+'>Test model</button></form></div>';
@@ -222,7 +235,7 @@ function localWeightsPanel(){
   return '<section class="panel"><div class="section-head"><h3>Existing local GGUF weights</h3><div class="actions"><button data-hub="scan-local-gguf"'+disabled()+'>Scan local models</button><button data-hub="locate-local-gguf"'+disabled()+'>Locate model file…</button></div></div>'+
     '<p class="muted">Scan the workspace models folder, configured download folder, ~/models and ~/llama.cpp/models. The scan checks GGUF headers and skips zero-tensor files. Filename hints separate possible diffusion weights and companions; architecture and capability remain unverified. Registered models and known pipeline components are excluded. No inference or download is started.</p>'+
     (localScan?'<p>'+main.length+' unclassified weight candidates · '+other.length+' possible diffusion, companion or shard files</p><details><summary>Scanned directories and warnings</summary>'+localScan.roots.map(p=>'<p class="path">'+esc(p)+'</p>').join("")+localScan.warnings.map(w=>'<p class="muted">'+esc(w)+'</p>').join("")+'</details>':"")+
-    (main.length?'<details open><summary>Unclassified weights ('+main.length+')</summary>'+main.map(m=>'<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+size(m.bytes)+' · GGUF header declares tensors</small><span class="path">'+esc(m.path)+'</span></div><form data-hub-form="register-local-weight" class="hub-inline"><input type="hidden" name="path" value="'+esc(m.path)+'"><input type="hidden" name="name" value="'+esc(m.name.slice(0,160))+'"><label>Declare role<select name="role">'+providerRoles.map(([r,n])=>'<option value="'+r+'">'+n+'</option>').join("")+'</select></label><button'+disabled()+'>Register</button></form></div>').join("")+'</details>':"")+
+    (main.length?'<details open><summary>Unclassified weights ('+main.length+')</summary>'+main.map(m=>'<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+size(m.bytes)+' · GGUF header declares tensors</small><span class="path">'+esc(m.path)+'</span></div><form data-hub-form="register-local-weight" class="hub-inline"><input type="hidden" name="path" value="'+esc(m.path)+'"><input type="hidden" name="name" value="'+esc(m.name.slice(0,160))+'"><label>Declare role<select name="role">'+providerRoles.map(([r,n])=>'<option value="'+r+'">'+n+'</option>').join("")+'</select></label><label><input type="checkbox" name="make_default"'+disabled()+'> Use as default</label><button'+disabled()+'>Register</button></form></div>').join("")+'</details>':"")+
     (other.length?'<details><summary>Possible diffusion / companion / split weights ('+other.length+')</summary>'+other.map(m=>'<p class="path">'+esc(m.path)+' · '+esc(m.kind)+'</p>').join("")+'</details>':"")+
     '<p class="muted">Use Locate model file for weights stored elsewhere. Registering a file does not start a provider or demonstrate that the model fits this machine.</p></section>';
 }
@@ -290,22 +303,29 @@ function library(){
     '<section class="panel"><h2>Register existing model</h2><form data-hub-form="register" class="hub-form"><label>Source<select id="hub-source" name="source"><option value="server"'+(registerSource==="server"?' selected':'')+'>OpenAI-compatible server</option><option value="local"'+(registerSource==="local"?' selected':'')+'>Local model weights</option></select></label><label>Display name<input name="name" required placeholder="My local model" value="'+esc(registerSource==="local"?localRegistrationPath.split(/[\\/]/).pop()?.slice(0,160)||"":"")+'"></label>'+
     '<label>Capability<select name="role">'+roleOptions()+'</select></label>'+
     (registerSource==="server"?'<label>API base URL<input name="endpoint" required placeholder="http://127.0.0.1:8080/v1"></label><label>Model ID<input name="model" required placeholder="Server model identifier"></label>':'<label>Absolute weight path<input name="path" required placeholder="/home/user/models/model.gguf" value="'+esc(localRegistrationPath)+'"></label><label>Backend<input name="backend" placeholder="llama.cpp"></label><label>Vision projector (optional)<input name="projector" placeholder="/home/user/models/mmproj.gguf"></label>')+
-    '<p class="muted">Capability is user-declared. Credentials, connections and inference testing are not part of this milestone.</p><button class="primary"'+disabled()+'>Register model</button></form></section>';
+    '<p class="muted">Capability is user-declared. Registering does not load the model.</p><label><input type="checkbox" name="make_default"'+disabled()+'> Use as default for selected role</label><button class="primary"'+disabled()+'>Register model</button></form></section>';
 }
 function assignments(){
-  return '<h2>Default model assignments</h2><p class="muted">Choose a registered model for each role. These preferences are saved locally; pipeline execution is not connected yet.</p><section class="panel">'+roles.map(([r,l])=>'<form class="hub-row hub-inline" data-hub-form="assign"><strong>'+l+'</strong><input type="hidden" name="role" value="'+r+'"><select name="id" aria-label="'+l+'"><option value="">Unassigned</option>'+ (data?.models||[]).filter(m=>m.role===r).map(m=>'<option value="'+esc(m.id)+'"'+(data?.assignments[r]===m.id?' selected':'')+'>'+esc(m.name)+'</option>').join("")+'</select><button'+disabled()+'>Save</button></form>').join("")+'</section>';
+  return '<h2>Default model assignments</h2><p class="muted">Choose a registered model for each role. Reasoning / LLM is the primary assistant model. These preferences are saved locally; selecting a default does not start inference.</p><section class="panel">'+roles.map(([r,l])=>'<form class="hub-row hub-inline" data-hub-form="assign"><strong>'+l+'</strong><input type="hidden" name="role" value="'+r+'"><select name="id" aria-label="'+l+'"><option value="">Unassigned</option>'+ (data?.models||[]).filter(m=>m.role===r).map(m=>'<option value="'+esc(m.id)+'"'+(data?.assignments[r]===m.id?' selected':'')+'>'+esc(m.name)+'</option>').join("")+'</select><button'+disabled()+'>Save</button></form>').join("")+'</section>';
 }
 export function renderModelHub(){
   return '<h1>Model Hub</h1><p class="lead">Discover, manage and assign AI models. Local-first, powered by Hugging Face.</p>'+
-    '<div class="hub-tabs">'+([["providers","Provider models"],["overview","Pipeline models"],["browse","Discover"],["library","My models"],["assignments","Assignments"]] as [Tab,string][]).map(([t,l])=>'<button data-hub="tab" data-tab="'+t+'" class="'+(tab===t?'active':'')+'">'+l+'</button>').join("")+'<button data-hub="refresh"'+disabled()+'>Refresh</button></div>'+
+    '<div class="hub-tabs">'+([["providers","Provider models"],["overview","Pipeline models"],["browse","Discover"],["library","My models"],["assignments","Default models"]] as [Tab,string][]).map(([t,l])=>'<button data-hub="tab" data-tab="'+t+'" class="'+(tab===t?'active':'')+'">'+l+'</button>').join("")+'<button data-hub="refresh"'+disabled()+'>Refresh</button></div>'+
     (busy?'<div class="notice" role="status">'+esc(busy)+'</div>':'')+(error?'<div class="notice error" role="alert">'+esc(error)+'</div>':'')+(notice?'<div class="notice">'+esc(notice)+'</div>':'')+
     (data&&!data.hub_available?'<div class="notice">Hugging Face support is not installed in the selected Python environment. See apps/studio/README.md for setup. Local discovery and registration still work.</div>':'')+
+    (data?defaultSummary():"")+
     (tab==="providers"?providerModels():!data?'<p class="muted">Model inventory not loaded.</p>':tab==="overview"?overview():tab==="browse"?browse():tab==="library"?library():assignments());
 }
 async function inspectRepo(repo:string){candidateContext=null;tab="browse";current=null;selectedFile="";current=await request<Repository>({action:"inspect",repo});}
 export async function handleHubClick(target:HTMLElement,redraw:()=>void){
   const action=target.dataset.hub;
   if(action==="tab"){tab=target.dataset.tab as Tab;redraw();if(tab==="providers"&&!providers)void refreshProviders(redraw);return;}
+  if(action==="set-default"){
+    const m=data?.models.find(m=>m.id===target.dataset.id);
+    if(!m?.role||m.file?.present===false||busy)return;
+    await operation("Saving default model…",async()=>{await request({action:"assign",role:m.role,id:m.id});await refresh();notice=m.name+" is now the default for "+roleName(m.role)+".";},redraw);
+    return;
+  }
   if(action==="scan-local-gguf"){
     await operation("Scanning local GGUF weights…",async()=>{localScan=await request<LocalScan>({action:"scan_local_gguf"});},redraw);return;
   }
@@ -425,8 +445,8 @@ export async function handleHubForm(form:HTMLFormElement,redraw:()=>void){
     if(!candidate||!providerRoles.some(([r])=>r===role)){error="Rescan and choose a local weight candidate.";redraw();return;}
     if(!window.confirm("Register "+candidate.name+" as "+roleName(role as Role)+"? This is a manual declaration, not verified model capability."))return;
     await operation("Registering existing weights…",async()=>{
-      await request({action:"register",source:"local",name:candidate.name.slice(0,160),path,role,backend:"Unspecified"});
-      await refresh();notice="Local weight registered. Configure an inference provider before using it.";
+      await request({action:"register",source:"local",name:candidate.name.slice(0,160),path,role,backend:"Unspecified",make_default:fields.make_default==="on"});
+      await refresh();notice=fields.make_default==="on"?"Local weight registered and selected as default. Engine management is not yet connected.":"Local weight registered. Configure an inference provider before using it.";
     },redraw);return;
   }
   if(action==="register-provider"){
@@ -435,13 +455,13 @@ export async function handleHubForm(form:HTMLFormElement,redraw:()=>void){
     if(!engine||!engine.models.includes(model)||!["reasoning","vision","embedding"].includes(role)){error="Refresh provider discovery and select a reported model.";redraw();return;}
     if(!observation(engine,model)?.roles.includes(role)&&!window.confirm("This role is not advertised in the detected metadata. Register it as a manual declaration?"))return;
     await operation("Registering provider model…",async()=>{
-      await request({action:"register",source:"server",name:model.slice(0,160),model,endpoint:engine.endpoint,role});
-      await refresh();notice="Provider model registered. Choose it in Assignments.";
+      await request({action:"register",source:"server",name:model.slice(0,160),model,endpoint:engine.endpoint,role,make_default:fields.make_default==="on"});
+      await refresh();notice=fields.make_default==="on"?"Provider model registered and selected as default.":"Provider model registered. Choose it in Assignments.";
     },redraw);
   }
   else if(action==="search"){term=String(fields.query||"");await operation("Searching Hugging Face…",async()=>{results=await request<Result[]>({action:"search",query:term});if(!results.length)notice="No matching models.";},redraw);}
   else if(action==="inspect")await operation("Inspecting repository…",()=>inspectRepo(String(fields.repo||"")),redraw);
   else await operation("Saving local model registry…",async()=>{
-    await request({action,...fields});await refresh();notice=action==="set_component_location"?"Model location saved and inventory refreshed.":"Model registry saved.";
+    await request(action==="register"?{action,...fields,make_default:fields.make_default==="on"}:{action,...fields});await refresh();notice=action==="set_component_location"?"Model location saved and inventory refreshed.":"Model registry saved.";
   },redraw);
 }
