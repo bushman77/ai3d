@@ -95,42 +95,80 @@ function stage(renderer:THREE.WebGLRenderer,object:THREE.Object3D,w:number,h:num
   scene.add(object);renderer.setSize(w,h,false);
   return {scene,camera,center,size};
 }
-const cache=new Map<string,string>(),failed=new Set<string>();
+const cache=new Map<string,string>(),failed=new Map<string,string>();
 let observer:IntersectionObserver|null=null,epoch=0,queue:{img:HTMLImageElement;repository:string;kit:string;path:string;key:string;epoch:number}[]=[],running=false;
 let thumbRenderer:THREE.WebGLRenderer|null=null;
 export function stopAssetThumbnails(){epoch++;observer?.disconnect();observer=null;queue=[];if(!running&&thumbRenderer){thumbRenderer.dispose();thumbRenderer.forceContextLoss();thumbRenderer=null;}}
-function paint(img:HTMLImageElement,src:string){img.src=src;img.hidden=false;img.parentElement?.classList.add("has-thumbnail");}
+export function retryAssetThumbnails(){failed.clear();}
+function paint(img:HTMLImageElement,src:string){img.src=src;img.hidden=false;img.parentElement?.classList.remove("preview-failed");img.parentElement?.classList.add("has-thumbnail");}
+function markFailure(img:HTMLImageElement,reason:string){
+  const art=img.parentElement;if(!art)return;
+  art.classList.add("preview-failed");art.title=reason;
+  const placeholder=art.querySelector(".asset-placeholder");if(placeholder)placeholder.textContent="Preview unavailable";
+}
 async function drain(){
   if(running)return;running=true;
   try{while(queue.length){
     const job=queue.shift()!;
     if(job.epoch!==epoch||!job.img.isConnected)continue;
     let object:THREE.Object3D|null=null;
+    const placeholder=job.img.parentElement?.querySelector(".asset-placeholder");
+    if(placeholder)placeholder.textContent="Rendering preview…";
     try{
       const gltf=await load(job.repository,job.kit,job.path);object=gltf.scene;
       if(job.epoch!==epoch)continue;
       thumbRenderer??=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
       const {scene,camera}=stage(thumbRenderer,object,240,180);
       thumbRenderer.render(scene,camera);
-      const src=thumbRenderer.domElement.toDataURL("image/png");cache.set(job.key,src);
+      const src=thumbRenderer.domElement.toDataURL("image/png");
+      if(!src.startsWith("data:image/png;base64,"))throw Error("Thumbnail capture returned no image");
+      cache.set(job.key,src);
       if(cache.size>160)cache.delete(cache.keys().next().value!);
       if(job.img.isConnected)paint(job.img,src);
-    }catch{if(job.epoch===epoch){failed.add(job.key);if(failed.size>512)failed.delete(failed.values().next().value!);if(job.img.isConnected)job.img.parentElement?.classList.add("preview-failed");}}
+    }catch(e){if(job.epoch===epoch){
+      const reason=String(e);failed.set(job.key,reason);
+      if(failed.size>512)failed.delete(failed.keys().next().value!);
+      if(job.img.isConnected)markFailure(job.img,reason);
+    }}
     finally{if(object)dispose(object);}
+    // Let WebKit paint each completed thumbnail rather than monopolizing the UI.
+    await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
   }}finally{running=false;if(thumbRenderer){thumbRenderer.dispose();thumbRenderer.forceContextLoss();thumbRenderer=null;}}
 }
 export function hydrateAssetThumbnails(root:HTMLElement,repository:string){
   stopAssetThumbnails();
-  observer=new IntersectionObserver(entries=>{
-    for(const e of entries){if(!e.isIntersecting)continue;const img=e.target as HTMLImageElement;observer?.unobserve(img);
-      const kit=img.dataset.kit!,path=img.dataset.preview!,key=JSON.stringify([repository,kit,path]);
-      const src=cache.get(key);if(src){paint(img,src);continue;}
-      if(failed.has(key)){img.parentElement?.classList.add("preview-failed");continue;}
-      queue.push({img,repository,kit,path,key,epoch});
-    }void drain();
-  },{rootMargin:"100px"});
-  root.querySelectorAll<HTMLImageElement>("img[data-kit][data-preview]").forEach(img=>observer!.observe(img));
+  const generation=epoch;
+  const images=[...root.querySelectorAll<HTMLImageElement>("img[data-kit][data-preview]")];
+  const schedule=(img:HTMLImageElement)=>{
+    if(generation!==epoch||!img.isConnected)return;
+    const kit=img.dataset.kit!,path=img.dataset.preview!,key=JSON.stringify([repository,kit,path]);
+    const src=cache.get(key);if(src){paint(img,src);return;}
+    const reason=failed.get(key);if(reason){markFailure(img,reason);return;}
+    queue.push({img,repository,kit,path,key,epoch:generation});
+  };
+  // Observe the visible card artwork, NOT its hidden image. A hidden img has
+  // no layout box and never intersects, leaving every preview pending.
+  if(typeof IntersectionObserver!=="undefined"){
+    const next=new IntersectionObserver(entries=>{
+      if(generation!==epoch)return;
+      for(const e of entries){
+        if(!e.isIntersecting)continue;
+        next.unobserve(e.target);
+        const img=e.target.querySelector<HTMLImageElement>("img[data-kit][data-preview]");
+        if(img)schedule(img);
+      }
+      void drain();
+    },{rootMargin:"150px"});
+    observer=next;
+    for(const img of images){
+      const art=img.parentElement;
+      if(art)next.observe(art);
+    }
+  }else{
+    images.forEach(schedule);void drain();
+  }
 }
+
 export function mountAssetInspector(host:HTMLElement,repository:string,kit:Kit,asset:Asset){
   let closed=false,renderer:THREE.WebGLRenderer|null=null,controls:OrbitControls|null=null,object:THREE.Object3D|null=null,frame=0,resize:ResizeObserver|null=null;
   const viewport=host.querySelector<HTMLElement>(".asset-inspector-viewport")!,status=host.querySelector<HTMLElement>(".asset-inspector-status")!,stats=host.querySelector<HTMLElement>(".asset-inspector-stats")!;
