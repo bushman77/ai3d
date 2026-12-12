@@ -32,6 +32,13 @@ export function planetaryEditorMarkup(){
       '<button class="planet-register-draft" disabled>Register development zone</button>'+
       '<div class="planet-menu-divider"></div><p class="planet-menu-help">Compile → Validate → Publish</p>'+
       '<p class="planet-menu-help">Compilation and publishing are not available yet. Editor previews do not grant player access.</p>')+
+    menu("export","Export",
+      '<h3>Export world geometry</h3>'+
+      field("Format",'<select class="planet-export-format"><option value="glb">GLB — binary glTF</option><option value="gltf">glTF — embedded JSON</option><option value="obj">OBJ — Wavefront geometry</option><option value="stl">STL — binary mesh</option><option value="eqg" disabled>EQG — zone compiler (pending)</option></select>')+
+      field("Scope",'<select class="planet-export-scope"><option value="complete">Complete scene</option><option value="visible">Visible layers</option><option value="terrain">Terrain only</option></select>')+
+      '<p class="planet-export-help planet-menu-help">Open a zone to export its geometry.</p>'+
+      '<button class="planet-export-save" disabled>Export as GLB…</button>'+
+      '<div class="planet-menu-divider"></div><p class="planet-menu-help">Static local exports do not compile or publish a playable zone. Export third-party assets only as permitted by their licenses.</p>')+
     menu("sources","Sources",
       '<h3>Geographic navigation</h3>'+field("Face",'<select class="planet-face"></select>')+
       '<div class="planet-coordinate-pair">'+field("Column",'<input class="planet-x" type="number" min="0" value="0">')+field("Row",'<input class="planet-y" type="number" min="0" value="0">')+'</div>'+
