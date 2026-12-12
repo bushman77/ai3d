@@ -39,6 +39,9 @@ jobs:
         run: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml archive_world_preserves_other_projects_and_external_reports
 
 
+      - name: Planetary import and archive regression
+        run: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml planetary_
+
       - name: Local asset ZIP import regression
         run: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml asset_library
 
