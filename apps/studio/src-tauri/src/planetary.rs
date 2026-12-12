@@ -86,7 +86,11 @@ fn pack_bytes(dir:&Path,p:&Pack)->Result<Vec<u8>,String>{
     if raw.len()!=p.bytes || !format!("{:x}", Sha256::digest(&raw)).eq_ignore_ascii_case(&p.sha256) {
         return Err(format!("Terrain checksum/length mismatch: {}",p.file));
     }
-    let missing=raw.chunks_exact(4).filter(|b|i32::from_le_bytes((*b).try_into().unwrap())==NODATA).count();
+    let mut missing=0;
+    for b in raw.chunks_exact(4){
+        let sample=i32::from_le_bytes(b.try_into().unwrap());
+        if sample==NODATA{missing+=1;}else if !(-1_000_000..=1_000_000).contains(&sample){return Err(format!("Out-of-range elevation: {}",p.file));}
+    }
     if missing!=p.nodata_samples {return Err(format!("No-data count mismatch: {}",p.file));}
     Ok(raw)
 }
@@ -118,8 +122,17 @@ fn import(root:&Path,source:&Path,zone_level:u32)->Result<PlanetIndex,String>{
         max_level:m.max_level,zone_level,zone_count:count(zone_level),
         source_tiles:(0..=m.max_level).map(count).sum(),raw_bytes:bytes,nodata_samples:missing};
     fs::write(project.join("index.json"),serde_json::to_vec_pretty(&index).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
-    if fs::symlink_metadata(&destination).is_ok(){return Err("Earth already exists.".into());}
-    fs::rename(&project,&destination).map_err(|e|e.to_string())?;
+    match fs::symlink_metadata(&destination){
+        Ok(_)=>return Err("Earth already exists.".into()),
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
+        Err(e)=>return Err(e.to_string()),
+    }
+    #[cfg(not(windows))]
+    fs::create_dir(&destination).map_err(|e|e.to_string())?;
+    if let Err(e)=fs::rename(&project,&destination){
+        #[cfg(not(windows))] {let _=fs::remove_dir(&destination);}
+        return Err(format!("Could not publish planetary world: {e}"));
+    }
     Ok(index)
 }
 fn index_at(dir:&Path)->Result<PlanetIndex,String>{
