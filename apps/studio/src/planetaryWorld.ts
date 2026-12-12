@@ -412,8 +412,9 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         const detailed=available&&perspectiveMode!=="zone"&&!!regional;
         exportFormat.disabled=exportBusy;
         exportScope.disabled=exportBusy||!detailed;
+        const previouslyTerrainOnly=exportScope.options[0].disabled;
         exportScope.options[0].disabled=exportScope.options[1].disabled=!detailed;
-        if(!detailed)exportScope.value="terrain";
+        if(!detailed)exportScope.value="terrain";else if(previouslyTerrainOnly)exportScope.value="complete";
         exportSave.disabled=!available||exportBusy||exportFormat.value==="eqg";
         exportSave.textContent=exportBusy?"Exporting…":"Export as "+exportFormat.value.toUpperCase()+"…";
         exportHelp.textContent=!available?"Open a zone and finish loading its geometry first.":(detailed?"16 × 16 km reconstructed region; camera zoom does not crop the export.":"Geographic tile terrain only; converted from kilometres to metres.")+
