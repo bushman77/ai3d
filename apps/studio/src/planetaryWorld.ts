@@ -3,6 +3,7 @@ import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {faces,type Face,type Vec,radius,direction,angles,address,geographic,zoneDirection,localPoint,lodForDistance} from "./planetaryMath";
 
+type DraftStatus={state:"undeveloped"|"draft"|"stale";draft:{region_id:string;parent_tile:string;terrain_revision:string;source_layout_digest:string;bounds_m:number[]}|null};
 type Index={body_id:string;revision:string;datum:string;max_level:number;zone_level:number;zone_count:number;source_tiles:number;raw_bytes:number;nodata_samples:number};
 import {groupContentZones,zoneKey,zoneLabel,type ContentSite,type ContentZone} from "./planetaryContent";
 import {buildRegional,type RegionalEnvironment} from "./regionalEnvironment";
@@ -88,7 +89,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
     '<label>Latitude <input class="planet-lat" type="number" min="-90" max="90" step="any"></label>'+
     '<label>Longitude <input class="planet-lon" type="number" min="-180" max="180" step="any"></label><button class="planet-go">Go</button>'+
     '<button class="planet-locate">Locate settlement assets</button></div></details>'+
-    '<div class="planet-layer-controls actions" hidden><label><input type="checkbox" class="planet-layer-terrain" checked> Terrain</label><label><input type="checkbox" class="planet-layer-buildings" checked> Buildings &amp; infrastructure</label><label><input type="checkbox" class="planet-layer-trees" checked> Vegetation</label><button class="planet-focus-settlement">Focus settlement</button></div><p class="planet-zone"></p><p class="planet-content muted" role="status"></p><p class="planet-info muted"></p><p class="planet-region-warnings muted" hidden></p></div>'+
+    '<div class="planet-layer-controls actions" hidden><label><input type="checkbox" class="planet-layer-terrain" checked> Terrain</label><label><input type="checkbox" class="planet-layer-buildings" checked> Buildings &amp; infrastructure</label><label><input type="checkbox" class="planet-layer-trees" checked> Vegetation</label><button class="planet-focus-settlement">Focus settlement</button></div><div class="planet-publication actions"><span class="planet-draft-status" role="status">Not published · player access closed under publication policy</span><button class="planet-register-draft" disabled>Register development zone</button></div><p class="planet-zone"></p><p class="planet-content muted" role="status"></p><p class="planet-info muted"></p><p class="planet-region-warnings muted" hidden></p></div>'+
     '<div class="editor-viewport"></div>';
   root.querySelector("strong")!.textContent=project.name;
   const $=<T extends HTMLElement>(selector:string)=>root.querySelector<T>(selector)!;
@@ -98,7 +99,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
   const go=$<HTMLButtonElement>(".planet-go"),open=$<HTMLButtonElement>(".planet-open"),back=$<HTMLButtonElement>(".planet-back"),fit=$<HTMLButtonElement>(".planet-fit");
   const view=$<HTMLSelectElement>(".planet-view"),zoneMenu=$<HTMLSelectElement>(".planet-sites"),settlementMenu=$<HTMLSelectElement>(".planet-settlement"),wire=$<HTMLInputElement>(".planet-wire"),wireLabel=$<HTMLElement>(".planet-wire-label"),retry=$<HTMLButtonElement>(".planet-retry");
   const zone=$<HTMLElement>(".planet-zone"),info=$<HTMLElement>(".planet-info"),contentStatus=$<HTMLElement>(".planet-content");
-  const locate=$<HTMLButtonElement>(".planet-locate");
+  const locate=$<HTMLButtonElement>(".planet-locate"),draftButton=$<HTMLButtonElement>(".planet-register-draft"),draftLabel=$<HTMLElement>(".planet-draft-status");
   const perspective=$<HTMLSelectElement>(".planet-perspective"),perspectiveLabel=$<HTMLElement>(".planet-perspective-label"),layers=$<HTMLElement>(".planet-layer-controls"),regionWarnings=$<HTMLElement>(".planet-region-warnings");
   const terrainToggle=$<HTMLInputElement>(".planet-layer-terrain"),buildingToggle=$<HTMLInputElement>(".planet-layer-buildings"),treeToggle=$<HTMLInputElement>(".planet-layer-trees"),focusSettlement=$<HTMLButtonElement>(".planet-focus-settlement");
   function say(s:string,error=false){if(!disposed){status.textContent=s;status.classList.toggle("error",error);}}
@@ -123,6 +124,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
       const gridMat=new THREE.LineBasicMaterial({color:0x94b2c5,transparent:true,opacity:.42});
       const grid=new THREE.LineSegments(gridGeometry(gridLevel),gridMat);grid.visible=false;scene.add(grid);
       let sites:ContentSite[]=[],contentZones:ContentZone[]=[],siteLoading=false;
+      let draftState:DraftStatus|null=null,draftBusy=false,draftError="",draftRequest=0,draftSource="";
       const allTerrain=()=>view.value==="all";
       const siteMat=new THREE.LineBasicMaterial({color:0x56d7a0});
       const contentOverlay=new THREE.Group();scene.add(contentOverlay);
@@ -227,6 +229,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         if(z?.sites.some(s=>s.id===previous))settlementMenu.value=previous;
         zoneMenu.disabled=mode!=="globe"||contentZones.length===0;
         settlementMenu.disabled=mode!=="globe"||!z;
+        renderDraft();
       }
       function rebuildMenu(){
         zoneMenu.replaceChildren(new Option(contentZones.length?"Choose a content zone…":"No content zones detected",""),
@@ -266,7 +269,27 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         const z=contentZones.find(z=>z.key===zoneMenu.value);
         if(z)focusSite(z.sites[0]);else syncMenus(selection());
       };
-      const chosenSite=()=>sites.find(s=>s.id===settlementMenu.value);
+      function chosenSite(){return sites.find(s=>s.id===settlementMenu.value);}
+      function renderDraft(){
+        const site=chosenSite();
+        const applicable=site?.id==="continental_gateway";
+        const current=applicable&&draftSource===site.source+"|"+site.digest;
+        const state=current?draftState?.state:undefined;
+        draftButton.hidden=!applicable;
+        draftButton.disabled=!current||draftBusy||state!=="undeveloped";
+        draftButton.textContent=state==="draft"?"Development zone registered":"Register development zone";
+        const text=state==="draft"?"Under development · registered 16 × 16 km candidate footprint":state==="stale"?"Source changed · draft preserved; rebuild required":state==="undeveloped"?"Undeveloped · source package detected":draftBusy?"Checking development registry…":current&&draftError?draftError:applicable?"Development registry not verified":"Undeveloped terrain";
+        draftLabel.textContent=text+" · Not published · player access closed under publication policy";
+      }
+      async function refreshDraft(site:ContentSite,register=false){
+        const request=++draftRequest;draftBusy=true;draftState=null;draftError="";draftSource=site.source+"|"+site.digest;renderDraft();
+        try{
+          const state=await invoke<DraftStatus>(register?"planetary_register_draft":"planetary_draft_status",{project:project.path,revision:index.revision,source:site.source});
+          if(!disposed&&request===draftRequest)draftState=state;
+        }catch(e){if(!disposed&&request===draftRequest)draftError="Registry error: "+String(e);}
+        finally{if(!disposed&&request===draftRequest){draftBusy=false;renderDraft();}}
+      }
+      draftButton.onclick=()=>{const site=chosenSite();if(site&&!draftBusy&&draftState?.state==="undeveloped")void refreshDraft(site,true);};
       settlementMenu.onchange=()=>focusSite(chosenSite());
       async function detectSite(browse:boolean){
         if(siteLoading||!isGlobe())return;
@@ -282,6 +305,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
             contentStatus.textContent=contentZones.length+" content zone"+(contentZones.length===1?"":"s")+" · "+sites.length+" settlement"+(sites.length===1?"":"s")+" · "+sites.reduce((sum,s)=>sum+s.building_count,0)+" packaged buildings · assets detected, not imported.";
             contentStatus.title=next.source+" · layout "+next.digest;
             if(isGlobe())focusSite(next);
+            void refreshDraft(next);
           }else if(!sites.length){
             rebuildMenu();contentStatus.textContent="No local Gateway package detected. Locate settlement assets under Advanced navigation.";
           }else{
