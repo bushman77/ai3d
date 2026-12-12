@@ -1,6 +1,5 @@
 // World editor presentation only. Native commands, selection and rendering
 // remain in planetaryWorld.ts; menus preserve the existing control classes.
-import "./planetaryMenus.css";
 
 const menu=(id:string,label:string,body:string)=>
   '<div class="planet-menu"><button type="button" class="planet-menu-trigger" aria-expanded="false" aria-controls="planet-menu-'+id+'">'+label+' <span aria-hidden="true">▾</span></button>'+
@@ -39,7 +38,7 @@ export function planetaryEditorMarkup(){
       '<div class="planet-coordinate-pair">'+field("Latitude",'<input class="planet-lat" type="number" min="-90" max="90" step="any">')+field("Longitude",'<input class="planet-lon" type="number" min="-180" max="180" step="any">')+'</div>'+
       '<button class="planet-go">Go to coordinates</button><div class="planet-menu-divider"></div><h3>Local content</h3><button class="planet-locate">Locate settlement assets</button>')+
     menu("info","Info",
-      '<h3>Scene information</h3><p class="planet-zone"></p><p class="planet-content muted" role="status"></p><p class="planet-info muted"></p>'+
+      '<h3>Scene information</h3><p class="planet-status-full muted">Validating imported globe preview…</p><p class="planet-zone"></p><p class="planet-content muted" role="status"></p><p class="planet-info muted"></p>'+
       '<p class="planet-region-warnings muted" hidden></p><div class="planet-menu-divider"></div>'+
       '<p class="planet-menu-help">Globe colors represent elevation, not land cover or water classification.</p>')+
     '<div class="planet-menubar-spacer"></div><span class="planet-access-indicator" title="Local authoring status only; live server status is not checked.">Not published</span>'+
@@ -65,7 +64,9 @@ export function bindPlanetaryMenus(root:HTMLElement){
     if(!active)return;
     const p=popup(active);
     p.style.left="0px";
-    const b=p.getBoundingClientRect(),bounds=root.getBoundingClientRect();
+    const bounds=root.getBoundingClientRect();
+    p.style.maxWidth=Math.max(120,bounds.width-16)+"px";
+    const b=p.getBoundingClientRect();
     const shift=Math.min(0,bounds.right-b.right-8);
     p.style.left=Math.max(bounds.left-b.left+8,shift)+"px";
     p.style.maxHeight=Math.max(80,bounds.bottom-b.top-12)+"px";
