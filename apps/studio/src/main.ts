@@ -73,6 +73,20 @@ async function refreshAssetLibrary(importZip=false){
   }catch(e){if(version===assetEpoch)assetError=String(e);}
   finally{if(version===assetEpoch){assetLoading=false;if(page==="Asset library"&&settings.repository===repository)render();}}
 }
+let planetZoneLevel=5;
+async function importPlanet(){
+  if(busy||selected||page!=="Worlds")return;
+  const repository=settings.repository;
+  if(!window.confirm("Import a local SpaceNova terrain directory? Its original files will remain unchanged. The new world will use cube-sphere zone level "+planetZoneLevel+"."))return;
+  busy=true;error="";message="";render();
+  try{
+    const result=await invoke<{zone_count:number;source_tiles:number}|null>("import_planetary_world",{repository,zoneLevel:planetZoneLevel});
+    if(result&&repository===settings.repository){
+      replaceInventory(await invoke<Inventory>("scan_workspace",{repository}));
+      message="Earth imported: "+result.source_tiles.toLocaleString()+" source tiles; "+result.zone_count.toLocaleString()+" indexed zones.";
+    }
+  }catch(e){error=String(e);}finally{busy=false;render();}
+}
 type ArchivedWorld={id:string;name:string;logical_bytes:number;exclusive_allocated_bytes:number|null;files:number};
 let archiveRepository="",worldArchive:ArchivedWorld[]|null=null;
 const storageSize=(bytes:number)=>bytes>=1024**3?(bytes/1024**3).toFixed(2)+" GiB":bytes>=1024**2?(bytes/1024**2).toFixed(2)+" MiB":bytes>=1024?(bytes/1024).toFixed(1)+" KiB":bytes+" B";
@@ -282,7 +296,7 @@ function content() {
   return `<h1>${escape(label(page))}</h1><p class="lead">${escape(descriptions[page]||"Browse all recognized local pipeline outputs.")}</p>
     ${page==="Asset library"?assetTabs():""}
     <div class="actions"><input id="search" aria-label="Filter projects" placeholder="Filter projects…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button>${page==="Characters"?'<button class="primary" data-action="new-character">+ Create New</button><button data-action="image-generation-settings">Generation settings</button>'+ (characterDesign&&characterDirty&&characterRepository===settings.repository?'<button data-action="resume-character-design">Continue unsaved design</button>':""):""}</div>
-    ${page==="Characters"?characterTabs():page==="Worlds"?'<div class="actions"><button data-action="archive-worlds" '+(busy||!rows.length?"disabled":"")+'>Delete displayed worlds (recoverable)</button><button data-action="show-world-archive" '+(busy?"disabled":"")+'>World archive</button></div><p class="muted">Deleted worlds move into a local archive. Shared inputs and reports are kept; disk space is not freed until permanent deletion.</p>':""}
+    ${page==="Characters"?characterTabs():page==="Worlds"?'<div class="actions"><button class="primary" data-action="import-planet" '+(busy?"disabled":"")+'>+ Import World</button><label>Zone level <select id="planet-zone-level" '+(busy?"disabled":"")+'>'+[5,6,7,8,9,10].map(l=>'<option value="'+l+'" '+(l===planetZoneLevel?"selected":"")+'>L'+l+' · '+(6*4**l).toLocaleString()+' zones</option>').join("")+'</select></label><button data-action="archive-worlds" '+(busy||!rows.length?"disabled":"")+'>Delete displayed worlds (recoverable)</button><button data-action="show-world-archive" '+(busy?"disabled":"")+'>World archive</button></div><p class="muted">Deleted worlds move into a local archive. Shared inputs and reports are kept; disk space is not freed until permanent deletion.</p>':""}
     <p class="muted">${rows.length} matching ${page==="Characters"?(characterFilter==="drafts"?(rows.length===1?"draft":"drafts"):(rows.length===1?"character":"characters")):"output"+(rows.length===1?"":"s")}</p>${cards(rows,emptyMessage)}${page==="Worlds"?worldArchivePanel():""}`;
 }
 function render() {
@@ -523,6 +537,7 @@ app.addEventListener("click",async event=>{
     }
     return;
   }
+  if(target.dataset.action==="import-planet"){await importPlanet();return;}
   if(target.dataset.action==="show-world-archive"){await refreshWorldArchive();return;}
   if(target.dataset.action==="close-world-archive"){worldArchive=null;render();return;}
   if(target.dataset.action==="purge-world-archive"){await changeArchivedWorlds(worldArchive||[],"purge");return;}
@@ -802,3 +817,5 @@ async function pollCurrentJobs(){
 render();
 void initializeWorkspace();
 window.setInterval(()=>{void pollCurrentJobs();},1200);
+
+app.addEventListener("change",event=>{const el=event.target;if(el instanceof HTMLSelectElement&&el.id==="planet-zone-level"){const value=Number(el.value);if(Number.isInteger(value)&&value>=5&&value<=10)planetZoneLevel=value;}});

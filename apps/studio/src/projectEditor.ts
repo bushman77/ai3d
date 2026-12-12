@@ -1,4 +1,5 @@
 import {invoke} from "@tauri-apps/api/core";
+import {mountPlanet} from "./planetaryWorld";
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
@@ -109,6 +110,7 @@ function makeScene(host:HTMLElement){
 type SceneView=ReturnType<typeof makeScene>;
 
 export function mountProjectEditor(root:HTMLElement,project:Project,onPreview:()=>void):()=>void{
+  if(project.kind==="Worlds"&&project.detail==="Planetary terrain")return mountPlanet(root,project);
   let disposed=false,revision=0,scene:SceneView|null=null,imageUrl:string|null=null;
   let worldRequested=false,worldStarting=false;
   let assets:Asset[]=[];
