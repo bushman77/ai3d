@@ -4,7 +4,7 @@ import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {faces,type Face,type Vec,radius,direction,angles,address,geographic,zoneDirection,localPoint,lodForDistance} from "./planetaryMath";
 
 type Index={body_id:string;revision:string;datum:string;max_level:number;zone_level:number;zone_count:number;source_tiles:number;raw_bytes:number;nodata_samples:number};
-type ContentSite={id:string;name:string;latitude:number;longitude:number;building_count:number;source:string;digest:string};
+import {groupContentZones,zoneKey,zoneLabel,type ContentSite,type ContentZone} from "./planetaryContent";
 type FaceData={face:Face;samples:number[]};
 type Preview={index:Index;faces:FaceData[]};
 type GlobeDetail={revision:string;level:number;side:number;faces:FaceData[]};
@@ -74,13 +74,20 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
   root.innerHTML='<div class="editor-toolbar"><button data-action="close-editor">‹ Back to Worlds</button><div class="editor-name"><strong></strong><small>SpaceNova planetary terrain</small></div>'+
     '<button class="planet-open" disabled>Open selected zone</button><button class="planet-back" hidden>Return to globe</button><button class="planet-fit" hidden>Fit zone</button></div>'+
     '<div class="editor-status" role="status">Validating imported globe preview…</div>'+
-    '<div class="planet-controls panel" hidden><div class="actions"><label>Face <select class="planet-face"></select></label>'+
+    '<div class="planet-controls panel" hidden><div class="actions planet-primary">'+
+    '<label>View <select class="planet-view"><option value="content">Content zones only</option><option value="all">All terrain zones</option></select></label>'+
+    '<label>Content zone <select class="planet-sites" disabled><option value="">Checking local content…</option></select></label>'+
+    '<label>Settlement <select class="planet-settlement" disabled><option value="">No settlement selected</option></select></label>'+
+    '<button class="planet-site" disabled>Locate selected</button>'+
+    '<label class="planet-wire-label" hidden><input class="planet-wire" type="checkbox"> Wireframe</label>'+
+    '<button class="planet-retry" hidden>Retry globe detail</button></div>'+
+    '<details class="planet-advanced"><summary>Advanced navigation &amp; content sources</summary><div class="actions">'+
+    '<label>Face <select class="planet-face"></select></label>'+
     '<label>Column <input class="planet-x" type="number" min="0" value="0"></label><label>Row <input class="planet-y" type="number" min="0" value="0"></label>'+
     '<label>Latitude <input class="planet-lat" type="number" min="-90" max="90" step="any"></label>'+
     '<label>Longitude <input class="planet-lon" type="number" min="-180" max="180" step="any"></label><button class="planet-go">Go</button>'+
-    '<label><input class="planet-grid" type="checkbox"> All terrain zones</label><button class="planet-locate">Locate settlement assets</button><button class="planet-site" disabled>Continental Gateway</button><label class="planet-wire-label" hidden><input class="planet-wire" type="checkbox"> Wireframe</label>'+
-    '<button class="planet-retry" hidden>Retry globe detail</button></div>'+
-    '<p class="planet-zone"></p><p class="planet-content muted" role="status"></p><p class="planet-info muted"></p><p class="muted">Drag to orbit, scroll to zoom. Globe colors represent elevation, not land cover or water classification.</p></div>'+
+    '<button class="planet-locate">Locate settlement assets</button></div></details>'+
+    '<p class="planet-zone"></p><p class="planet-content muted" role="status"></p><p class="planet-info muted"></p></div>'+
     '<div class="editor-viewport"></div>';
   root.querySelector("strong")!.textContent=project.name;
   const $=<T extends HTMLElement>(selector:string)=>root.querySelector<T>(selector)!;
@@ -88,7 +95,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
   const face=$<HTMLSelectElement>(".planet-face"),x=$<HTMLInputElement>(".planet-x"),y=$<HTMLInputElement>(".planet-y");
   const lat=$<HTMLInputElement>(".planet-lat"),lon=$<HTMLInputElement>(".planet-lon");
   const go=$<HTMLButtonElement>(".planet-go"),open=$<HTMLButtonElement>(".planet-open"),back=$<HTMLButtonElement>(".planet-back"),fit=$<HTMLButtonElement>(".planet-fit");
-  const gridToggle=$<HTMLInputElement>(".planet-grid"),wire=$<HTMLInputElement>(".planet-wire"),wireLabel=$<HTMLElement>(".planet-wire-label"),retry=$<HTMLButtonElement>(".planet-retry");
+  const view=$<HTMLSelectElement>(".planet-view"),zoneMenu=$<HTMLSelectElement>(".planet-sites"),settlementMenu=$<HTMLSelectElement>(".planet-settlement"),wire=$<HTMLInputElement>(".planet-wire"),wireLabel=$<HTMLElement>(".planet-wire-label"),retry=$<HTMLButtonElement>(".planet-retry");
   const zone=$<HTMLElement>(".planet-zone"),info=$<HTMLElement>(".planet-info"),contentStatus=$<HTMLElement>(".planet-content");
   const locate=$<HTMLButtonElement>(".planet-locate"),siteButton=$<HTMLButtonElement>(".planet-site");
   function say(s:string,error=false){if(!disposed){status.textContent=s;status.classList.toggle("error",error);}}
@@ -112,17 +119,36 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
       const gridLevel=Math.min(index.zone_level,5);
       const gridMat=new THREE.LineBasicMaterial({color:0x94b2c5,transparent:true,opacity:.42});
       const grid=new THREE.LineSegments(gridGeometry(gridLevel),gridMat);grid.visible=false;scene.add(grid);
-      let site:ContentSite|null=null,siteLoading=false;
+      let sites:ContentSite[]=[],contentZones:ContentZone[]=[],siteLoading=false;
+      const allTerrain=()=>view.value==="all";
       const siteMat=new THREE.LineBasicMaterial({color:0x56d7a0});
-      const siteLine=new THREE.LineLoop(new THREE.BufferGeometry(),siteMat);siteLine.visible=false;scene.add(siteLine);
+      const contentOverlay=new THREE.Group();scene.add(contentOverlay);
       const markerMat=new THREE.MeshBasicMaterial({color:0x56d7a0});
-      const marker=new THREE.Mesh(new THREE.SphereGeometry(.009,12,8),markerMat);marker.visible=false;scene.add(marker);
-      function siteAddress(){return site?address(geographic(site.latitude,site.longitude),n):null;}
-      function isContent(a:{face:Face;x:number;y:number}|null){
-        const s=siteAddress();return !!a&&!!s&&a.face===s.face&&a.x===s.x&&a.y===s.y;
+      const markerGeometry=new THREE.SphereGeometry(1,12,8);
+      function contentAt(a:{face:Face;x:number;y:number}|null){
+        return a?contentZones.find(z=>z.key===zoneKey(a,index.zone_level)):undefined;
       }
-      function allowed(a:{face:Face;x:number;y:number}|null){return !!a&&(gridToggle.checked||isContent(a));}
-      function refreshSiteVisibility(){const visible=mode==="globe"&&!!site;siteLine.visible=visible;marker.visible=visible;}
+      function isContent(a:{face:Face;x:number;y:number}|null){return !!contentAt(a);}
+      function allowed(a:{face:Face;x:number;y:number}|null){return !!a&&(allTerrain()||isContent(a));}
+      function refreshSiteVisibility(){contentOverlay.visible=mode==="globe";}
+      function clearContentOverlay(){
+        for(const child of [...contentOverlay.children]){
+          contentOverlay.remove(child);
+          if(child instanceof THREE.LineLoop)child.geometry.dispose();
+        }
+      }
+      function rebuildContentOverlay(){
+        clearContentOverlay();
+        for(const z of contentZones){
+          contentOverlay.add(new THREE.LineLoop(outline(z,1.03),siteMat));
+          for(const site of z.sites){
+            const marker=new THREE.Mesh(markerGeometry,markerMat);
+            marker.position.copy(vector(geographic(site.latitude,site.longitude))).multiplyScalar(1.031);
+            marker.scale.setScalar(.002);contentOverlay.add(marker);
+          }
+        }
+        refreshSiteVisibility();
+      }
       function outline(a:{face:Face;x:number;y:number},scale:number){
         const points:THREE.Vector3[]=[];
         for(let k=0;k<16;k++)points.push(vector(zoneDirection(a.face,n,a.x,a.y,k/16,0)).multiplyScalar(scale));
@@ -148,7 +174,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();clearGlobe();
         if(local){scene.remove(local);local.geometry.dispose();local=null;}
         line.geometry.dispose();lineMat.dispose();grid.geometry.dispose();gridMat.dispose();mat.dispose();localMat.dispose();
-        siteLine.geometry.dispose();siteMat.dispose();marker.geometry.dispose();markerMat.dispose();
+        clearContentOverlay();siteMat.dispose();markerGeometry.dispose();markerMat.dispose();
         renderer.dispose();renderer.forceContextLoss();host.replaceChildren();
       };
       function replaceGlobe(list:FaceData[],side:number){
@@ -183,8 +209,23 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         if(!faces.includes(f)||!x.value||!y.value||!Number.isInteger(i)||!Number.isInteger(j)||i<0||j<0||i>=n||j>=n)return null;
         return {face:f,x:i,y:j};
       }
+      function syncMenus(a:{face:Face;x:number;y:number}|null){
+        const z=contentAt(a);
+        zoneMenu.value=z?.key||"";
+        const previous=settlementMenu.value;
+        settlementMenu.replaceChildren(...(z?z.sites.map(s=>new Option(s.name+" · "+s.building_count+" buildings",s.id)):[new Option("No settlement selected","")]));
+        if(z?.sites.some(s=>s.id===previous))settlementMenu.value=previous;
+        zoneMenu.disabled=mode!=="globe"||contentZones.length===0;
+        settlementMenu.disabled=mode!=="globe"||!z;
+        siteButton.disabled=mode!=="globe"||!z;
+      }
+      function rebuildMenu(){
+        zoneMenu.replaceChildren(new Option(contentZones.length?"Choose a content zone…":"No content zones detected",""),
+          ...contentZones.map(z=>new Option(zoneLabel(z),z.key)));
+        syncMenus(selection());
+      }
       function update(syncCoordinates=true){
-        const a=selection();
+        const a=selection();syncMenus(a);
         if(!a){zone.textContent="Enter a valid row and column (0–"+(n-1)+").";line.visible=false;open.disabled=true;return;}
         const f=a.face,i=a.x,j=a.y;
         line.geometry.dispose();line.geometry=outline(a,1.028);line.visible=mode==="globe"&&allowed(a);
@@ -195,22 +236,29 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         zone.textContent="Zone earth/"+f+"/L"+index.zone_level+"/"+i+"/"+j+
           " · center "+center.lat.toFixed(5)+"°, "+center.lon.toFixed(5)+"° · source tile "+source+
           (index.zone_level>index.max_level?" · virtual subdivision; no new elevation detail":"");
-        info.textContent=gridToggle.checked?"All terrain grid L"+gridLevel+(gridLevel<index.zone_level?" (coarse display)":"")+" · Any zone can be inspected.":isContent(a)?"Content zone · Open selected zone to inspect base terrain. Buildings not imported yet.":"Terrain-only zone hidden by the content filter. Enable All terrain zones to inspect it.";
+        info.textContent=allTerrain()?"All terrain grid L"+gridLevel+(gridLevel<index.zone_level?" (coarse display)":"")+" · Any zone can be inspected.":isContent(a)?"Content zone · Open selected zone to inspect base terrain. Buildings not imported yet.":"Terrain-only zone hidden by the content filter. Choose All terrain zones in View to inspect it.";
         open.disabled=zoneLoading||mode!=="globe"||!allowed(a);
       }
       face.onchange=x.onchange=y.onchange=()=>update();
       x.oninput=y.oninput=()=>update(false);
-      gridToggle.onchange=()=>{grid.visible=mode==="globe"&&gridToggle.checked;update(false);};
+      view.onchange=()=>{grid.visible=mode==="globe"&&allTerrain();update(false);};
       wire.onchange=()=>{localMat.wireframe=wire.checked;};
       function setSelection(a:{face:Face;x:number;y:number},sync=true){
         face.value=a.face;x.value=String(a.x);y.value=String(a.y);update(sync);
       }
-      function focusSite(){
+      function focusSite(site?:ContentSite){
         if(!site||!isGlobe())return;
         const p=geographic(site.latitude,site.longitude);
-        setSelection(address(p,n));lat.value=String(site.latitude);lon.value=String(site.longitude);
+        setSelection(address(p,n));settlementMenu.value=site.id;
+        lat.value=String(site.latitude);lon.value=String(site.longitude);
         camera.position.copy(vector(p)).multiplyScalar(2.15);controls.target.set(0,0,0);controls.update();
       }
+      zoneMenu.onchange=()=>{
+        const z=contentZones.find(z=>z.key===zoneMenu.value);
+        if(z)focusSite(z.sites[0]);else syncMenus(selection());
+      };
+      const chosenSite=()=>sites.find(s=>s.id===settlementMenu.value);
+      settlementMenu.onchange=()=>focusSite(chosenSite());
       async function detectSite(browse:boolean){
         if(siteLoading||!isGlobe())return;
         siteLoading=true;locate.disabled=true;
@@ -219,23 +267,21 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
           const next=await invoke<ContentSite|null>("planetary_gateway_site",{project:project.path,revision:index.revision,browse});
           if(disposed)return;
           if(next){
-            site=next;
-            const a=siteAddress()!;
-            siteLine.geometry.dispose();siteLine.geometry=outline(a,1.03);
-            marker.position.copy(vector(geographic(site.latitude,site.longitude))).multiplyScalar(1.031);
-            siteButton.disabled=!isGlobe();
-            contentStatus.textContent="1 content zone · "+site.name+" · "+site.building_count+" packaged buildings + infrastructure · assets detected, not imported.";
-            contentStatus.title=site.source+" · layout "+site.digest;
-            refreshSiteVisibility();if(isGlobe())focusSite();
-          }else if(!site){
-            contentStatus.textContent="No local Gateway package detected. Locate settlement assets, or enable All terrain zones.";
+            sites=[...sites.filter(s=>s.id!==next.id),next];
+            contentZones=groupContentZones(sites,index.zone_level,(lat,lon,n)=>address(geographic(lat,lon),n));
+            rebuildContentOverlay();rebuildMenu();
+            contentStatus.textContent=contentZones.length+" content zone"+(contentZones.length===1?"":"s")+" · "+sites.length+" settlement"+(sites.length===1?"":"s")+" · "+sites.reduce((sum,s)=>sum+s.building_count,0)+" packaged buildings · assets detected, not imported.";
+            contentStatus.title=next.source+" · layout "+next.digest;
+            if(isGlobe())focusSite(next);
+          }else if(!sites.length){
+            rebuildMenu();contentStatus.textContent="No local Gateway package detected. Locate settlement assets under Advanced navigation.";
           }else{
-            contentStatus.textContent="1 content zone · "+site.name+" · assets detected, not imported.";
+            contentStatus.textContent=contentZones.length+" content zone"+(contentZones.length===1?"":"s")+" · assets detected, not imported.";
           }
-        }catch(e){if(!disposed){contentStatus.textContent="Could not verify settlement package: "+String(e)+(site?" · previous site retained for this session.":"");}}
+        }catch(e){if(!disposed){rebuildMenu();contentStatus.textContent="Could not verify settlement package: "+String(e)+(sites.length?" · previous sites retained for this session.":"");}}
         finally{siteLoading=false;if(!disposed){locate.disabled=!isGlobe();if(isGlobe())update(false);}}
       }
-      siteButton.onclick=focusSite;locate.onclick=()=>void detectSite(true);
+      siteButton.onclick=()=>focusSite(chosenSite());locate.onclick=()=>void detectSite(true);
       go.onclick=()=>{
         if(mode!=="globe")return;
         try{
@@ -249,11 +295,11 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
       function setMode(next:"globe"|"zone"){
         mode=next;
         const isZone=mode==="zone";
-        globe.visible=!isZone;line.visible=!isZone&&allowed(selection());grid.visible=!isZone&&gridToggle.checked;
-        refreshSiteVisibility();locate.disabled=isZone||siteLoading;siteButton.disabled=isZone||!site;
+        globe.visible=!isZone;line.visible=!isZone&&allowed(selection());grid.visible=!isZone&&allTerrain();
+        refreshSiteVisibility();locate.disabled=isZone||siteLoading;syncMenus(selection());
         open.hidden=isZone;back.hidden=!isZone;fit.hidden=!isZone;wireLabel.hidden=!isZone;
         retry.hidden=isZone||failedLevel===null;
-        for(const el of [face,x,y,lat,lon,go,gridToggle])el.disabled=isZone;
+        for(const el of [face,x,y,lat,lon,go,view])el.disabled=isZone;
       }
       function fitZone(){
         if(!local)return;
@@ -314,6 +360,9 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
           const target=lodForDistance(camera.position.length(),index.max_level,level);
           if(target!==wanted){wanted=target;wantedSince=performance.now();if(failedLevel!==target){failedLevel=null;retry.hidden=true;}}
           if(!lodLoading&&!zoneLoading&&wanted!==level&&failedLevel!==wanted&&performance.now()-wantedSince>180)void loadLod(wanted);
+        }
+        if(mode==="globe")for(const child of contentOverlay.children){
+          if(child instanceof THREE.Mesh){const distance=camera.position.distanceTo(child.position);child.scale.setScalar(Math.max(.00005,distance*0.004));}
         }
         renderer.render(scene,camera);
       });
