@@ -1067,3 +1067,18 @@ Regression commands:
     npm --prefix apps/studio run build
 
 Real dataset import, native Linux/Windows application testing and GPU rendering still require verification.
+
+
+## WI-002B — Adaptive planetary globe and local zone reconstruction
+
+Existing Earth imports remain valid; no reimport is needed. Open **Worlds → Earth**. Scroll to zoom: the global globe automatically swaps uniform L0–L3 meshes with hysteresis, bounded requests and no mixed-LOD seams. Higher L4/L5 terrain is available by opening a selected zone, not through seamless global zoom. L3 is capped at six stitched 257×257 grids (786,432 triangles); old meshes are disposed. A failed load retains the previous level and offers retry. The globe uses 15× visual elevation exaggeration and approximate relief colors.
+
+Enable **Zone grid** to display the cube-sphere boundaries (capped at L5; finer segmentation still has a precise selected outline). Enter latitude/longitude and press **Go** to center the camera and select its zone. For Continental Gateway use 45, -110; at L5 the expected address is `earth/pz/L5/0/21`. **Open selected zone** loads the validated source tile, or reconstructs virtual subdivisions using the same fixed b–c triangle interpolation as SpaceNova. A local 33×33 mesh (1,089 vertices, 2,048 triangles) uses a spherical east/up/south tangent frame, scene units in kilometres and equal horizontal/vertical scale. The info panel gives local bounding dimensions and the raw elevation range. Wireframe, fit and return-to-globe controls are available. Source data are read-only. No-data zone samples fail closed. Actual EGM2008 heights are treated as radial offsets pending a formal geodetic datum policy; this is not yet export-ready authoritative geometry.
+
+Tests:
+
+    node --experimental-strip-types --test apps/studio/tests/planetaryMath.test.mjs
+    cargo test --manifest-path apps/studio/src-tauri/Cargo.toml planetary_
+    npm --prefix apps/studio run build
+
+The L5 global source remains coarse (hundreds of kilometres per zone and kilometres between samples); this milestone does not import the local Copernicus region, provide continuous surface traversal, or generate EQG files. Native build and real data/GPU validation are required.
