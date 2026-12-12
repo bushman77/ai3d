@@ -304,6 +304,82 @@ pub async fn planetary_zone(app:AppHandle,project:String,revision:String,face:St
     }).await.map_err(|e|e.to_string())?
 }
 
+// A sparse catalogue of packaged content, separate from base terrain. This
+// probes a known local SpaceNova package; it does not copy/render its models.
+#[derive(Serialize)]
+pub struct ContentSite {
+    id:String, name:String, latitude:f64, longitude:f64, building_count:usize,
+    source:String, digest:String,
+}
+
+fn gateway_site(dir:&Path)->Result<ContentSite,String>{
+    let dir=dir.canonicalize().map_err(|e|e.to_string())?;
+    real_directory(&dir)?;
+    let raw=read_bounded(&dir.join("manifest.json"),1024*1024)?;
+    let doc:serde_json::Value=serde_json::from_slice(&raw).map_err(|e|format!("Gateway manifest: {e}"))?;
+    let digest=doc["digest"].as_str().filter(|s|s.len()==16&&s.bytes().all(|b|b.is_ascii_hexdigit())).ok_or("Invalid gateway layout digest.")?;
+    let buildings=doc["buildings"].as_array().filter(|v|v.len()==6).ok_or("Expected six Gateway buildings.")?;
+    let expected=[("terminal","shuttle_terminal"),("freight","freight_depot"),("inspection","inspection_office"),("power","power_station"),("habitation","habitation_module"),("research","research_facility")];
+    let mut seen=std::collections::HashSet::new();
+    let mut files=std::collections::HashSet::new();
+    let infrastructure=doc["infrastructure"].as_str().ok_or("Missing infrastructure model.")?;
+    files.insert(infrastructure);
+    for b in buildings{
+        let id=b["id"].as_str().ok_or("Missing building id.")?;
+        let kind=b["building"].as_str().ok_or("Missing building kind.")?;
+        if !expected.contains(&(id,kind))||!seen.insert(id){return Err("Unexpected or duplicate Gateway building.".into());}
+        let bounds=b["bounds_xy"].as_array().filter(|v|v.len()==4).ok_or("Missing building footprint.")?;
+        let bounds:Vec<f64>=bounds.iter().map(|v|v.as_f64().filter(|v|v.is_finite()&&v.abs()<=70.0).ok_or("Invalid building footprint.")).collect::<Result<_,_>>()?;
+        if bounds[0]>=bounds[2]||bounds[1]>=bounds[3]{return Err("Invalid building footprint.".into());}
+        let position=b["position"].as_array().filter(|v|v.len()==3).ok_or("Missing building position.")?;
+        if !position.iter().all(|v|v.as_f64().is_some_and(|v|v.is_finite()))||
+           !b["yaw_deg"].as_f64().is_some_and(|v|v.is_finite()){return Err("Invalid building transform.".into());}
+        let file=doc["assets"][kind]["file"].as_str().ok_or("Missing building model.")?;
+        files.insert(file);
+    }
+    for name in files{
+        let stem=name.strip_suffix(".glb").ok_or("Expected a GLB model.")?;
+        if stem.is_empty()||stem.len()>100||!stem.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'_'){
+            return Err("Unsafe model filename.".into());
+        }
+        let path=dir.join(name);
+        let m=fs::symlink_metadata(&path).map_err(|e|format!("{name}: {e}"))?;
+        if !m.is_file()||m.file_type().is_symlink()||m.len()<20||m.len()>128*1024*1024{return Err(format!("Invalid model file: {name}"));}
+        #[cfg(windows)] {
+            use std::os::windows::fs::MetadataExt;
+            if m.file_attributes()&0x400!=0{return Err("Linked model file is not supported.".into());}
+        }
+        let mut header=[0;12];fs::File::open(&path).map_err(|e|e.to_string())?.read_exact(&mut header).map_err(|e|e.to_string())?;
+        if &header[..4]!=b"glTF"||u32::from_le_bytes(header[4..8].try_into().unwrap())!=2||
+           u32::from_le_bytes(header[8..12].try_into().unwrap()) as u64!=m.len(){
+            return Err(format!("Invalid GLB header: {name}"));
+        }
+    }
+    // The canonical SpaceNova development arrival anchor, not a coordinate
+    // inferred from GLB assets. Buildings are within its +/-70m footprint.
+    Ok(ContentSite{id:"continental_gateway".into(),name:"Continental Gateway".into(),latitude:45.0,longitude:-110.0,
+        building_count:buildings.len(),source:display_path(&dir),digest:digest.into()})
+}
+
+#[tauri::command]
+pub async fn planetary_gateway_site(app:AppHandle,project:String,revision:String,browse:bool)->Result<Option<ContentSite>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        open_project(app.clone(),&project,&revision)?;
+        let default=app.path().home_dir().ok().map(|p|p.join("SunRacer/clients/tauri/dist/ui/settlement-assets"));
+        let source=if browse{
+            let mut dialog=app.dialog().file().set_title("Locate Continental Gateway settlement-assets directory");
+            if let Some(p)=default.as_ref().filter(|p|p.is_dir()){dialog=dialog.set_directory(p);}
+            let Some(folder)=dialog.blocking_pick_folder()else{return Ok(None);};
+            folder.into_path().map_err(|e|e.to_string())?
+        }else{
+            let Some(p)=default.filter(|p|p.is_dir())else{return Ok(None);};
+            p
+        };
+        open_project(app,&project,&revision)?;
+        gateway_site(&source).map(Some)
+    }).await.map_err(|e|e.to_string())?
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
