@@ -8,6 +8,7 @@ use super::{checked_root, display_path, load_settings};
 
 pub mod zone_registry;
 pub mod scene_export;
+mod eqg_compile;
 
 const FACES: [&str; 6] = ["px", "nx", "py", "ny", "pz", "nz"];
 const TILE_BYTES: usize = 33 * 33 * 4;
