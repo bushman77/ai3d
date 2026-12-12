@@ -5,6 +5,7 @@ import {faces,type Face,type Vec,radius,direction,angles,address,geographic,zone
 
 type Index={body_id:string;revision:string;datum:string;max_level:number;zone_level:number;zone_count:number;source_tiles:number;raw_bytes:number;nodata_samples:number};
 import {groupContentZones,zoneKey,zoneLabel,type ContentSite,type ContentZone} from "./planetaryContent";
+import {buildRegional,type RegionalEnvironment} from "./regionalEnvironment";
 type FaceData={face:Face;samples:number[]};
 type Preview={index:Index;faces:FaceData[]};
 type GlobeDetail={revision:string;level:number;side:number;faces:FaceData[]};
@@ -78,7 +79,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
     '<label>View <select class="planet-view"><option value="content">Content zones only</option><option value="all">All terrain zones</option></select></label>'+
     '<label>Content zone <select class="planet-sites" disabled><option value="">Checking local content…</option></select></label>'+
     '<label>Settlement <select class="planet-settlement" disabled><option value="">No settlement selected</option></select></label>'+
-    '<button class="planet-open primary" disabled>Open selected zone</button>'+
+    '<button class="planet-open primary" disabled>Open selected zone</button><label class="planet-perspective-label" hidden>Perspective <select class="planet-perspective"><option value="zone">Geographic zone</option><option value="region">Regional terrain</option><option value="settlement">Settlement</option></select></label>'+
     '<label class="planet-wire-label" hidden><input class="planet-wire" type="checkbox"> Wireframe</label>'+
     '<button class="planet-retry" hidden>Retry globe detail</button></div>'+
     '<details class="planet-advanced"><summary>Advanced navigation &amp; content sources</summary><div class="actions">'+
@@ -87,7 +88,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
     '<label>Latitude <input class="planet-lat" type="number" min="-90" max="90" step="any"></label>'+
     '<label>Longitude <input class="planet-lon" type="number" min="-180" max="180" step="any"></label><button class="planet-go">Go</button>'+
     '<button class="planet-locate">Locate settlement assets</button></div></details>'+
-    '<p class="planet-zone"></p><p class="planet-content muted" role="status"></p><p class="planet-info muted"></p></div>'+
+    '<div class="planet-layer-controls actions" hidden><label><input type="checkbox" class="planet-layer-terrain" checked> Terrain</label><label><input type="checkbox" class="planet-layer-buildings" checked> Buildings &amp; infrastructure</label><label><input type="checkbox" class="planet-layer-trees" checked> Vegetation</label><button class="planet-focus-settlement">Focus settlement</button></div><p class="planet-zone"></p><p class="planet-content muted" role="status"></p><p class="planet-info muted"></p><p class="planet-region-warnings muted" hidden></p></div>'+
     '<div class="editor-viewport"></div>';
   root.querySelector("strong")!.textContent=project.name;
   const $=<T extends HTMLElement>(selector:string)=>root.querySelector<T>(selector)!;
@@ -98,6 +99,8 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
   const view=$<HTMLSelectElement>(".planet-view"),zoneMenu=$<HTMLSelectElement>(".planet-sites"),settlementMenu=$<HTMLSelectElement>(".planet-settlement"),wire=$<HTMLInputElement>(".planet-wire"),wireLabel=$<HTMLElement>(".planet-wire-label"),retry=$<HTMLButtonElement>(".planet-retry");
   const zone=$<HTMLElement>(".planet-zone"),info=$<HTMLElement>(".planet-info"),contentStatus=$<HTMLElement>(".planet-content");
   const locate=$<HTMLButtonElement>(".planet-locate");
+  const perspective=$<HTMLSelectElement>(".planet-perspective"),perspectiveLabel=$<HTMLElement>(".planet-perspective-label"),layers=$<HTMLElement>(".planet-layer-controls"),regionWarnings=$<HTMLElement>(".planet-region-warnings");
+  const terrainToggle=$<HTMLInputElement>(".planet-layer-terrain"),buildingToggle=$<HTMLInputElement>(".planet-layer-buildings"),treeToggle=$<HTMLInputElement>(".planet-layer-trees"),focusSettlement=$<HTMLButtonElement>(".planet-focus-settlement");
   function say(s:string,error=false){if(!disposed){status.textContent=s;status.classList.toggle("error",error);}}
   void (async()=>{
     try{
@@ -158,6 +161,13 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         return new THREE.BufferGeometry().setFromPoints(points);
       }
       let local:THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>|null=null;
+      let regional:RegionalEnvironment|null=null,regionalRequest=0,regionalLoading=false,localInfo="";
+      let perspectiveMode:"zone"|"region"|"settlement"="zone";
+      function clearRegional(){
+        regionalRequest++;regionalLoading=false;
+        if(regional){scene.remove(regional.group);regional.dispose();regional=null;}
+        perspectiveMode="zone";perspective.value="zone";perspective.disabled=false;layers.hidden=true;regionWarnings.hidden=true;
+      }
       let mode:"globe"|"zone"="globe",zoneLoading=false,zoneRequest=0,level=0,lodLoading=false,failedLevel:number|null=null;
       let wanted=0,wantedSince=performance.now(),savedCamera=camera.position.clone();
       const observer=new ResizeObserver(resize);observer.observe(host);
@@ -171,7 +181,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         for(const child of [...globe.children]){globe.remove(child);(child as THREE.Mesh).geometry.dispose();}
       }
       cleanup=()=>{
-        renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();clearGlobe();
+        renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();clearGlobe();clearRegional();
         if(local){scene.remove(local);local.geometry.dispose();local=null;}
         line.geometry.dispose();lineMat.dispose();grid.geometry.dispose();gridMat.dispose();mat.dispose();localMat.dispose();
         clearContentOverlay();siteMat.dispose();markerGeometry.dispose();markerMat.dispose();
@@ -241,7 +251,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
       face.onchange=x.onchange=y.onchange=()=>update();
       x.oninput=y.oninput=()=>update(false);
       view.onchange=()=>{grid.visible=mode==="globe"&&allTerrain();update(false);};
-      wire.onchange=()=>{localMat.wireframe=wire.checked;};
+      wire.onchange=()=>{localMat.wireframe=wire.checked;if(regional)for(const mesh of regional.terrain)for(const mat of Array.isArray(mesh.material)?mesh.material:[mesh.material])if(mat instanceof THREE.MeshStandardMaterial)mat.wireframe=wire.checked;};
       function setSelection(a:{face:Face;x:number;y:number},sync=true){
         face.value=a.face;x.value=String(a.x);y.value=String(a.y);update(sync);
       }
@@ -296,7 +306,9 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         const isZone=mode==="zone";
         globe.visible=!isZone;line.visible=!isZone&&allowed(selection());grid.visible=!isZone&&allTerrain();
         refreshSiteVisibility();locate.disabled=isZone||siteLoading;syncMenus(selection());
-        open.hidden=isZone;back.hidden=!isZone;fit.hidden=!isZone;wireLabel.hidden=!isZone;
+        open.hidden=isZone;back.hidden=!isZone;fit.hidden=!isZone;wireLabel.hidden=!isZone;perspectiveLabel.hidden=!isZone;
+        perspective.options[1].disabled=perspective.options[2].disabled=!isContent(selection());
+        if(!isZone){layers.hidden=true;regionWarnings.hidden=true;}
         retry.hidden=isZone||failedLevel===null;
         for(const el of [face,x,y,lat,lon,go,view])el.disabled=isZone;
       }
@@ -309,7 +321,70 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         camera.near=Math.max(.00001,extent/100000);camera.far=distance+extent*30;camera.updateProjectionMatrix();
         controls.minDistance=extent*.001;controls.maxDistance=extent*20;controls.enablePan=true;controls.update();
       }
-      fit.onclick=fitZone;
+      function setCamera(target:THREE.Vector3,offset:THREE.Vector3,near:number,far:number,min:number,max:number){
+        controls.target.copy(target);camera.position.copy(target).add(offset);
+        camera.near=near;camera.far=far;camera.updateProjectionMatrix();
+        controls.minDistance=min;controls.maxDistance=max;controls.enablePan=true;controls.update();
+      }
+      function fitRegional(){
+        if(perspectiveMode==="settlement"){
+          setCamera(new THREE.Vector3(0,8,0),new THREE.Vector3(170,110,190),.05,40000,2,35000);
+        }else{
+          setCamera(new THREE.Vector3(0,0,0),new THREE.Vector3(12500,12500,12500),1,100000,2,60000);
+        }
+      }
+      function updateLayers(){
+        if(!regional)return;
+        for(const mesh of regional.terrain){
+          mesh.visible=terrainToggle.checked;
+          for(const mat of Array.isArray(mesh.material)?mesh.material:[mesh.material])if(mat instanceof THREE.MeshStandardMaterial)mat.wireframe=wire.checked;
+        }
+        regional.buildings.visible=buildingToggle.checked;
+        regional.trees.visible=treeToggle.checked;
+      }
+      terrainToggle.onchange=buildingToggle.onchange=treeToggle.onchange=updateLayers;
+      function showRegional(next:"region"|"settlement"){
+        if(!regional)return;
+        perspectiveMode=next;perspective.value=next;
+        if(local)local.visible=false;
+        regional.group.visible=true;layers.hidden=false;updateLayers();fitRegional();
+        info.textContent="Continental Gateway · 16 × 16 km terrain · 6 buildings + infrastructure · "+regional.treeCount.toLocaleString()+" tree impostor placements · "+regional.triangleCount.toLocaleString()+" terrain triangles · source datum "+regional.datum.toFixed(2)+" m EGM2008.";
+        regionWarnings.textContent=regional.warnings.join(" | ");regionWarnings.hidden=!regional.warnings.length;
+        say("Regional reconstruction · metres · "+(next==="settlement"?"settlement focus":"regional overview")+" · read-only source preview; no EQG export yet.");
+      }
+      async function changePerspective(next:string){
+        if(isGlobe()||!local)return;
+        if(next==="zone"){
+          regionalRequest++;regionalLoading=false;perspective.disabled=false;
+          perspectiveMode="zone";perspective.value="zone";
+          if(regional)regional.group.visible=false;
+          local.visible=true;layers.hidden=true;regionWarnings.hidden=true;
+          fitZone();info.textContent=localInfo;
+          say("Local zone mesh · EGM2008 elevations treated as radial offsets · display only, no EQG export yet.");return;
+        }
+        if(next!=="region"&&next!=="settlement")return;
+        if(regional){showRegional(next);return;}
+        const site=contentAt(selection())?.sites.find(s=>s.id==="continental_gateway");
+        if(!site||regionalLoading){perspective.value=perspectiveMode;return;}
+        const request=++regionalRequest;
+        regionalLoading=true;perspective.disabled=true;
+        say("Reconstructing Continental Gateway from local DEM and settlement assets…");
+        try{
+          const environment=await buildRegional(project.path,index.revision,site.source);
+          if(disposed||isGlobe()||request!==regionalRequest){environment.dispose();return;}
+          regional=environment;scene.add(regional.group);showRegional(next);
+        }catch(e){
+          if(!disposed&&!isGlobe()&&request===regionalRequest){
+            perspectiveMode="zone";perspective.value="zone";local.visible=true;
+            say("Regional reconstruction failed; base zone retained. "+String(e),true);
+          }
+        }finally{
+          if(!disposed&&request===regionalRequest){regionalLoading=false;perspective.disabled=false;}
+        }
+      }
+      perspective.onchange=()=>void changePerspective(perspective.value);
+      focusSettlement.onclick=()=>void changePerspective("settlement");
+      fit.onclick=()=>{if(perspectiveMode==="zone")fitZone();else fitRegional();};
       open.onclick=async()=>{
         const a=selection();if(!a||!allowed(a)||zoneLoading||!isGlobe())return;
         const request=++zoneRequest;zoneLoading=true;open.disabled=true;
@@ -327,15 +402,17 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
           savedCamera=camera.position.clone();
           local=new THREE.Mesh(geometry,localMat);scene.add(local);
           setMode("zone");fitZone();
-          info.textContent="Local extent "+dimensions.x.toFixed(2)+" km east–west × "+dimensions.z.toFixed(2)+" km north–south · elevations "+
+          localInfo="Local extent "+dimensions.x.toFixed(2)+" km east–west × "+dimensions.z.toFixed(2)+" km north–south · elevations "+
             min.toFixed(1)+" to "+max.toFixed(1)+" m · 1,089 vertices · 2,048 triangles · source L"+next.source_level+
             " · "+(next.source_level<next.level?"interpolated, no added source detail · ":"")+"1:1 scale, spherical tangent frame.";
+          info.textContent=localInfo;
           say("Local zone mesh · EGM2008 elevations treated as radial offsets · display only, no EQG export yet.");
+          if(isContent(a))void changePerspective("settlement");
         }catch(e){if(!disposed&&request===zoneRequest){if(!isGlobe()){if(local){scene.remove(local);local.geometry.dispose();local=null;}controls.enablePan=false;controls.target.set(0,0,0);camera.position.copy(savedCamera);camera.near=.001;camera.far=100;controls.minDistance=1.08;controls.maxDistance=10;camera.updateProjectionMatrix();controls.update();setMode("globe");update();}say(String(e),true);}}
         finally{if(!disposed&&request===zoneRequest){zoneLoading=false;open.disabled=!isGlobe()||!allowed(selection());}}
       };
       back.onclick=()=>{
-        zoneRequest++;zoneLoading=false;
+        zoneRequest++;zoneLoading=false;clearRegional();
         if(local){scene.remove(local);local.geometry.dispose();local=null;}
         controls.enablePan=false;controls.target.set(0,0,0);camera.position.copy(savedCamera);camera.near=.001;camera.far=100;
         controls.minDistance=1.08;controls.maxDistance=10;camera.updateProjectionMatrix();controls.update();
