@@ -47,6 +47,7 @@ pub async fn project_thumbnail(app:tauri::AppHandle,project:String)->Result<Opti
                 }
             }
         }
+        if crate::planetary::recognized(&dir){return Ok(None);}
         // Only generate for recognized projects. Keep scans metadata-only;
         // preview generation happens on demand and is serialized.
         let kind=if dir.starts_with(root.join("outputs/unreal"))&&super::world_index(&dir){"world"}
@@ -320,7 +321,8 @@ fn world_archive_source(root:&Path,project:&str)->Result<PathBuf,String>{
     if project!=dir.to_string_lossy().as_ref()&&project!=display_path(&dir){
         return Err("Select a direct world library from the current workspace.".into());
     }
-    for item in [&dir, &dir.join("pages"), &dir.join("meshes"), &dir.join("index.json")]{
+    let required=if crate::planetary::recognized(&dir){vec![dir.clone(),dir.join("terrain"),dir.join("index.json")]}else{vec![dir.clone(),dir.join("pages"),dir.join("meshes"),dir.join("index.json")]};
+    for item in &required{
         let m=fs::symlink_metadata(item).map_err(|e|e.to_string())?;
         if m.file_type().is_symlink()||item.canonicalize().map_err(|e|e.to_string())?!=*item{
             return Err("World library contains an aliased root or required entry.".into());
@@ -399,7 +401,7 @@ fn archived_path(root:&Path,id:&str)->Result<PathBuf,String>{
     let child=children.next().ok_or("Empty archive entry")?.map_err(|e|e.to_string())?.path();
     if children.next().is_some(){return Err("Archive entry has unexpected extra files.".into());}
     real_directory(&child)?;
-    real_directory(&child.join("pages"))?;real_directory(&child.join("meshes"))?;
+    if crate::planetary::recognized(&child){real_directory(&child.join("terrain"))?;}else{real_directory(&child.join("pages"))?;real_directory(&child.join("meshes"))?;}
     let index=child.join("index.json");
     let meta=fs::symlink_metadata(&index).map_err(|e|e.to_string())?;
     if !meta.is_file()||meta.file_type().is_symlink()||!super::world_index(&child){return Err("Unrecognized archived world.".into());}
