@@ -1051,3 +1051,19 @@ Job Manager now displays a persistent, native queue of character generation requ
 ### Cross-platform model discovery
 
 In Model Hub / Pipeline models, use Add model folder to include additional directories (including Windows secondary drives), then Scan and classify local models. The bounded scan includes the workspace model folder, configured download folder, home models and llama.cpp models, LM Studio's .lmstudio/models and .cache/lm-studio/models, and Hugging Face's default hub cache and inherited HF_HOME, HF_HUB_CACHE, HUGGINGFACE_HUB_CACHE and XDG_CACHE_HOME settings. Standard HF snapshot aliases within their own repository blob store are supported without copying weights; ordinary external links are skipped. Offline Ollama manifests are listed from OLLAMA_MODELS or the standard home store, with blob size/presence checks only; start Ollama separately and detect provider capabilities to register its models. Removing a scan folder retains models and defaults. Windows runtime probing also consults common installation paths and the saved Windows PATH for llama-server, ollama and lms. Custom runtimes still require configuration when not found. Discovery is not runtime compatibility testing. The scheduler remains Linux-only. Windows CI runs model hub and character compatibility regressions on Python 3.10, builds the frontend and runs native Rust checks; installer builds remain on main under the existing release policy.
+
+
+## WI-002A — SpaceNova Earth import and planetary zone index
+
+In **Worlds**, select a cube-sphere **Zone level** (L5 by default), click **Import World**, and choose the local SpaceNova terrain pack directory (typically `~/.cache/sunracer/terrain/etopo2022-l5`). No game process, network access, Blender, Wine or AI model is needed. The importer supports the SpaceNova Earth format 1, cube-bilinear-v1, signed little-endian int32 decimetres, 33×33 samples and L0–L5 source packs. It validates the complete manifest, expected filenames, exact file sizes, SHA-256 and no-data counts before publishing. Attribution and source revision are preserved in the copied manifest; review source terms before distribution. The original directory is unchanged.
+
+The imported project is stored under `outputs/unreal/Earth` to preserve the existing managed world archive location, not because it is an Unreal world. Its separate `ai3d.planetary-world.v1` index schema records a compact global quadtree zone level and count. The `terrain/` directory contains the validated independent copy. A duplicate Earth import is refused; archive/restore and recoverable deletion operate on the copy, not the original SpaceNova files. To choose a different segmentation level, archive the current imported Earth and reimport. Zone IDs have the form `earth/<face>/L<level>/<column>/<row>`. All six faces are represented and each level covers the full globe; this is an implicit registry, not millions of individual files. L5 has 6,144 zones; L9 has 1,572,864; L10 has 6,291,456. Cube-sphere zone dimensions vary by location. Levels beyond the source resolution are virtual subdivisions, not new elevation samples.
+
+Opening Earth renders the six L0 relief meshes in an embedded Three.js view. The 15× visual elevation exaggeration and elevation colors are not export geometry, land-cover or water classification. Click on the globe or enter face/column/row to inspect a zone ID, approximate geographic center and source parent tile. No dynamic higher-detail streaming, regional Copernicus import, cross-zone mesh edge generation, settlement import or EQG compilation is implemented in this milestone.
+
+Regression commands:
+
+    cargo test --manifest-path apps/studio/src-tauri/Cargo.toml planetary_
+    npm --prefix apps/studio run build
+
+Real dataset import, native Linux/Windows application testing and GPU rendering still require verification.
