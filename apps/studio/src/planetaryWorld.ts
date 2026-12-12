@@ -72,13 +72,13 @@ function gridGeometry(level:number){
 export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):()=>void{
   let disposed=false,cleanup=()=>{};
   root.innerHTML='<div class="editor-toolbar"><button data-action="close-editor">‹ Back to Worlds</button><div class="editor-name"><strong></strong><small>SpaceNova planetary terrain</small></div>'+
-    '<button class="planet-open" disabled>Open selected zone</button><button class="planet-back" hidden>Return to globe</button><button class="planet-fit" hidden>Fit zone</button></div>'+
+    '<button class="planet-back" hidden>Return to globe</button><button class="planet-fit" hidden>Fit zone</button></div>'+
     '<div class="editor-status" role="status">Validating imported globe preview…</div>'+
     '<div class="planet-controls panel" hidden><div class="actions planet-primary">'+
     '<label>View <select class="planet-view"><option value="content">Content zones only</option><option value="all">All terrain zones</option></select></label>'+
     '<label>Content zone <select class="planet-sites" disabled><option value="">Checking local content…</option></select></label>'+
     '<label>Settlement <select class="planet-settlement" disabled><option value="">No settlement selected</option></select></label>'+
-    '<button class="planet-site" disabled>Locate selected</button>'+
+    '<button class="planet-open primary" disabled>Open selected zone</button>'+
     '<label class="planet-wire-label" hidden><input class="planet-wire" type="checkbox"> Wireframe</label>'+
     '<button class="planet-retry" hidden>Retry globe detail</button></div>'+
     '<details class="planet-advanced"><summary>Advanced navigation &amp; content sources</summary><div class="actions">'+
@@ -97,7 +97,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
   const go=$<HTMLButtonElement>(".planet-go"),open=$<HTMLButtonElement>(".planet-open"),back=$<HTMLButtonElement>(".planet-back"),fit=$<HTMLButtonElement>(".planet-fit");
   const view=$<HTMLSelectElement>(".planet-view"),zoneMenu=$<HTMLSelectElement>(".planet-sites"),settlementMenu=$<HTMLSelectElement>(".planet-settlement"),wire=$<HTMLInputElement>(".planet-wire"),wireLabel=$<HTMLElement>(".planet-wire-label"),retry=$<HTMLButtonElement>(".planet-retry");
   const zone=$<HTMLElement>(".planet-zone"),info=$<HTMLElement>(".planet-info"),contentStatus=$<HTMLElement>(".planet-content");
-  const locate=$<HTMLButtonElement>(".planet-locate"),siteButton=$<HTMLButtonElement>(".planet-site");
+  const locate=$<HTMLButtonElement>(".planet-locate");
   function say(s:string,error=false){if(!disposed){status.textContent=s;status.classList.toggle("error",error);}}
   void (async()=>{
     try{
@@ -217,7 +217,6 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         if(z?.sites.some(s=>s.id===previous))settlementMenu.value=previous;
         zoneMenu.disabled=mode!=="globe"||contentZones.length===0;
         settlementMenu.disabled=mode!=="globe"||!z;
-        siteButton.disabled=mode!=="globe"||!z;
       }
       function rebuildMenu(){
         zoneMenu.replaceChildren(new Option(contentZones.length?"Choose a content zone…":"No content zones detected",""),
@@ -281,7 +280,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         }catch(e){if(!disposed){rebuildMenu();contentStatus.textContent="Could not verify settlement package: "+String(e)+(sites.length?" · previous sites retained for this session.":"");}}
         finally{siteLoading=false;if(!disposed){locate.disabled=!isGlobe();if(isGlobe())update(false);}}
       }
-      siteButton.onclick=()=>focusSite(chosenSite());locate.onclick=()=>void detectSite(true);
+      locate.onclick=()=>void detectSite(true);
       go.onclick=()=>{
         if(mode!=="globe")return;
         try{
