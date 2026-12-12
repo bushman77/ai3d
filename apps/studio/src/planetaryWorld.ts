@@ -9,6 +9,7 @@ import {groupContentZones,zoneKey,zoneLabel,type ContentSite,type ContentZone} f
 import {buildRegional,type RegionalEnvironment} from "./regionalEnvironment";
 import {planetaryEditorMarkup,bindPlanetaryMenus} from "./planetaryMenus";
 import "./planetaryMenus.css";
+import {serializeScene,encodeExport,exportFilename,type SceneFormat,type SceneScope,type ExportMetadata} from "./planetaryExport";
 type FaceData={face:Face;samples:number[]};
 type Preview={index:Index;faces:FaceData[]};
 type GlobeDetail={revision:string;level:number;side:number;faces:FaceData[]};
@@ -89,6 +90,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
   const locate=$<HTMLButtonElement>(".planet-locate"),draftButton=$<HTMLButtonElement>(".planet-register-draft"),draftLabel=$<HTMLElement>(".planet-draft-status");
   const perspective=$<HTMLSelectElement>(".planet-perspective"),perspectiveLabel=$<HTMLElement>(".planet-perspective-label"),layers=$<HTMLElement>(".planet-layer-controls"),regionWarnings=$<HTMLElement>(".planet-region-warnings");
   const terrainToggle=$<HTMLInputElement>(".planet-layer-terrain"),buildingToggle=$<HTMLInputElement>(".planet-layer-buildings"),treeToggle=$<HTMLInputElement>(".planet-layer-trees"),focusSettlement=$<HTMLButtonElement>(".planet-focus-settlement");
+  const exportFormat=$<HTMLSelectElement>(".planet-export-format"),exportScope=$<HTMLSelectElement>(".planet-export-scope"),exportHelp=$<HTMLElement>(".planet-export-help"),exportSave=$<HTMLButtonElement>(".planet-export-save");
   function say(s:string,error=false){if(!disposed){status.textContent=s;status.title=s;fullStatus.textContent=s;status.classList.toggle("error",error);}}
   function layerAvailability(available:boolean){layers.hidden=!available;layersEmpty.hidden=available;focusSettlement.hidden=!available;}
   function showWarnings(warnings:string[]=[]){regionWarnings.textContent=warnings.join(" | ");regionWarnings.hidden=!warnings.length;warningLink.hidden=!warnings.length;warningLink.textContent=warnings.length+" scene warning"+(warnings.length===1?"":"s");}
@@ -154,6 +156,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
       let local:THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>|null=null;
       let regional:RegionalEnvironment|null=null,regionalRequest=0,regionalLoading=false,localInfo="";
       let perspectiveMode:"zone"|"region"|"settlement"="zone";
+      let exportBusy=false;
       function clearRegional(){
         regionalRequest++;regionalLoading=false;
         if(regional){scene.remove(regional.group);regional.dispose();regional=null;}
@@ -324,6 +327,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         open.hidden=isZone;back.hidden=!isZone;fit.hidden=!isZone;wireLabel.hidden=!isZone;perspectiveLabel.hidden=!isZone;
         perspective.options[1].disabled=perspective.options[2].disabled=!isContent(selection());
         if(!isZone){layerAvailability(false);showWarnings();}
+        syncExport();
         cameraHelp.textContent=isZone?"Drag to orbit · right-drag to pan · scroll to zoom.":"Drag to orbit · scroll to zoom.";
         if(isZone)context.textContent="Geographic zone · "+(chosenSite()?.name||zoneKey(selection()!,index.zone_level));
         retry.hidden=isZone||failedLevel===null;
@@ -365,14 +369,14 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         perspectiveMode=next;perspective.value=next;
         contentStatus.textContent="Continental Gateway · 6 buildings + infrastructure loaded for local preview; source files unchanged.";
         if(local)local.visible=false;
-        regional.group.visible=true;layerAvailability(true);updateLayers();fitRegional();
+        regional.group.visible=true;layerAvailability(true);updateLayers();fitRegional();syncExport();
         context.textContent="Continental Gateway · "+(next==="settlement"?"Settlement":"Regional terrain");
         info.textContent="Continental Gateway · 16 × 16 km terrain · 6 buildings + infrastructure · "+regional.treeCount.toLocaleString()+" tree impostor placements · "+regional.triangleCount.toLocaleString()+" terrain triangles · source datum "+regional.datum.toFixed(2)+" m EGM2008.";
         showWarnings(regional.warnings);
         say("Regional reconstruction · metres · "+(next==="settlement"?"settlement focus":"regional overview")+" · read-only source preview; no EQG export yet.");
       }
       async function changePerspective(next:string){
-        if(isGlobe()||!local)return;
+        if(isGlobe()||!local||exportBusy)return;
         if(next==="zone"){
           regionalRequest++;regionalLoading=false;perspective.disabled=false;
           perspectiveMode="zone";perspective.value="zone";
@@ -380,7 +384,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
           if(regional)contentStatus.textContent="Continental Gateway · regional scene available through Perspective.";
           local.visible=true;layerAvailability(false);showWarnings();
           context.textContent="Geographic zone · "+(chosenSite()?.name||zoneKey(selection()!,index.zone_level));
-          fitZone();info.textContent=localInfo;
+          fitZone();info.textContent=localInfo;syncExport();
           say("Local zone mesh · EGM2008 elevations treated as radial offsets · display only, no EQG export yet.");return;
         }
         if(next!=="region"&&next!=="settlement")return;
@@ -388,7 +392,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         const site=contentAt(selection())?.sites.find(s=>s.id==="continental_gateway");
         if(!site||regionalLoading){perspective.value=perspectiveMode;return;}
         const request=++regionalRequest;
-        regionalLoading=true;perspective.disabled=true;
+        regionalLoading=true;perspective.disabled=true;syncExport();
         say("Reconstructing Continental Gateway from local DEM and settlement assets…");
         try{
           const environment=await buildRegional(project.path,index.revision,site.source);
@@ -400,9 +404,62 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
             say("Regional reconstruction failed; base zone retained. "+String(e),true);
           }
         }finally{
-          if(!disposed&&request===regionalRequest){regionalLoading=false;perspective.disabled=false;}
+          if(!disposed&&request===regionalRequest){regionalLoading=false;perspective.disabled=false;syncExport();}
         }
       }
+      function syncExport(){
+        const available=mode==="zone"&&!!local&&!regionalLoading;
+        const detailed=available&&perspectiveMode!=="zone"&&!!regional;
+        exportFormat.disabled=exportBusy;
+        exportScope.disabled=exportBusy||!detailed;
+        exportScope.options[0].disabled=exportScope.options[1].disabled=!detailed;
+        if(!detailed)exportScope.value="terrain";
+        exportSave.disabled=!available||exportBusy||exportFormat.value==="eqg";
+        exportSave.textContent=exportBusy?"Exporting…":"Export as "+exportFormat.value.toUpperCase()+"…";
+        exportHelp.textContent=!available?"Open a zone and finish loading its geometry first.":(detailed?"16 × 16 km reconstructed region; camera zoom does not crop the export.":"Geographic tile terrain only; converted from kilometres to metres.")+
+          ((exportFormat.value==="obj"||exportFormat.value==="stl")?" Geometry only; textures, materials and metadata are omitted.":" Embedded textures, materials and scene metadata; static geometry only.");
+        back.disabled=exportBusy;
+        if(mode==="zone")perspective.disabled=exportBusy||regionalLoading;
+      }
+      exportFormat.onchange=exportScope.onchange=syncExport;
+      exportSave.onclick=async()=>{
+        const a=selection();if(!a||!local||mode!=="zone"||regionalLoading||exportBusy)return;
+        const format=exportFormat.value as SceneFormat;
+        if(!["glb","gltf","obj","stl"].includes(format))return;
+        const detail=perspectiveMode!=="zone"?regional:null;
+        const scope:SceneScope=detail?exportScope.value as SceneScope:"terrain";
+        if(!["complete","visible","terrain"].includes(scope))return;
+        let roots:THREE.Object3D[]=[];
+        if(detail){
+          if(scope!=="visible"||terrainToggle.checked)roots.push(...detail.terrain);
+          if(scope!=="terrain"){
+            if(scope==="complete"||buildingToggle.checked)roots.push(detail.buildings);
+            if(scope==="complete"||treeToggle.checked)roots.push(detail.trees);
+          }
+        }else roots=[local];
+        if(!roots.length){say("Export: no visible layers selected.",true);return;}
+        const key=zoneKey(a,index.zone_level);
+        const center=angles(zoneDirection(a.face,n,a.x,a.y,.5,.5));
+        const metadata:ExportMetadata={
+          world:index.body_id,parent_tile:key,terrain_revision:index.revision,units:"metres",scope,
+          frame:detail?"local-east-up-south":"spherical-east-up-south-tangent",
+          anchor_latitude:detail?45:center.lat,anchor_longitude:detail?-110:center.lon,
+          vertical_datum:index.datum,source_note:detail?"Copernicus-derived regional preview; staged settlement GLBs, optional WorldCover and Poly Haven assets.":"ETOPO-derived spherical preview; EGM2008 heights treated as radial offsets.",
+          warnings:detail?[...detail.warnings]:[],
+          ...(detail?{region:"sol:surface:earth:arrival_site",datum_m:detail.datum}:{}),
+        };
+        const filename=exportFilename(detail?"continental_gateway":key,scope,format);
+        exportBusy=true;syncExport();menus.close();say("Preparing "+format.toUpperCase()+" static scene export…");
+        try{
+          const result=await serializeScene(roots,detail?1:1000,metadata,format);
+          if(disposed)return;
+          say("Choose where to save "+filename+"…");
+          const saved=await invoke<{path:string;bytes:number}|null>("planetary_save_export",{project:project.path,revision:index.revision,format,filename,payload:encodeExport(result.bytes)});
+          if(disposed)return;
+          say(saved?"Exported "+saved.path+" · "+(saved.bytes/1048576).toFixed(2)+" MiB · "+result.triangles.toLocaleString()+" triangles · not published.":"Export cancelled; no file written.");
+        }catch(e){if(!disposed)say("Export failed: "+String(e),true);}
+        finally{exportBusy=false;if(!disposed)syncExport();}
+      };
       perspective.onchange=()=>void changePerspective(perspective.value);
       focusSettlement.onclick=()=>void changePerspective("settlement");
       fit.onclick=()=>{if(perspectiveMode==="zone")fitZone();else fitRegional();};
@@ -433,6 +490,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         finally{if(!disposed&&request===zoneRequest){zoneLoading=false;open.disabled=!isGlobe()||!allowed(selection());}}
       };
       back.onclick=()=>{
+        if(exportBusy)return;
         zoneRequest++;zoneLoading=false;clearRegional();
         if(local){scene.remove(local);local.geometry.dispose();local=null;}
         controls.enablePan=false;controls.target.set(0,0,0);camera.position.copy(savedCamera);camera.near=.001;camera.far=100;
@@ -451,7 +509,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         const picked=address([hit.point.x,hit.point.y,hit.point.z],n);
         if(allowed(picked))setSelection(picked);
       });
-      panel.hidden=false;update();globeStatus();void detectSite(false);
+      panel.hidden=false;update();syncExport();globeStatus();void detectSite(false);
       renderer.setAnimationLoop(()=>{
         controls.update();
         if(mode==="globe"){
