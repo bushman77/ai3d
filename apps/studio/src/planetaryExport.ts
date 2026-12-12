@@ -41,7 +41,7 @@ export function buildExportScene(roots:readonly THREE.Object3D[],scale:number,me
   function visit(o:THREE.Object3D,root=false){
     if(!root&&!o.visible)return;
     if(o instanceof THREE.Mesh){
-      if(o instanceof THREE.SkinnedMesh||Object.values(o.geometry.morphAttributes).some(a=>!!a?.length))
+      if(o instanceof THREE.SkinnedMesh||Object.values(o.geometry.morphAttributes).some(a=>Array.isArray(a)&&a.length>0))
         throw Error("Skinned or morph-target meshes require a separate animated export.");
       const count=o.geometry.index?.count??o.geometry.getAttribute("position")?.count??0;
       if(!count||count%3!==0)throw Error("Expected triangular mesh geometry.");
