@@ -156,6 +156,7 @@ mod tests{
         assert_eq!(&ter[..4],b"EQGT");assert_eq!(get(ter,12).unwrap(),2);assert_eq!(get(ter,16).unwrap(),3);assert_eq!(get(ter,20).unwrap(),2);
         assert_eq!(named.len(),3); // identical diffuse PNGs deduplicated
         let arc=compile(&packet,"gateway").unwrap();verify(&arc,&named).unwrap();
+        if let Some(path)=std::env::var_os("AI3D_EQG_TEST_FIXTURE"){std::fs::write(path,&arc).unwrap();}
         let mut corrupt=arc.clone();corrupt[4]=0;assert!(verify(&corrupt,&named).is_err());
         assert!(compile(&packet,"Bad Name").is_err());assert!(compile(&packet[..packet.len()-1],"gateway").is_err());
         let mut bad=packet.clone();let last=bad.len()-8;bad[last..last+4].copy_from_slice(&99u32.to_le_bytes());assert!(compile(&bad,"gateway").is_err());
