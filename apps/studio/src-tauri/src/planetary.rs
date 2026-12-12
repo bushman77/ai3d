@@ -438,7 +438,8 @@ fn regional_vegetation(js:&Path)->Result<serde_json::Value,String>{
     let text=source_text(js,"earth_vegetation_data.mjs",2*1024*1024)?;
     let data=generated_export(&text,"EARTH_VEGETATION_DATA")?;
     if data["version"]!=1||data["source"]!="ESA WorldCover 2021 v200"||data["half"]!=8000||
-       data["step"]!=20||data["side"]!=800||data["anchor"]!=serde_json::json!([45,-110]){
+       data["step"]!=20||data["side"]!=800||data["anchor"].as_array().map(|v|v.len())!=Some(2)||
+       data["anchor"][0].as_f64()!=Some(45.0)||data["anchor"][1].as_f64()!=Some(-110.0){
         return Err("Unsupported WorldCover region.".into());
     }
     let b=data["base64"].as_str().ok_or("Missing WorldCover samples.")?;
@@ -623,6 +624,33 @@ mod tests{
         assert!(gateway_site(dir).is_err());
         fs::write(dir.join("research_facility.glb"),b"not a glb").unwrap();
         assert!(gateway_site(dir).is_err());
+    }
+    #[test]
+    fn planetary_regional_dem_checks_server_client_parity(){
+        let t=tempfile::tempdir().unwrap();let game=t.path();
+        let js=game.join("apps/sunracer_web/assets/js/game");fs::create_dir_all(&js).unwrap();
+        let core=game.join("apps/core/priv/terrain");fs::create_dir_all(&core).unwrap();
+        let bytes=vec![0u8;323*323*2];let encoded=B64.encode(&bytes);
+        let digest=format!("{:x}",Sha256::digest(&bytes));
+        let source=format!("// generated\nexport const DEM_BASE64 = {}\nexport const DEM_SHA256 = {}\nexport const DEM_DATUM_M = 2383.21\nexport const DEM_ATTRIBUTION = \"fixture\"\n",serde_json::json!(encoded),serde_json::json!(digest));
+        fs::write(js.join("earth_dem_data.mjs"),source).unwrap();
+        fs::write(core.join("earth_arrival.b64"),&encoded).unwrap();
+        assert_eq!(regional_dem(game,&js).unwrap()["datum_m"],serde_json::json!(2383.21));
+        fs::write(core.join("earth_arrival.b64"),B64.encode(vec![1u8;323*323*2])).unwrap();
+        assert!(regional_dem(game,&js).is_err());
+        assert!(generated_export("export const X = alert(1)","X").is_err());
+    }
+    #[test]
+    fn planetary_regional_glb_rejects_external_resources(){
+        fn glb(json:&str)->Vec<u8>{
+            let mut payload=json.as_bytes().to_vec();while payload.len()%4!=0{payload.push(b' ');}
+            let mut data=b"glTF".to_vec();data.extend_from_slice(&2u32.to_le_bytes());
+            data.extend_from_slice(&((20+payload.len()) as u32).to_le_bytes());
+            data.extend_from_slice(&(payload.len() as u32).to_le_bytes());data.extend_from_slice(b"JSON");data.extend(payload);data
+        }
+        assert!(verify_glb(&glb(r#"{"asset":{"version":"2.0"}}"#)).is_ok());
+        assert!(verify_glb(&glb(r#"{"images":[{"uri":"https://example.com/texture.png"}]}"#)).is_err());
+        assert!(verify_glb(b"bad").is_err());
     }
     #[test]
     fn planetary_import_rejects_corrupt_pack_without_publishing(){
