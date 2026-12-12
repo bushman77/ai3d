@@ -197,6 +197,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
           camera.position.copy(vector(p)).multiplyScalar(2.15);controls.target.set(0,0,0);controls.update();globeStatus();
         }catch(e){say(String(e),true);}
       };
+      const isGlobe=()=>mode==="globe";
       function setMode(next:"globe"|"zone"){
         mode=next;
         const isZone=mode==="zone";
@@ -216,7 +217,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
       }
       fit.onclick=fitZone;
       open.onclick=async()=>{
-        const a=selection();if(!a||zoneLoading||mode!=="globe")return;
+        const a=selection();if(!a||zoneLoading||!isGlobe())return;
         const request=++zoneRequest;zoneLoading=true;open.disabled=true;
         say("Reading validated zone elevation samples…");
         try{
@@ -236,8 +237,8 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
             min.toFixed(1)+" to "+max.toFixed(1)+" m · 1,089 vertices · 2,048 triangles · source L"+next.source_level+
             " · "+(next.source_level<next.level?"interpolated, no added source detail · ":"")+"1:1 scale, spherical tangent frame.";
           say("Local zone mesh · EGM2008 elevations treated as radial offsets · display only, no EQG export yet.");
-        }catch(e){if(!disposed&&request===zoneRequest){if(mode==="zone"){if(local){scene.remove(local);local.geometry.dispose();local=null;}setMode("globe");}say(String(e),true);}}
-        finally{if(!disposed&&request===zoneRequest){zoneLoading=false;open.disabled=mode!=="globe"||selection()===null;}}
+        }catch(e){if(!disposed&&request===zoneRequest){if(!isGlobe()){if(local){scene.remove(local);local.geometry.dispose();local=null;}controls.enablePan=false;controls.target.set(0,0,0);camera.position.copy(savedCamera);camera.near=.001;camera.far=100;controls.minDistance=1.08;controls.maxDistance=10;camera.updateProjectionMatrix();controls.update();setMode("globe");update();}say(String(e),true);}}
+        finally{if(!disposed&&request===zoneRequest){zoneLoading=false;open.disabled=!isGlobe()||selection()===null;}}
       };
       back.onclick=()=>{
         zoneRequest++;zoneLoading=false;
