@@ -380,6 +380,159 @@ pub async fn planetary_gateway_site(app:AppHandle,project:String,revision:String
     }).await.map_err(|e|e.to_string())?
 }
 
+// Read generated data as JSON literals only: never evaluate JavaScript from
+// the neighbouring game checkout. Original game files remain untouched.
+use base64::{Engine as _,engine::general_purpose::STANDARD as B64};
+fn generated_export(text:&str,name:&str)->Result<serde_json::Value,String>{
+    let prefix=format!("export const {name} = ");
+    let mut lines=text.lines().filter_map(|s|s.strip_prefix(&prefix));
+    let line=lines.next().ok_or_else(||format!("Missing generated {name}"))?;
+    if lines.next().is_some(){return Err(format!("Duplicate generated {name}"));}
+    serde_json::from_str(line.trim_end_matches(';')).map_err(|e|format!("{name}: {e}"))
+}
+fn source_text(dir:&Path,name:&str,cap:usize)->Result<String,String>{
+    String::from_utf8(read_bounded(&dir.join(name),cap)?).map_err(|e|e.to_string())
+}
+fn decoded_hash(value:&str,hash:&str,cap:usize)->Result<Vec<u8>,String>{
+    if value.len()>((cap+2)/3)*4{return Err("Encoded asset exceeds budget.".into());}
+    let bytes=B64.decode(value).map_err(|e|e.to_string())?;
+    if bytes.len()>cap||hash.len()!=64||!format!("{:x}",Sha256::digest(&bytes)).eq_ignore_ascii_case(hash){
+        return Err("Generated asset checksum or length mismatch.".into());
+    }
+    Ok(bytes)
+}
+fn regional_dem(game:&Path,js:&Path)->Result<serde_json::Value,String>{
+    let text=source_text(js,"earth_dem_data.mjs",1024*1024)?;
+    let payload=generated_export(&text,"DEM_BASE64")?;
+    let hash=generated_export(&text,"DEM_SHA256")?;
+    let datum=generated_export(&text,"DEM_DATUM_M")?;
+    let credit=generated_export(&text,"DEM_ATTRIBUTION")?;
+    let encoded=payload.as_str().ok_or("SpaceNova regional DEM is not generated.")?;
+    let digest=hash.as_str().ok_or("Missing regional DEM checksum.")?;
+    let h=datum.as_f64().filter(|v|v.is_finite()&&(-500.0..=9000.0).contains(v)).ok_or("Invalid regional datum.")?;
+    let attribution=credit.as_str().filter(|v|!v.is_empty()).ok_or("Missing DEM attribution.")?;
+    let bytes=decoded_hash(encoded,digest,323*323*2)?;
+    if bytes.len()!=323*323*2{return Err("Incorrect regional DEM dimensions.".into());}
+    let core=source_text(&game.join("apps/core/priv/terrain"),"earth_arrival.b64",1024*1024)?;
+    if B64.decode(core.trim()).map_err(|e|e.to_string())?!=bytes{return Err("SpaceNova server and client regional DEM differ.".into());}
+    Ok(serde_json::json!({"base64":encoded,"sha256":digest,"datum_m":h,"attribution":attribution}))
+}
+fn verify_glb(bytes:&[u8])->Result<(),String>{
+    if bytes.len()<20||&bytes[..4]!=b"glTF"||read_u32(bytes,4)!=2||read_u32(bytes,8) as usize!=bytes.len(){
+        return Err("Invalid GLB container.".into());
+    }
+    let json_len=read_u32(bytes,12) as usize;
+    if &bytes[16..20]!=b"JSON"||json_len>bytes.len()-20||json_len>8*1024*1024||json_len%4!=0{return Err("Invalid GLB JSON chunk.".into());}
+    let doc:serde_json::Value=serde_json::from_slice(&bytes[20..20+json_len]).map_err(|e|e.to_string())?;
+    fn embedded(v:&serde_json::Value)->bool{
+        match v{
+            serde_json::Value::Object(m)=>m.iter().all(|(k,v)|if k=="uri"{v.as_str().is_some_and(|s|s.starts_with("data:"))}else{embedded(v)}),
+            serde_json::Value::Array(a)=>a.iter().all(embedded),_=>true,
+        }
+    }
+    if !embedded(&doc){return Err("GLB external resources are not supported.".into());}
+    Ok(())
+}
+fn read_u32(raw:&[u8],offset:usize)->u32{u32::from_le_bytes(raw[offset..offset+4].try_into().unwrap())}
+fn regional_vegetation(js:&Path)->Result<serde_json::Value,String>{
+    let text=source_text(js,"earth_vegetation_data.mjs",2*1024*1024)?;
+    let data=generated_export(&text,"EARTH_VEGETATION_DATA")?;
+    if data["version"]!=1||data["source"]!="ESA WorldCover 2021 v200"||data["half"]!=8000||
+       data["step"]!=20||data["side"]!=800||data["anchor"]!=serde_json::json!([45,-110]){
+        return Err("Unsupported WorldCover region.".into());
+    }
+    let b=data["base64"].as_str().ok_or("Missing WorldCover samples.")?;
+    let hash=data["sha256"].as_str().ok_or("Missing WorldCover checksum.")?;
+    let raw=decoded_hash(b,hash,640000)?;
+    if raw.len()!=640000||raw.iter().any(|v|![10,20,30,40,50,60,70,80,90,95,100].contains(v)){
+        return Err("Invalid WorldCover classes.".into());
+    }
+    Ok(data)
+}
+fn regional_materials(js:&Path)->Result<serde_json::Value,String>{
+    let text=source_text(js,"earth_material_data.mjs",24*1024*1024)?;
+    let data=generated_export(&text,"EARTH_MATERIAL_DATA")?;
+    if data["resolution"]!="1k"||data["source"]!="Poly Haven / CC0"{return Err("Unsupported terrain material pack.".into());}
+    let mut result=serde_json::Map::new();
+    for name in ["grass","rock"]{
+        let mut material=serde_json::Map::new();
+        for role in ["albedo","normal","roughness"]{
+            let r=&data["materials"][name][role];
+            let uri=r["uri"].as_str().ok_or("Missing material map.")?;
+            let (png,b64)=if let Some(b)=uri.strip_prefix("data:image/png;base64,"){(true,b)}
+                else if let Some(b)=uri.strip_prefix("data:image/jpeg;base64,"){(false,b)}
+                else{return Err("Unsupported texture format.".into());};
+            let bytes=decoded_hash(b64,r["sha256"].as_str().ok_or("Missing map hash.")?,3*1024*1024)?;
+            if (png&&!bytes.starts_with(b"\x89PNG\r\n\x1a\n"))||(!png&&!bytes.starts_with(&[0xff,0xd8,0xff])){
+                return Err("Invalid texture signature.".into());
+            }
+            material.insert(role.into(),serde_json::Value::String(uri.into()));
+        }
+        result.insert(name.into(),serde_json::Value::Object(material));
+    }
+    Ok(serde_json::Value::Object(result))
+}
+fn regional_trees(js:&Path)->Result<serde_json::Value,String>{
+    let text=source_text(js,"earth_tree_models_data.mjs",64*1024*1024)?;
+    let data=generated_export(&text,"EARTH_TREE_MODELS")?;
+    if data["source"]!="Poly Haven / CC0"{return Err("Unsupported tree pack.".into());}
+    let mut result=serde_json::Map::new();
+    for name in ["pine","fir"]{
+        let r=&data["impostors"][name];
+        let b=r["base64"].as_str().ok_or("Missing tree impostor.")?;
+        let bytes=decoded_hash(b,r["sha256"].as_str().ok_or("Missing tree impostor hash.")?,2*1024*1024)?;
+        if bytes.len()<33||!bytes.starts_with(b"\x89PNG\r\n\x1a\n")||&bytes[12..16]!=b"IHDR"||
+           u32::from_be_bytes(bytes[16..20].try_into().unwrap())!=512||
+           u32::from_be_bytes(bytes[20..24].try_into().unwrap())!=512||bytes[24..26]!=[8,6]{
+            return Err("Expected 512x512 RGBA tree impostor.".into());
+        }
+        result.insert(name.into(),serde_json::Value::String(format!("data:image/png;base64,{b}")));
+    }
+    Ok(serde_json::Value::Object(result))
+}
+fn regional_snapshot(game:&Path,package:&Path)->Result<serde_json::Value,String>{
+    let site=gateway_site(package)?;
+    let package=package.canonicalize().map_err(|e|e.to_string())?;
+    let js=game.join("apps/sunracer_web/assets/js/game");
+    let dem=regional_dem(game,&js)?;
+    let manifest:serde_json::Value=serde_json::from_slice(&read_bounded(&package.join("manifest.json"),1024*1024)?).map_err(|e|e.to_string())?;
+    if manifest["digest"].as_str()!=Some(site.digest.as_str()){return Err("Settlement package changed during inspection.".into());}
+    let mut names=std::collections::BTreeSet::new();
+    names.insert(manifest["infrastructure"].as_str().ok_or("Missing infrastructure.")?);
+    for building in manifest["buildings"].as_array().ok_or("Missing buildings.")?{
+        let kind=building["building"].as_str().ok_or("Invalid building.")?;
+        names.insert(manifest["assets"][kind]["file"].as_str().ok_or("Missing model.")?);
+    }
+    let mut models=serde_json::Map::new();let mut total=0usize;
+    for name in names{
+        let stem=name.strip_suffix(".glb").ok_or("Invalid model filename.")?;
+        if stem.is_empty()||stem.len()>100||!stem.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'_'){
+            return Err("Unsafe model filename.".into());
+        }
+        let bytes=read_bounded(&package.join(name),32*1024*1024)?;
+        total+=bytes.len();if total>64*1024*1024{return Err("Regional model budget exceeded.".into());}
+        verify_glb(&bytes)?;
+        models.insert(name.into(),serde_json::Value::String(B64.encode(bytes)));
+    }
+    let mut warnings=Vec::new();
+    let mut optional=|label:&str,result:Result<serde_json::Value,String>|match result{
+        Ok(v)=>v,Err(e)=>{warnings.push(format!("{label}: {e}"));serde_json::Value::Null}
+    };
+    let vegetation=optional("Vegetation",regional_vegetation(&js));
+    let materials=optional("Materials",regional_materials(&js));
+    let trees=optional("Tree impostors",regional_trees(&js));
+    Ok(serde_json::json!({"site":site,"dem":dem,"manifest":manifest,"models":models,"vegetation":vegetation,
+        "materials":materials,"trees":trees,"warnings":warnings}))
+}
+#[tauri::command]
+pub async fn planetary_regional_scene(app:AppHandle,project:String,revision:String,source:String)->Result<serde_json::Value,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        open_project(app.clone(),&project,&revision)?;
+        let game=app.path().home_dir().map_err(|e|e.to_string())?.join("SunRacer");
+        regional_snapshot(&game,Path::new(&source))
+    }).await.map_err(|e|e.to_string())?
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
