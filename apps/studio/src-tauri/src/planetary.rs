@@ -6,6 +6,8 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 use super::{checked_root, display_path, load_settings};
 
+pub mod zone_registry;
+
 const FACES: [&str; 6] = ["px", "nx", "py", "ny", "pz", "nz"];
 const TILE_BYTES: usize = 33 * 33 * 4;
 const SCHEMA: &str = "ai3d.planetary-world.v1";
