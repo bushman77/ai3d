@@ -1,128 +1,272 @@
 import {invoke} from "@tauri-apps/api/core";
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
+import {faces,type Face,type Vec,radius,direction,angles,address,geographic,zoneDirection,localPoint,lodForDistance} from "./planetaryMath";
 
-const faces=["px","nx","py","ny","pz","nz"] as const;
-type Face=typeof faces[number];
 type Index={body_id:string;revision:string;datum:string;max_level:number;zone_level:number;zone_count:number;source_tiles:number;raw_bytes:number;nodata_samples:number};
-type Preview={index:Index;faces:{face:Face;samples:number[]}[]};
-const side=33,radius=6371000,nodata=-2147483648;
-function direction(face:Face,u:number,v:number):THREE.Vector3{
-  // Matches scripts/import_global_earth.py (geographic XYZ -> Three X,Z,-Y).
-  const xyz:Record<Face,[number,number,number]>={px:[1,u,v],nx:[-1,-u,v],py:[-u,1,v],ny:[u,-1,v],pz:[-v,u,1],nz:[v,u,-1]};
-  const [x,y,z]=xyz[face];return new THREE.Vector3(x,z,-y).normalize();
+type FaceData={face:Face;samples:number[]};
+type Preview={index:Index;faces:FaceData[]};
+type GlobeDetail={revision:string;level:number;side:number;faces:FaceData[]};
+type ZoneDetail={revision:string;face:Face;level:number;x:number;y:number;source_level:number;source_x:number;source_y:number;heights_m:number[]};
+const nodata=-2147483648,exaggeration=15;
+const vector=(p:Vec)=>new THREE.Vector3(...p);
+function elevationColor(h:number,missing:boolean,color:THREE.Color){
+  if(missing)color.set(0x777777);
+  else if(h<0)color.setRGB(.08,.25+Math.max(-.12,h/70000),.43);
+  else color.setRGB(.18+Math.min(.62,h/9000),.38+Math.min(.35,h/16000),.18+Math.min(.65,h/8500));
 }
-function angles(p:THREE.Vector3){
-  return {lat:THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(p.y,-1,1))),lon:THREE.MathUtils.radToDeg(Math.atan2(-p.z,p.x))};
-}
-function address(p:THREE.Vector3,n:number):{face:Face;x:number;y:number}{
-  const x=p.x,y=-p.z,z=p.y,m=Math.max(Math.abs(x),Math.abs(y),Math.abs(z));
-  let face:Face,u:number,v:number;
-  if(Math.abs(x)===m){face=x>=0?"px":"nx";u=x>=0?y/m:-y/m;v=z/m;}
-  else if(Math.abs(y)===m){face=y>=0?"py":"ny";u=y>=0?-x/m:x/m;v=z/m;}
-  else{face=z>=0?"pz":"nz";u=y/m;v=z>=0?-x/m:x/m;}
-  const cell=(t:number)=>Math.min(n-1,Math.max(0,Math.floor((t+1)*n/2)));
-  return {face,x:cell(u),y:cell(v)};
-}
-function geometry(face:Face,samples:number[]){
-  if(samples.length!==side*side)throw Error("Invalid preview sample count");
-  const pos:number[]=[],colors:number[]=[],indices:number[]=[];
-  const color=new THREE.Color();
-  for(let j=0;j<side;j++)for(let i=0;i<side;i++){
-    const raw=samples[j*side+i],h=raw===nodata?0:raw/10;
-    // 15x vertical exaggeration for orbit preview only, never export geometry.
-    const p=direction(face,2*i/(side-1)-1,2*j/(side-1)-1).multiplyScalar(1+h*15/radius);
-    pos.push(p.x,p.y,p.z);
-    if(raw===nodata)color.set(0x777777);
-    else if(h<0)color.setRGB(.08,.25+Math.max(-.12,h/70000),.43);
-    else color.setRGB(.18+Math.min(.62,h/9000),.38+Math.min(.35,h/16000),.18+Math.min(.65,h/8500));
-    colors.push(color.r,color.g,color.b);
-  }
+function indices(side:number){
+  const out=side*side>65535?new Uint32Array((side-1)**2*6):new Uint16Array((side-1)**2*6);
+  let k=0;
   for(let j=0;j<side-1;j++)for(let i=0;i<side-1;i++){
-    const a=j*side+i,b=a+1,c=a+side,d=c+1;indices.push(a,b,c,b,d,c);
+    const a=j*side+i,b=a+1,c=a+side,d=c+1;
+    out[k++]=a;out[k++]=b;out[k++]=c;out[k++]=b;out[k++]=d;out[k++]=c;
   }
-  const g=new THREE.BufferGeometry();g.setAttribute("position",new THREE.Float32BufferAttribute(pos,3));
-  g.setAttribute("color",new THREE.Float32BufferAttribute(colors,3));g.setIndex(indices);g.computeVertexNormals();return g;
+  return out;
 }
-
+function surface(pos:Float32Array,colors:Float32Array,side:number,normals=false){
+  const g=new THREE.BufferGeometry();
+  g.setAttribute("position",new THREE.BufferAttribute(pos,3));
+  g.setAttribute("color",new THREE.BufferAttribute(colors,3));
+  g.setIndex(new THREE.BufferAttribute(indices(side),1));
+  if(normals)g.computeVertexNormals();
+  return g;
+}
+function globeGeometry(face:Face,samples:number[],side:number){
+  if(samples.length!==side*side)throw Error("Invalid globe sample count.");
+  const pos=new Float32Array(side*side*3),colors=new Float32Array(pos.length),color=new THREE.Color();
+  for(let j=0;j<side;j++)for(let i=0;i<side;i++){
+    const k=j*side+i,raw=samples[k],h=raw===nodata?0:raw/10;
+    if(!Number.isInteger(raw)||(raw!==nodata&&Math.abs(raw)>1000000))throw Error("Invalid globe elevation.");
+    const p=direction(face,2*i/(side-1)-1,2*j/(side-1)-1);
+    const r=1+h*exaggeration/radius;
+    pos.set([p[0]*r,p[1]*r,p[2]*r],k*3);
+    elevationColor(h,raw===nodata,color);colors.set([color.r,color.g,color.b],k*3);
+  }
+  return surface(pos,colors,side);
+}
+function zoneGeometry(data:ZoneDetail){
+  const side=33,n=2**data.level,center=zoneDirection(data.face,n,data.x,data.y,.5,.5);
+  if(data.heights_m.length!==side*side)throw Error("Invalid zone sample count.");
+  const pos=new Float32Array(side*side*3),colors=new Float32Array(pos.length),color=new THREE.Color();
+  for(let j=0;j<side;j++)for(let i=0;i<side;i++){
+    const k=j*side+i,h=data.heights_m[k];
+    if(!Number.isFinite(h)||Math.abs(h)>100000)throw Error("Unavailable zone elevation.");
+    const point=localPoint(zoneDirection(data.face,n,data.x,data.y,i/32,j/32),h,center);
+    // Scene units are kilometres, equal horizontal and vertical scale.
+    pos.set(point.map(v=>v/1000),k*3);
+    elevationColor(h,false,color);colors.set([color.r,color.g,color.b],k*3);
+  }
+  return surface(pos,colors,side,true);
+}
+function gridGeometry(level:number){
+  const n=2**level,steps=Math.max(32,n),points:number[]=[];
+  for(const face of faces)for(let k=0;k<=n;k++)for(let j=0;j<steps;j++){
+    const t=2*k/n-1,a=2*j/steps-1,b=2*(j+1)/steps-1;
+    for(const p of [direction(face,t,a),direction(face,t,b),direction(face,a,t),direction(face,b,t)])
+      points.push(p[0]*1.026,p[1]*1.026,p[2]*1.026);
+  }
+  const g=new THREE.BufferGeometry();g.setAttribute("position",new THREE.Float32BufferAttribute(points,3));return g;
+}
 export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):()=>void{
   let disposed=false,cleanup=()=>{};
-  root.innerHTML='<div class="editor-toolbar"><button data-action="close-editor">‹ Back to Worlds</button><div class="editor-name"><strong></strong><small>SpaceNova planetary terrain</small></div></div>'+
+  root.innerHTML='<div class="editor-toolbar"><button data-action="close-editor">‹ Back to Worlds</button><div class="editor-name"><strong></strong><small>SpaceNova planetary terrain</small></div>'+
+    '<button class="planet-open" disabled>Open selected zone</button><button class="planet-back" hidden>Return to globe</button><button class="planet-fit" hidden>Fit zone</button></div>'+
     '<div class="editor-status" role="status">Validating imported globe preview…</div>'+
     '<div class="planet-controls panel" hidden><div class="actions"><label>Face <select class="planet-face"></select></label>'+
-    '<label>Column <input class="planet-x" type="number" min="0" value="0"></label><label>Row <input class="planet-y" type="number" min="0" value="0"></label></div>'+
-    '<p class="planet-zone"></p><p class="muted">Click the globe to select a zone; drag to orbit and scroll to zoom. Colors represent elevation, not a water or land-cover classification.</p></div>'+
+    '<label>Column <input class="planet-x" type="number" min="0" value="0"></label><label>Row <input class="planet-y" type="number" min="0" value="0"></label>'+
+    '<label>Latitude <input class="planet-lat" type="number" min="-90" max="90" step="any"></label>'+
+    '<label>Longitude <input class="planet-lon" type="number" min="-180" max="180" step="any"></label><button class="planet-go">Go</button>'+
+    '<label><input class="planet-grid" type="checkbox"> Zone grid</label><label class="planet-wire-label" hidden><input class="planet-wire" type="checkbox"> Wireframe</label>'+
+    '<button class="planet-retry" hidden>Retry globe detail</button></div>'+
+    '<p class="planet-zone"></p><p class="planet-info muted"></p><p class="muted">Drag to orbit, scroll to zoom. Globe colors represent elevation, not land cover or water classification.</p></div>'+
     '<div class="editor-viewport"></div>';
   root.querySelector("strong")!.textContent=project.name;
-  const status=root.querySelector<HTMLElement>(".editor-status")!;
-  const panel=root.querySelector<HTMLElement>(".planet-controls")!;
-  const host=root.querySelector<HTMLElement>(".editor-viewport")!;
-  const face=root.querySelector<HTMLSelectElement>(".planet-face")!;
-  const x=root.querySelector<HTMLInputElement>(".planet-x")!,y=root.querySelector<HTMLInputElement>(".planet-y")!;
-  const zone=root.querySelector<HTMLElement>(".planet-zone")!;
+  const $=<T extends HTMLElement>(selector:string)=>root.querySelector<T>(selector)!;
+  const status=$<HTMLElement>(".editor-status"),panel=$<HTMLElement>(".planet-controls"),host=$<HTMLElement>(".editor-viewport");
+  const face=$<HTMLSelectElement>(".planet-face"),x=$<HTMLInputElement>(".planet-x"),y=$<HTMLInputElement>(".planet-y");
+  const lat=$<HTMLInputElement>(".planet-lat"),lon=$<HTMLInputElement>(".planet-lon");
+  const go=$<HTMLButtonElement>(".planet-go"),open=$<HTMLButtonElement>(".planet-open"),back=$<HTMLButtonElement>(".planet-back"),fit=$<HTMLButtonElement>(".planet-fit");
+  const gridToggle=$<HTMLInputElement>(".planet-grid"),wire=$<HTMLInputElement>(".planet-wire"),wireLabel=$<HTMLElement>(".planet-wire-label"),retry=$<HTMLButtonElement>(".planet-retry");
+  const zone=$<HTMLElement>(".planet-zone"),info=$<HTMLElement>(".planet-info");
   function say(s:string,error=false){if(!disposed){status.textContent=s;status.classList.toggle("error",error);}}
   void (async()=>{
     try{
       const data=await invoke<Preview>("planetary_preview",{project:project.path});
       if(disposed)return;
       const index=data.index,n=2**index.zone_level;
-      if(data.faces.length!==6||new Set(data.faces.map(f=>f.face)).size!==6||!data.faces.every(f=>faces.includes(f.face)&&f.samples.length===side*side))throw Error("Incomplete globe preview");
       const scene=new THREE.Scene();scene.background=new THREE.Color(0x101820);
-      const camera=new THREE.PerspectiveCamera(45,1,.01,100);camera.position.set(2.5,1.3,2.5);
+      const camera=new THREE.PerspectiveCamera(45,1,.001,100);camera.position.set(2.5,1.3,2.5);
       const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));
       renderer.outputColorSpace=THREE.SRGBColorSpace;host.replaceChildren(renderer.domElement);
-      const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.enablePan=false;controls.minDistance=1.12;controls.maxDistance=10;
+      const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.enablePan=false;controls.minDistance=1.08;controls.maxDistance=10;
       const mat=new THREE.MeshBasicMaterial({vertexColors:true});
+      const localMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
+      scene.add(new THREE.HemisphereLight(0xe2ecff,0x536070,2.2));
+      const sunlight=new THREE.DirectionalLight(0xffeddb,2.2);sunlight.position.set(1,2,1);scene.add(sunlight);
       const globe=new THREE.Group();scene.add(globe);
-      const lineMat=new THREE.LineBasicMaterial({color:0xffcc66,depthTest:false});
+      const lineMat=new THREE.LineBasicMaterial({color:0xffcc66});
       const line=new THREE.LineLoop(new THREE.BufferGeometry(),lineMat);scene.add(line);
-      const observer=new ResizeObserver(()=>{
+      const gridLevel=Math.min(index.zone_level,5);
+      const gridMat=new THREE.LineBasicMaterial({color:0x94b2c5,transparent:true,opacity:.42});
+      const grid=new THREE.LineSegments(gridGeometry(gridLevel),gridMat);grid.visible=false;scene.add(grid);
+      let local:THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>|null=null;
+      let mode:"globe"|"zone"="globe",zoneLoading=false,zoneRequest=0,level=0,lodLoading=false,failedLevel:number|null=null;
+      let wanted=0,wantedSince=performance.now(),savedCamera=camera.position.clone();
+      const observer=new ResizeObserver(resize);observer.observe(host);
+      function resize(){
+        if(disposed)return;
         const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);
         renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
-      });observer.observe(host);
-      const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);
-      renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+      }
+      resize();
+      function clearGlobe(){
+        for(const child of [...globe.children]){globe.remove(child);(child as THREE.Mesh).geometry.dispose();}
+      }
       cleanup=()=>{
-        renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();
-        globe.traverse(node=>{if(node instanceof THREE.Mesh)node.geometry.dispose();});
-        line.geometry.dispose();lineMat.dispose();mat.dispose();renderer.dispose();renderer.forceContextLoss();host.replaceChildren();
+        renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();clearGlobe();
+        if(local){scene.remove(local);local.geometry.dispose();local=null;}
+        line.geometry.dispose();lineMat.dispose();grid.geometry.dispose();gridMat.dispose();mat.dispose();localMat.dispose();
+        renderer.dispose();renderer.forceContextLoss();host.replaceChildren();
       };
-      for(const f of data.faces)globe.add(new THREE.Mesh(geometry(f.face,f.samples),mat));
+      function replaceGlobe(list:FaceData[],side:number){
+        if(list.length!==6||new Set(list.map(f=>f.face)).size!==6||!list.every(f=>faces.includes(f.face)&&f.samples.length===side*side))throw Error("Incomplete globe detail.");
+        const meshes:THREE.Mesh[]=[];
+        try{for(const f of list)meshes.push(new THREE.Mesh(globeGeometry(f.face,f.samples,side),mat));}
+        catch(e){for(const mesh of meshes)mesh.geometry.dispose();throw e;}
+        clearGlobe();globe.add(...meshes);
+      }
+      replaceGlobe(data.faces,33);
+      function globeStatus(){
+        say(index.zone_count.toLocaleString()+" indexed zones · L"+index.zone_level+
+          " · "+index.source_tiles.toLocaleString()+" source tiles · "+(index.raw_bytes/1048576).toFixed(2)+" MiB · "+
+          "Globe L"+level+(lodLoading?" (loading detail…)":"")+" · global preview capped at L"+Math.min(3,index.max_level)+
+          " · elevation exaggerated 15× · "+index.datum+(index.nodata_samples?" · "+index.nodata_samples.toLocaleString()+" missing samples":""));
+      }
+      async function loadLod(target:number){
+        lodLoading=true;retry.hidden=true;globeStatus();
+        try{
+          const next=await invoke<GlobeDetail>("planetary_globe",{project:project.path,revision:index.revision,level:target});
+          if(disposed)return;
+          if(next.revision!==index.revision||next.level!==target||next.side!==32*2**target+1)throw Error("Stale or invalid globe detail.");
+          if(mode==="globe"&&wanted===target){replaceGlobe(next.faces,next.side);level=target;failedLevel=null;}
+        }catch(e){if(!disposed){failedLevel=target;retry.hidden=mode!=="globe";if(mode==="globe")say("Globe detail unavailable; previous level retained. "+String(e),true);}}
+        finally{lodLoading=false;if(!disposed&&mode==="globe"&&failedLevel===null)globeStatus();}
+      }
+      retry.onclick=()=>{failedLevel=null;retry.hidden=true;wantedSince=0;};
       face.replaceChildren(...faces.map(f=>new Option(f,f)));face.value="px";
       x.max=y.max=String(n-1);x.value=y.value=String(Math.floor(n/2));
-      const update=()=>{
+      function selection(){
         const f=face.value as Face,i=Number(x.value),j=Number(y.value);
-        if(!faces.includes(f)||!x.value||!y.value||!Number.isInteger(i)||!Number.isInteger(j)||i<0||j<0||i>=n||j>=n){zone.textContent="Enter a valid row and column (0–"+(n-1)+").";line.visible=false;return;}
-        const u0=2*i/n-1,u1=2*(i+1)/n-1,v0=2*j/n-1,v1=2*(j+1)/n-1;
+        if(!faces.includes(f)||!x.value||!y.value||!Number.isInteger(i)||!Number.isInteger(j)||i<0||j<0||i>=n||j>=n)return null;
+        return {face:f,x:i,y:j};
+      }
+      function update(syncCoordinates=true){
+        const a=selection();
+        if(!a){zone.textContent="Enter a valid row and column (0–"+(n-1)+").";line.visible=false;open.disabled=true;return;}
+        const f=a.face,i=a.x,j=a.y;
         const points:THREE.Vector3[]=[];
-        for(let k=0;k<16;k++){const t=k/16;points.push(direction(f,u0+(u1-u0)*t,v0).multiplyScalar(1.025));}
-        for(let k=0;k<16;k++){const t=k/16;points.push(direction(f,u1,v0+(v1-v0)*t).multiplyScalar(1.025));}
-        for(let k=0;k<16;k++){const t=k/16;points.push(direction(f,u1-(u1-u0)*t,v1).multiplyScalar(1.025));}
-        for(let k=0;k<16;k++){const t=k/16;points.push(direction(f,u0,v1-(v1-v0)*t).multiplyScalar(1.025));}
-        line.geometry.dispose();line.geometry=new THREE.BufferGeometry().setFromPoints(points);line.visible=true;
-        const center=angles(direction(f,(u0+u1)/2,(v0+v1)/2));
+        for(let k=0;k<16;k++)points.push(vector(zoneDirection(f,n,i,j,k/16,0)).multiplyScalar(1.027));
+        for(let k=0;k<16;k++)points.push(vector(zoneDirection(f,n,i,j,1,k/16)).multiplyScalar(1.027));
+        for(let k=0;k<16;k++)points.push(vector(zoneDirection(f,n,i,j,1-k/16,1)).multiplyScalar(1.027));
+        for(let k=0;k<16;k++)points.push(vector(zoneDirection(f,n,i,j,0,1-k/16)).multiplyScalar(1.027));
+        line.geometry.dispose();line.geometry=new THREE.BufferGeometry().setFromPoints(points);line.visible=mode==="globe";
+        const center=angles(zoneDirection(f,n,i,j,.5,.5));
+        if(syncCoordinates){lat.value=center.lat.toFixed(6);lon.value=center.lon.toFixed(6);}
         const parentLevel=Math.min(index.max_level,index.zone_level),div=2**(index.zone_level-parentLevel);
         const source=f+"/L"+parentLevel+"/"+Math.floor(i/div)+"/"+Math.floor(j/div);
         zone.textContent="Zone earth/"+f+"/L"+index.zone_level+"/"+i+"/"+j+
           " · center "+center.lat.toFixed(5)+"°, "+center.lon.toFixed(5)+"° · source tile "+source+
           (index.zone_level>index.max_level?" · virtual subdivision; no new elevation detail":"");
+        info.textContent="Zone grid: L"+gridLevel+(gridLevel<index.zone_level?" (coarse grid; selected outline uses L"+index.zone_level+")":"")+" · Open selected zone to inspect source geometry.";
+        open.disabled=zoneLoading||mode!=="globe";
+      }
+      face.onchange=x.onchange=y.onchange=()=>update();
+      x.oninput=y.oninput=()=>update(false);
+      gridToggle.onchange=()=>{grid.visible=mode==="globe"&&gridToggle.checked;};
+      wire.onchange=()=>{localMat.wireframe=wire.checked;};
+      function setSelection(a:{face:Face;x:number;y:number},sync=true){
+        face.value=a.face;x.value=String(a.x);y.value=String(a.y);update(sync);
+      }
+      go.onclick=()=>{
+        if(mode!=="globe")return;
+        try{
+          if(!lat.value||!lon.value)throw Error("Enter latitude and longitude.");
+          const p=geographic(Number(lat.value),Number(lon.value));
+          setSelection(address(p,n),false);
+          camera.position.copy(vector(p)).multiplyScalar(2.15);controls.target.set(0,0,0);controls.update();globeStatus();
+        }catch(e){say(String(e),true);}
       };
-      face.onchange=x.onchange=y.onchange=update;
+      function setMode(next:"globe"|"zone"){
+        mode=next;
+        const isZone=mode==="zone";
+        globe.visible=!isZone;line.visible=!isZone&&selection()!==null;grid.visible=!isZone&&gridToggle.checked;
+        open.hidden=isZone;back.hidden=!isZone;fit.hidden=!isZone;wireLabel.hidden=!isZone;
+        retry.hidden=isZone||failedLevel===null;
+        for(const el of [face,x,y,lat,lon,go,gridToggle])el.disabled=isZone;
+      }
+      function fitZone(){
+        if(!local)return;
+        const box=new THREE.Box3().setFromObject(local),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());
+        const extent=Math.max(size.length(),.001),distance=extent/Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*.72/Math.min(1,camera.aspect);
+        controls.target.copy(center);
+        camera.position.copy(center).add(new THREE.Vector3(1,.85,1).normalize().multiplyScalar(distance));
+        camera.near=Math.max(.00001,extent/100000);camera.far=distance+extent*30;camera.updateProjectionMatrix();
+        controls.minDistance=extent*.001;controls.maxDistance=extent*20;controls.enablePan=true;controls.update();
+      }
+      fit.onclick=fitZone;
+      open.onclick=async()=>{
+        const a=selection();if(!a||zoneLoading||mode!=="globe")return;
+        const request=++zoneRequest;zoneLoading=true;open.disabled=true;
+        say("Reading validated zone elevation samples…");
+        try{
+          const next=await invoke<ZoneDetail>("planetary_zone",{project:project.path,revision:index.revision,face:a.face,x:a.x,y:a.y});
+          if(disposed||request!==zoneRequest)return;
+          const current=selection();
+          if(!current||current.face!==a.face||current.x!==a.x||current.y!==a.y){globeStatus();return;}
+          if(next.revision!==index.revision||next.face!==a.face||next.level!==index.zone_level||next.x!==a.x||next.y!==a.y)throw Error("Stale or mismatched zone response.");
+          const geometry=zoneGeometry(next);
+          geometry.computeBoundingBox();
+          const dimensions=geometry.boundingBox!.getSize(new THREE.Vector3());
+          const min=Math.min(...next.heights_m),max=Math.max(...next.heights_m);
+          savedCamera=camera.position.clone();
+          local=new THREE.Mesh(geometry,localMat);scene.add(local);
+          setMode("zone");fitZone();
+          info.textContent="Local extent "+dimensions.x.toFixed(2)+" km east–west × "+dimensions.z.toFixed(2)+" km north–south · elevations "+
+            min.toFixed(1)+" to "+max.toFixed(1)+" m · 1,089 vertices · 2,048 triangles · source L"+next.source_level+
+            " · "+(next.source_level<next.level?"interpolated, no added source detail · ":"")+"1:1 scale, spherical tangent frame.";
+          say("Local zone mesh · EGM2008 elevations treated as radial offsets · display only, no EQG export yet.");
+        }catch(e){if(!disposed&&request===zoneRequest){if(mode==="zone"){if(local){scene.remove(local);local.geometry.dispose();local=null;}setMode("globe");}say(String(e),true);}}
+        finally{if(!disposed&&request===zoneRequest){zoneLoading=false;open.disabled=mode!=="globe"||selection()===null;}}
+      };
+      back.onclick=()=>{
+        zoneRequest++;zoneLoading=false;
+        if(local){scene.remove(local);local.geometry.dispose();local=null;}
+        controls.enablePan=false;controls.target.set(0,0,0);camera.position.copy(savedCamera);camera.near=.001;camera.far=100;
+        controls.minDistance=1.08;controls.maxDistance=10;camera.updateProjectionMatrix();controls.update();
+        setMode("globe");update();globeStatus();
+      };
       const ray=new THREE.Raycaster();let down:[number,number]|null=null;
       renderer.domElement.addEventListener("pointerdown",e=>{down=[e.clientX,e.clientY];});
+      renderer.domElement.addEventListener("pointercancel",()=>{down=null;});
       renderer.domElement.addEventListener("pointerup",e=>{
-        if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5){down=null;return;}down=null;
+        if(mode!=="globe"||!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5){down=null;return;}down=null;
         const r=renderer.domElement.getBoundingClientRect();
         ray.setFromCamera(new THREE.Vector2((e.clientX-r.left)/r.width*2-1,1-(e.clientY-r.top)/r.height*2),camera);
         const hit=ray.intersectObjects(globe.children,false)[0];if(!hit)return;
-        const a=address(hit.point,n);face.value=a.face;x.value=String(a.x);y.value=String(a.y);update();
+        setSelection(address([hit.point.x,hit.point.y,hit.point.z],n));
       });
-      panel.hidden=false;update();
-      say(index.zone_count.toLocaleString()+" indexed zones · L"+index.zone_level+
-        " · "+index.source_tiles.toLocaleString()+" source tiles · "+(index.raw_bytes/1048576).toFixed(2)+" MiB · "+
-        "L0 globe preview, elevation exaggerated 15× · "+index.datum+(index.nodata_samples?" · "+index.nodata_samples.toLocaleString()+" missing samples":""));
-      renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera);});
-    }catch(e){cleanup();say(String(e),true);}
+      panel.hidden=false;update();globeStatus();
+      renderer.setAnimationLoop(()=>{
+        controls.update();
+        if(mode==="globe"){
+          const target=lodForDistance(camera.position.length(),index.max_level,level);
+          if(target!==wanted){wanted=target;wantedSince=performance.now();if(failedLevel!==target){failedLevel=null;retry.hidden=true;}}
+          if(!lodLoading&&!zoneLoading&&wanted!==level&&failedLevel!==wanted&&performance.now()-wantedSince>180)void loadLod(wanted);
+        }
+        renderer.render(scene,camera);
+      });
+    }catch(e){cleanup();cleanup=()=>{};say(String(e),true);}
   })();
   return ()=>{disposed=true;cleanup();};
 }
