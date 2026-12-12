@@ -1082,3 +1082,10 @@ Tests:
     npm --prefix apps/studio run build
 
 The L5 global source remains coarse (hundreds of kilometres per zone and kilometres between samples); this milestone does not import the local Copernicus region, provide continuous surface traversal, or generate EQG files. Native build and real data/GPU validation are required.
+
+
+## WI-002C (first increment) — Sparse content zones
+
+By default the Earth globe shows the geographic base with only the detected authored content zone outlined in green. **All terrain zones** restores the complete geographic grid and permits terrain-only selection. Studio probes the known local SpaceNova native-client package at `~/SunRacer/clients/tauri/dist/ui/settlement-assets`; **Locate settlement assets** can select a different local directory. The probe requires the expected six Continental Gateway building IDs/types, layout digest, bounded footprints, finite transforms, safe relative model names and valid GLB container headers including infrastructure. It does not verify all model payloads, check server collision parity, import assets, execute game code or infer licensing. The canonical development anchor is 45°, -110°, as defined in SpaceNova's SurfaceRegions; the displayed zone is the anchor's cube-sphere cell, not an exhaustive footprint intersection. Currently the only supported authored site is Continental Gateway, detected anew per session; a missing or invalid package shows no registered content zones. Custom folder choices are session-local. This is an availability overlay, not a persistent general-purpose settlement catalogue. Regional terrain import, building placement/rendering, vegetation and EQG compilation are still pending.
+
+Run the existing `cargo test --manifest-path apps/studio/src-tauri/Cargo.toml planetary_` regression suite and frontend build, then verify with the actual staged settlement package.
