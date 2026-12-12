@@ -7,6 +7,7 @@ type DraftStatus={state:"undeveloped"|"draft"|"stale";draft:{region_id:string;pa
 type Index={body_id:string;revision:string;datum:string;max_level:number;zone_level:number;zone_count:number;source_tiles:number;raw_bytes:number;nodata_samples:number};
 import {groupContentZones,zoneKey,zoneLabel,type ContentSite,type ContentZone} from "./planetaryContent";
 import {buildRegional,type RegionalEnvironment} from "./regionalEnvironment";
+import {planetaryEditorMarkup,bindPlanetaryMenus} from "./planetaryMenus";
 type FaceData={face:Face;samples:number[]};
 type Preview={index:Index;faces:FaceData[]};
 type GlobeDetail={revision:string;level:number;side:number;faces:FaceData[]};
@@ -73,27 +74,12 @@ function gridGeometry(level:number){
 }
 export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):()=>void{
   let disposed=false,cleanup=()=>{};
-  root.innerHTML='<div class="editor-toolbar"><button data-action="close-editor">‹ Back to Worlds</button><div class="editor-name"><strong></strong><small>SpaceNova planetary terrain</small></div>'+
-    '<button class="planet-back" hidden>Return to globe</button><button class="planet-fit" hidden>Fit zone</button></div>'+
-    '<div class="editor-status" role="status">Validating imported globe preview…</div>'+
-    '<div class="planet-controls panel" hidden><div class="actions planet-primary">'+
-    '<label>View <select class="planet-view"><option value="content">Content zones only</option><option value="all">All terrain zones</option></select></label>'+
-    '<label>Content zone <select class="planet-sites" disabled><option value="">Checking local content…</option></select></label>'+
-    '<label>Settlement <select class="planet-settlement" disabled><option value="">No settlement selected</option></select></label>'+
-    '<button class="planet-open primary" disabled>Open selected zone</button><label class="planet-perspective-label" hidden>Perspective <select class="planet-perspective"><option value="zone">Geographic zone</option><option value="region">Regional terrain</option><option value="settlement">Settlement</option></select></label>'+
-    '<label class="planet-wire-label" hidden><input class="planet-wire" type="checkbox"> Wireframe</label>'+
-    '<button class="planet-retry" hidden>Retry globe detail</button></div>'+
-    '<details class="planet-advanced"><summary>Advanced navigation &amp; content sources</summary><div class="actions">'+
-    '<label>Face <select class="planet-face"></select></label>'+
-    '<label>Column <input class="planet-x" type="number" min="0" value="0"></label><label>Row <input class="planet-y" type="number" min="0" value="0"></label>'+
-    '<label>Latitude <input class="planet-lat" type="number" min="-90" max="90" step="any"></label>'+
-    '<label>Longitude <input class="planet-lon" type="number" min="-180" max="180" step="any"></label><button class="planet-go">Go</button>'+
-    '<button class="planet-locate">Locate settlement assets</button></div></details>'+
-    '<div class="planet-layer-controls actions" hidden><label><input type="checkbox" class="planet-layer-terrain" checked> Terrain</label><label><input type="checkbox" class="planet-layer-buildings" checked> Buildings &amp; infrastructure</label><label><input type="checkbox" class="planet-layer-trees" checked> Vegetation</label><button class="planet-focus-settlement">Focus settlement</button></div><div class="planet-publication actions"><span class="planet-draft-status" role="status">Not published · player access closed under publication policy</span><button class="planet-register-draft" disabled>Register development zone</button></div><p class="planet-zone"></p><p class="planet-content muted" role="status"></p><p class="planet-info muted"></p><p class="planet-region-warnings muted" hidden></p></div>'+
-    '<div class="editor-viewport"></div>';
+  root.innerHTML=planetaryEditorMarkup();
+  const menus=bindPlanetaryMenus(root);
   root.querySelector("strong")!.textContent=project.name;
   const $=<T extends HTMLElement>(selector:string)=>root.querySelector<T>(selector)!;
   const status=$<HTMLElement>(".editor-status"),panel=$<HTMLElement>(".planet-controls"),host=$<HTMLElement>(".editor-viewport");
+  const context=$<HTMLElement>(".planet-context"),access=$<HTMLElement>(".planet-access-indicator"),cameraHelp=$<HTMLElement>(".planet-camera-help"),layersEmpty=$<HTMLElement>(".planet-layers-empty"),warningLink=$<HTMLButtonElement>(".planet-warning-link"),fullStatus=$<HTMLElement>(".planet-status-full");
   const face=$<HTMLSelectElement>(".planet-face"),x=$<HTMLInputElement>(".planet-x"),y=$<HTMLInputElement>(".planet-y");
   const lat=$<HTMLInputElement>(".planet-lat"),lon=$<HTMLInputElement>(".planet-lon");
   const go=$<HTMLButtonElement>(".planet-go"),open=$<HTMLButtonElement>(".planet-open"),back=$<HTMLButtonElement>(".planet-back"),fit=$<HTMLButtonElement>(".planet-fit");
@@ -102,7 +88,9 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
   const locate=$<HTMLButtonElement>(".planet-locate"),draftButton=$<HTMLButtonElement>(".planet-register-draft"),draftLabel=$<HTMLElement>(".planet-draft-status");
   const perspective=$<HTMLSelectElement>(".planet-perspective"),perspectiveLabel=$<HTMLElement>(".planet-perspective-label"),layers=$<HTMLElement>(".planet-layer-controls"),regionWarnings=$<HTMLElement>(".planet-region-warnings");
   const terrainToggle=$<HTMLInputElement>(".planet-layer-terrain"),buildingToggle=$<HTMLInputElement>(".planet-layer-buildings"),treeToggle=$<HTMLInputElement>(".planet-layer-trees"),focusSettlement=$<HTMLButtonElement>(".planet-focus-settlement");
-  function say(s:string,error=false){if(!disposed){status.textContent=s;status.classList.toggle("error",error);}}
+  function say(s:string,error=false){if(!disposed){status.textContent=s;status.title=s;fullStatus.textContent=s;status.classList.toggle("error",error);}}
+  function layerAvailability(available:boolean){layers.hidden=!available;layersEmpty.hidden=available;focusSettlement.hidden=!available;}
+  function showWarnings(warnings:string[]=[]){regionWarnings.textContent=warnings.join(" | ");regionWarnings.hidden=!warnings.length;warningLink.hidden=!warnings.length;warningLink.textContent=warnings.length+" scene warning"+(warnings.length===1?"":"s");}
   void (async()=>{
     try{
       const data=await invoke<Preview>("planetary_preview",{project:project.path});
@@ -168,7 +156,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
       function clearRegional(){
         regionalRequest++;regionalLoading=false;
         if(regional){scene.remove(regional.group);regional.dispose();regional=null;}
-        perspectiveMode="zone";perspective.value="zone";perspective.disabled=false;layers.hidden=true;regionWarnings.hidden=true;
+        perspectiveMode="zone";perspective.value="zone";perspective.disabled=false;layerAvailability(false);showWarnings();
       }
       let mode:"globe"|"zone"="globe",zoneLoading=false,zoneRequest=0,level=0,lodLoading=false,failedLevel:number|null=null;
       let wanted=0,wantedSince=performance.now(),savedCamera=camera.position.clone();
@@ -238,7 +226,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
       }
       function update(syncCoordinates=true){
         const a=selection();syncMenus(a);
-        if(!a){zone.textContent="Enter a valid row and column (0–"+(n-1)+").";line.visible=false;open.disabled=true;return;}
+        if(!a){context.textContent="Planetary overview · no valid zone selected";zone.textContent="Enter a valid row and column (0–"+(n-1)+").";line.visible=false;open.disabled=true;return;}
         const f=a.face,i=a.x,j=a.y;
         line.geometry.dispose();line.geometry=outline(a,1.028);line.visible=mode==="globe"&&allowed(a);
         const center=angles(zoneDirection(f,n,i,j,.5,.5));
@@ -249,6 +237,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
           " · center "+center.lat.toFixed(5)+"°, "+center.lon.toFixed(5)+"° · source tile "+source+
           (index.zone_level>index.max_level?" · virtual subdivision; no new elevation detail":"");
         info.textContent=allTerrain()?"All terrain grid L"+gridLevel+(gridLevel<index.zone_level?" (coarse display)":"")+" · Any zone can be inspected.":isContent(a)?"Content zone · Open selected zone to inspect base terrain. Buildings not imported yet.":"Terrain-only zone hidden by the content filter. Choose All terrain zones in View to inspect it.";
+        if(mode==="globe")context.textContent="Planetary overview · "+(contentAt(a)?.sites.map(s=>s.name).join(", ")||zoneKey(a,index.zone_level));
         open.disabled=zoneLoading||mode!=="globe"||!allowed(a);
       }
       face.onchange=x.onchange=y.onchange=()=>update();
@@ -261,7 +250,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
       function focusSite(site?:ContentSite){
         if(!site||!isGlobe())return;
         const p=geographic(site.latitude,site.longitude);
-        setSelection(address(p,n));settlementMenu.value=site.id;
+        setSelection(address(p,n));settlementMenu.value=site.id;renderDraft();
         lat.value=String(site.latitude);lon.value=String(site.longitude);
         camera.position.copy(vector(p)).multiplyScalar(2.15);controls.target.set(0,0,0);controls.update();
       }
@@ -280,6 +269,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         draftButton.textContent=state==="draft"?"Development zone registered":"Register development zone";
         const text=state==="draft"?"Under development · registered 16 × 16 km candidate footprint":state==="stale"?"Source changed · draft preserved; rebuild required":state==="undeveloped"?"Undeveloped · source package detected":draftBusy?"Checking development registry…":current&&draftError?draftError:applicable?"Development registry not verified":"Undeveloped terrain";
         draftLabel.textContent=text+" · Not published · player access closed under publication policy";
+        access.textContent=state==="draft"?"Under development · not published":state==="stale"?"Draft stale · not published":"Not published";
       }
       async function refreshDraft(site:ContentSite,register=false){
         const request=++draftRequest;draftBusy=true;draftState=null;draftError="";draftSource=site.source+"|"+site.digest;renderDraft();
@@ -326,13 +316,15 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
       };
       const isGlobe=()=>mode==="globe";
       function setMode(next:"globe"|"zone"){
-        mode=next;
+        menus.close();mode=next;
         const isZone=mode==="zone";
         globe.visible=!isZone;line.visible=!isZone&&allowed(selection());grid.visible=!isZone&&allTerrain();
         refreshSiteVisibility();locate.disabled=isZone||siteLoading;syncMenus(selection());
         open.hidden=isZone;back.hidden=!isZone;fit.hidden=!isZone;wireLabel.hidden=!isZone;perspectiveLabel.hidden=!isZone;
         perspective.options[1].disabled=perspective.options[2].disabled=!isContent(selection());
-        if(!isZone){layers.hidden=true;regionWarnings.hidden=true;}
+        if(!isZone){layerAvailability(false);showWarnings();}
+        cameraHelp.textContent=isZone?"Drag to orbit · right-drag to pan · scroll to zoom.":"Drag to orbit · scroll to zoom.";
+        if(isZone)context.textContent="Geographic zone · "+(chosenSite()?.name||zoneKey(selection()!,index.zone_level));
         retry.hidden=isZone||failedLevel===null;
         for(const el of [face,x,y,lat,lon,go,view])el.disabled=isZone;
       }
@@ -372,9 +364,10 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         perspectiveMode=next;perspective.value=next;
         contentStatus.textContent="Continental Gateway · 6 buildings + infrastructure loaded for local preview; source files unchanged.";
         if(local)local.visible=false;
-        regional.group.visible=true;layers.hidden=false;updateLayers();fitRegional();
+        regional.group.visible=true;layerAvailability(true);updateLayers();fitRegional();
+        context.textContent="Continental Gateway · "+(next==="settlement"?"Settlement":"Regional terrain");
         info.textContent="Continental Gateway · 16 × 16 km terrain · 6 buildings + infrastructure · "+regional.treeCount.toLocaleString()+" tree impostor placements · "+regional.triangleCount.toLocaleString()+" terrain triangles · source datum "+regional.datum.toFixed(2)+" m EGM2008.";
-        regionWarnings.textContent=regional.warnings.join(" | ");regionWarnings.hidden=!regional.warnings.length;
+        showWarnings(regional.warnings);
         say("Regional reconstruction · metres · "+(next==="settlement"?"settlement focus":"regional overview")+" · read-only source preview; no EQG export yet.");
       }
       async function changePerspective(next:string){
@@ -384,7 +377,8 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
           perspectiveMode="zone";perspective.value="zone";
           if(regional)regional.group.visible=false;
           if(regional)contentStatus.textContent="Continental Gateway · regional scene available through Perspective.";
-          local.visible=true;layers.hidden=true;regionWarnings.hidden=true;
+          local.visible=true;layerAvailability(false);showWarnings();
+          context.textContent="Geographic zone · "+(chosenSite()?.name||zoneKey(selection()!,index.zone_level));
           fitZone();info.textContent=localInfo;
           say("Local zone mesh · EGM2008 elevations treated as radial offsets · display only, no EQG export yet.");return;
         }
@@ -471,5 +465,5 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
       });
     }catch(e){cleanup();cleanup=()=>{};say(String(e),true);}
   })();
-  return ()=>{disposed=true;cleanup();};
+  return ()=>{disposed=true;menus.dispose();cleanup();};
 }
