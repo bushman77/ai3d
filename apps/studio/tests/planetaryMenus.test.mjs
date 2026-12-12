@@ -18,7 +18,7 @@ test("the viewport and status strip remain outside the menu popovers",()=>{
   assert.ok(markup.includes('</nav><div class="editor-viewport"></div><div class="planet-statusbar">'));
   assert.ok(markup.includes('class="planet-access-indicator"'));
   assert.ok(markup.includes('Local authoring status only; live server status is not checked.'));
-  assert.ok(markup.includes('Compilation and publishing are not available yet.'));
+  assert.ok(markup.includes('Release validation and publishing are not available yet.'));
 });
 
-test("EQG is explicitly pending, not a writable scene format",()=>{assert.ok(markup.includes('value="eqg" disabled'));});
+test("EQG is selectable without claiming publication",()=>{assert.ok(markup.includes('value="eqg">EQG'));assert.ok(!markup.includes('value="eqg" disabled'));});
