@@ -346,6 +346,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
       function showRegional(next:"region"|"settlement"){
         if(!regional)return;
         perspectiveMode=next;perspective.value=next;
+        contentStatus.textContent="Continental Gateway · 6 buildings + infrastructure loaded for local preview; source files unchanged.";
         if(local)local.visible=false;
         regional.group.visible=true;layers.hidden=false;updateLayers();fitRegional();
         info.textContent="Continental Gateway · 16 × 16 km terrain · 6 buildings + infrastructure · "+regional.treeCount.toLocaleString()+" tree impostor placements · "+regional.triangleCount.toLocaleString()+" terrain triangles · source datum "+regional.datum.toFixed(2)+" m EGM2008.";
@@ -358,6 +359,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
           regionalRequest++;regionalLoading=false;perspective.disabled=false;
           perspectiveMode="zone";perspective.value="zone";
           if(regional)regional.group.visible=false;
+          if(regional)contentStatus.textContent="Continental Gateway · regional scene available through Perspective.";
           local.visible=true;layers.hidden=true;regionWarnings.hidden=true;
           fitZone();info.textContent=localInfo;
           say("Local zone mesh · EGM2008 elevations treated as radial offsets · display only, no EQG export yet.");return;
@@ -375,7 +377,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
           regional=environment;scene.add(regional.group);showRegional(next);
         }catch(e){
           if(!disposed&&!isGlobe()&&request===regionalRequest){
-            perspectiveMode="zone";perspective.value="zone";local.visible=true;
+            perspectiveMode="zone";perspective.value="zone";if(local)local.visible=true;
             say("Regional reconstruction failed; base zone retained. "+String(e),true);
           }
         }finally{
@@ -417,6 +419,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         controls.enablePan=false;controls.target.set(0,0,0);camera.position.copy(savedCamera);camera.near=.001;camera.far=100;
         controls.minDistance=1.08;controls.maxDistance=10;camera.updateProjectionMatrix();controls.update();
         setMode("globe");update();globeStatus();
+        if(sites.length)contentStatus.textContent=contentZones.length+" content zone(s) · "+sites.length+" settlement(s) · assets detected, not imported.";
       };
       const ray=new THREE.Raycaster();let down:[number,number]|null=null;
       renderer.domElement.addEventListener("pointerdown",e=>{down=[e.clientX,e.clientY];});
