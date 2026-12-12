@@ -508,6 +508,18 @@ pub async fn archived_world_action(app:tauri::AppHandle,repository:String,id:Str
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test] fn planetary_world_archive_roundtrip(){
+        let temp=tempfile::tempdir().unwrap();let root=temp.path().canonicalize().unwrap();
+        let planet=root.join("outputs/unreal/Earth");
+        fs::create_dir_all(planet.join("terrain")).unwrap();
+        fs::write(planet.join("terrain/fixture.bin"),b"original terrain").unwrap();
+        fs::write(planet.join("index.json"),r#"{"schema":"ai3d.planetary-world.v1","body_id":"earth","revision":"test","datum":"EGM2008","max_level":0,"zone_level":5,"zone_count":6144,"source_tiles":6,"raw_bytes":26136,"nodata_samples":0}"#).unwrap();
+        let archived=archive_world(&root,&display_path(&planet)).unwrap();
+        assert!(!planet.exists());assert!(archived.join("terrain/fixture.bin").is_file());
+        let entries=archived_worlds(&root).unwrap();assert_eq!(entries.len(),1);
+        restore_archived_world(&root,&entries[0].id).unwrap();
+        assert_eq!(fs::read(planet.join("terrain/fixture.bin")).unwrap(),b"original terrain");
+    }
     #[test] fn asset_paths_are_local_and_typed(){
         let dir=std::env::temp_dir().join(format!("ai3d-asset-path-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir_all(&dir).unwrap();
