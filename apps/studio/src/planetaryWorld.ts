@@ -223,7 +223,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
             const a=siteAddress()!;
             siteLine.geometry.dispose();siteLine.geometry=outline(a,1.03);
             marker.position.copy(vector(geographic(site.latitude,site.longitude))).multiplyScalar(1.031);
-            siteButton.disabled=false;
+            siteButton.disabled=!isGlobe();
             contentStatus.textContent="1 content zone · "+site.name+" · "+site.building_count+" packaged buildings + infrastructure · assets detected, not imported.";
             contentStatus.title=site.source+" · layout "+site.digest;
             refreshSiteVisibility();if(isGlobe())focusSite();
