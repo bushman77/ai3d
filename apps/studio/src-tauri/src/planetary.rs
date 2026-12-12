@@ -192,6 +192,118 @@ pub async fn planetary_preview(app:AppHandle,project:String)->Result<PlanetPrevi
     }).await.map_err(|e|e.to_string())?
 }
 
+// Uniform global previews avoid mixed-LOD cracks and limit memory/IPC. L4/L5
+// remain available through individual zone reconstruction.
+#[derive(Serialize)]
+pub struct GlobeDetail { revision:String, level:u32, side:usize, faces:Vec<FacePreview> }
+#[derive(Serialize)]
+pub struct ZoneDetail {
+    revision:String, face:String, level:u32, x:usize, y:usize,
+    source_level:u32, source_x:usize, source_y:usize, heights_m:Vec<f64>,
+}
+
+fn open_project(app:AppHandle,project:&str,revision:&str)->Result<(PathBuf,PlanetIndex,Manifest),String>{
+    let root=checked_root(&load_settings(app)?.repository)?;
+    let worlds=root.join("outputs/unreal");
+    real_directory(&root.join("outputs"))?;real_directory(&worlds)?;
+    let path=Path::new(project).canonicalize().map_err(|e|e.to_string())?;
+    if path.parent()!=Some(worlds.as_path()) || !recognized(&path) {
+        return Err("Select an imported planetary world.".into());
+    }
+    real_directory(&path)?;
+    let index=index_at(&path)?;
+    let terrain=path.join("terrain");
+    let (manifest,_)=manifest_at(&terrain)?;
+    if index.revision!=revision || manifest.revision!=index.revision ||
+       manifest.max_level!=index.max_level || manifest.datum!=index.datum {
+        return Err("Planetary revision changed; reopen the world.".into());
+    }
+    Ok((terrain,index,manifest))
+}
+
+fn read_i32(raw:&[u8],index:usize)->i32{
+    i32::from_le_bytes(raw[index*4..index*4+4].try_into().unwrap())
+}
+
+fn stitch_face(raw:&[u8],level:u32)->Result<Vec<i32>,String>{
+    if level>3{return Err("Global preview capped at L3.".into());}
+    let n=1usize<<level;let side=32*n+1;
+    if raw.len()!=TILE_BYTES*n*n{return Err("Incorrect face pack length.".into());}
+    let mut samples=vec![0;side*side];let mut written=vec![false;side*side];
+    for y in 0..n{for x in 0..n{
+        let tile=(y*n+x)*33*33;
+        for j in 0..33{for i in 0..33{
+            let target=(32*y+j)*side+32*x+i;
+            let value=read_i32(raw,tile+j*33+i);
+            if written[target]&&samples[target]!=value{return Err("Adjacent terrain samples disagree.".into());}
+            samples[target]=value;written[target]=true;
+        }}
+    }}
+    Ok(samples)
+}
+
+fn globe_detail(dir:&Path,m:&Manifest,level:u32)->Result<GlobeDetail,String>{
+    if level>3||level>m.max_level{return Err("Requested global preview level unavailable.".into());}
+    let mut faces=Vec::new();
+    for p in m.packs.iter().filter(|p|p.level==level){
+        faces.push(FacePreview{face:p.face.clone(),samples:stitch_face(&pack_bytes(dir,p)?,level)?});
+    }
+    Ok(GlobeDetail{revision:m.revision.clone(),level,side:(32usize<<level)+1,faces})
+}
+
+fn interpolate_tile(raw:&[u8],u:f64,v:f64)->Result<f64,String>{
+    if raw.len()!=TILE_BYTES||!u.is_finite()||!v.is_finite()||!(0.0..=1.0).contains(&u)||!(0.0..=1.0).contains(&v){
+        return Err("Invalid terrain interpolation request.".into());
+    }
+    let gx=u*32.0;let gy=v*32.0;
+    let i=(gx.floor() as usize).min(31);let j=(gy.floor() as usize).min(31);
+    let s=gx-i as f64;let t=gy-j as f64;
+    let samples=[read_i32(raw,j*33+i),read_i32(raw,j*33+i+1),read_i32(raw,(j+1)*33+i),read_i32(raw,(j+1)*33+i+1)];
+    if samples.contains(&NODATA){return Err("Zone contains unavailable elevations.".into());}
+    let [a,b,c,d]=samples.map(|h|h as f64/10.0);
+    // The fixed b-c diagonal matches SpaceNova's server/client sampler.
+    Ok(if s+t<=1.0{a+s*(b-a)+t*(c-a)}else{d+(1.0-s)*(c-d)+(1.0-t)*(b-d)})
+}
+
+fn zone_detail(dir:&Path,index:&PlanetIndex,m:&Manifest,face:&str,x:usize,y:usize)->Result<ZoneDetail,String>{
+    let level=index.zone_level;let n=1usize<<level;
+    if !FACES.contains(&face)||x>=n||y>=n{return Err("Invalid zone address.".into());}
+    let source_level=level.min(m.max_level);let divisor=1usize<<(level-source_level);
+    let source_x=x/divisor;let source_y=y/divisor;let source_n=1usize<<source_level;
+    let p=m.packs.iter().find(|p|p.level==source_level&&p.face==face).ok_or("Source tile unavailable.")?;
+    let pack=pack_bytes(dir,p)?;
+    let offset=(source_y*source_n+source_x)*TILE_BYTES;
+    let raw=&pack[offset..offset+TILE_BYTES];
+    let mut heights_m=Vec::with_capacity(33*33);
+    for j in 0..33{for i in 0..33{
+        if divisor==1{
+            let h=read_i32(raw,j*33+i);
+            if h==NODATA{return Err("Zone contains unavailable elevations.".into());}
+            heights_m.push(h as f64/10.0);
+        }else{
+            let u=((x%divisor) as f64+i as f64/32.0)/divisor as f64;
+            let v=((y%divisor) as f64+j as f64/32.0)/divisor as f64;
+            heights_m.push(interpolate_tile(raw,u,v)?);
+        }
+    }}
+    Ok(ZoneDetail{revision:m.revision.clone(),face:face.into(),level,x,y,source_level,source_x,source_y,heights_m})
+}
+
+#[tauri::command]
+pub async fn planetary_globe(app:AppHandle,project:String,revision:String,level:u32)->Result<GlobeDetail,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let (dir,_,m)=open_project(app,&project,&revision)?;
+        globe_detail(&dir,&m,level)
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn planetary_zone(app:AppHandle,project:String,revision:String,face:String,x:usize,y:usize)->Result<ZoneDetail,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let (dir,index,m)=open_project(app,&project,&revision)?;
+        zone_detail(&dir,&index,&m,&face,x,y)
+    }).await.map_err(|e|e.to_string())?
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -218,6 +330,45 @@ mod tests{
         let dest=root.join("outputs/unreal/Earth");assert!(recognized(&dest));
         assert_eq!(fs::read(source.join("L00_px.bin")).unwrap(),fs::read(dest.join("terrain/L00_px.bin")).unwrap());
         assert!(import(&root,&source,5).is_err());
+    }
+    #[test]
+    fn planetary_stitch_and_zone_sampling(){
+        let mut raw=Vec::new();
+        // L1 fixture: global face samples are a deterministic coordinate ramp.
+        for y in 0..2{for x in 0..2{for j in 0..33{for i in 0..33{
+            let h:i32=(32*x+i)+100*(32*y+j);
+            raw.extend_from_slice(&h.to_le_bytes());
+        }}}}
+        let stitched=stitch_face(&raw,1).unwrap();
+        assert_eq!(stitched.len(),65*65);
+        assert_eq!(stitched[64*65+64],6464);
+        assert_eq!(stitched[32*65+32],3232);
+        let corrupt=(33*33)*4;
+        raw[corrupt..corrupt+4].copy_from_slice(&99999i32.to_le_bytes());
+        assert!(stitch_face(&raw,1).is_err());
+        let mut tile=vec![0;TILE_BYTES];
+        for (k,h) in [(0,0i32),(1,100),(33,200),(34,400)]{
+            tile[k*4..k*4+4].copy_from_slice(&h.to_le_bytes());
+        }
+        assert_eq!(interpolate_tile(&tile,0.25/32.0,0.25/32.0).unwrap(),7.5);
+        assert_eq!(interpolate_tile(&tile,0.75/32.0,0.75/32.0).unwrap(),27.5);
+        tile[0..4].copy_from_slice(&NODATA.to_le_bytes());
+        assert!(interpolate_tile(&tile,0.0,0.0).is_err());
+    }
+    #[test]
+    fn planetary_zone_virtual_parent(){
+        let t=tempfile::tempdir().unwrap();let root=t.path().canonicalize().unwrap();
+        let source=root.join("source");fs::create_dir(&source).unwrap();fixture(&source);
+        let index=import(&root,&source,5).unwrap();
+        let dir=root.join("outputs/unreal/Earth/terrain");
+        let (m,_)=manifest_at(&dir).unwrap();
+        let zone=zone_detail(&dir,&index,&m,"pz",14,21).unwrap();
+        assert_eq!(zone.source_level,0);assert_eq!(zone.source_x,0);assert_eq!(zone.source_y,0);
+        assert_eq!(zone.heights_m,vec![0.0;1089]);
+        assert!(zone_detail(&dir,&index,&m,"pz",32,0).is_err());
+        assert!(zone_detail(&dir,&index,&m,"invalid",0,0).is_err());
+        assert_eq!(globe_detail(&dir,&m,0).unwrap().faces.len(),6);
+        assert!(globe_detail(&dir,&m,1).is_err());
     }
     #[test]
     fn planetary_import_rejects_corrupt_pack_without_publishing(){
