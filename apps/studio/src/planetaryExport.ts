@@ -5,7 +5,7 @@ import {GLTFExporter} from "three/addons/exporters/GLTFExporter.js";
 import {OBJExporter} from "three/addons/exporters/OBJExporter.js";
 import {STLExporter} from "three/addons/exporters/STLExporter.js";
 
-export type SceneFormat="glb"|"gltf"|"obj"|"stl";
+export type SceneFormat="glb"|"gltf"|"obj"|"stl"|"eqg";
 export type SceneScope="complete"|"visible"|"terrain";
 export const MAX_EXPORT_BYTES=128*1024*1024;
 const MAX_TRIANGLES=2_000_000,MAX_INSTANCES=25_000;
@@ -18,7 +18,9 @@ export type ExportMetadata={
 };
 export function exportFilename(stem:string,scope:SceneScope,format:SceneFormat){
   const clean=stem.toLowerCase().replace(/[^a-z0-9_-]+/g,"_").replace(/^_+|_+$/g,"").slice(0,96)||"world";
-  return clean+(scope==="terrain"?"_terrain":scope==="visible"?"_visible":"")+"."+format;
+  const suffix=scope==="terrain"?"_terrain":scope==="visible"?"_visible":"";
+  const stemSafe=format==="eqg"?(/^[a-z]/.test(clean)?clean:"zone_"+clean).slice(0,32-suffix.length):clean;
+  return stemSafe+suffix+"."+format;
 }
 export function buildExportScene(roots:readonly THREE.Object3D[],scale:number,metadata:ExportMetadata,geometryOnly:boolean){
   const group=new THREE.Group();group.name="AI3D world export";group.userData={...metadata,publication:"not_published",preview_only:true};
@@ -78,7 +80,7 @@ export function buildExportScene(roots:readonly THREE.Object3D[],scale:number,me
   }catch(e){dispose();throw e;}
 }
 
-export async function serializeScene(roots:readonly THREE.Object3D[],scale:number,metadata:ExportMetadata,format:SceneFormat){
+export async function serializeScene(roots:readonly THREE.Object3D[],scale:number,metadata:ExportMetadata,format:Exclude<SceneFormat,"eqg">){
   const geometryOnly=format==="obj"||format==="stl";
   const snapshot=buildExportScene(roots,scale,metadata,geometryOnly);
   try{
