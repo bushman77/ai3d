@@ -10,6 +10,7 @@ import {buildRegional,type RegionalEnvironment} from "./regionalEnvironment";
 import {planetaryEditorMarkup,bindPlanetaryMenus} from "./planetaryMenus";
 import "./planetaryMenus.css";
 import {serializeScene,encodeExport,exportFilename,type SceneFormat,type SceneScope,type ExportMetadata} from "./planetaryExport";
+import {buildEqgPacket} from "./planetaryEqg";
 type FaceData={face:Face;samples:number[]};
 type Preview={index:Index;faces:FaceData[]};
 type GlobeDetail={revision:string;level:number;side:number;faces:FaceData[]};
@@ -373,7 +374,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         context.textContent="Continental Gateway · "+(next==="settlement"?"Settlement":"Regional terrain");
         info.textContent="Continental Gateway · 16 × 16 km terrain · 6 buildings + infrastructure · "+regional.treeCount.toLocaleString()+" tree impostor placements · "+regional.triangleCount.toLocaleString()+" terrain triangles · source datum "+regional.datum.toFixed(2)+" m EGM2008.";
         showWarnings(regional.warnings);
-        say("Regional reconstruction · metres · "+(next==="settlement"?"settlement focus":"regional overview")+" · read-only source preview; no EQG export yet.");
+        say("Regional reconstruction · metres · "+(next==="settlement"?"settlement focus":"regional overview")+" · read-only source preview; Export → EQG available.");
       }
       async function changePerspective(next:string){
         if(isGlobe()||!local||exportBusy)return;
@@ -385,7 +386,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
           local.visible=true;layerAvailability(false);showWarnings();
           context.textContent="Geographic zone · "+(chosenSite()?.name||zoneKey(selection()!,index.zone_level));
           fitZone();info.textContent=localInfo;syncExport();
-          say("Local zone mesh · EGM2008 elevations treated as radial offsets · display only, no EQG export yet.");return;
+          say("Local zone mesh · EGM2008 elevations treated as radial offsets · static terrain preview; Export → EQG available.");return;
         }
         if(next!=="region"&&next!=="settlement")return;
         if(regional){showRegional(next);return;}
@@ -415,10 +416,10 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         const previouslyTerrainOnly=exportScope.options[0].disabled;
         exportScope.options[0].disabled=exportScope.options[1].disabled=!detailed;
         if(!detailed)exportScope.value="terrain";else if(previouslyTerrainOnly)exportScope.value="complete";
-        exportSave.disabled=!available||exportBusy||exportFormat.value==="eqg";
+        exportSave.disabled=!available||exportBusy;
         exportSave.textContent=exportBusy?"Exporting…":"Export as "+exportFormat.value.toUpperCase()+"…";
         exportHelp.textContent=!available?"Open a zone and finish loading its geometry first.":(detailed?"16 × 16 km reconstructed region; camera zoom does not crop the export.":"Geographic tile terrain only; converted from kilometres to metres.")+
-          ((exportFormat.value==="obj"||exportFormat.value==="stl")?" Geometry only; textures, materials and metadata are omitted.":" Embedded textures, materials and scene metadata; static geometry only.");
+          (exportFormat.value==="eqg"?" Native EQG: diffuse PNGs, static Z-up metre geometry, no gameplay collision validation.":(exportFormat.value==="obj"||exportFormat.value==="stl")?" Geometry only; textures, materials and metadata are omitted.":" Embedded textures, materials and scene metadata; static geometry only.");
         back.disabled=exportBusy;
         if(mode==="zone")perspective.disabled=exportBusy||regionalLoading;
       }
@@ -426,7 +427,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
       exportSave.onclick=async()=>{
         const a=selection();if(!a||!local||mode!=="zone"||regionalLoading||exportBusy)return;
         const format=exportFormat.value as SceneFormat;
-        if(!["glb","gltf","obj","stl"].includes(format))return;
+        if(!["glb","gltf","obj","stl","eqg"].includes(format))return;
         const detail=perspectiveMode!=="zone"?regional:null;
         const scope:SceneScope=detail?exportScope.value as SceneScope:"terrain";
         if(!["complete","visible","terrain"].includes(scope))return;
@@ -452,12 +453,12 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         const filename=exportFilename(detail?"continental_gateway":key,scope,format);
         exportBusy=true;syncExport();menus.close();say("Preparing "+format.toUpperCase()+" static scene export…");
         try{
-          const result=await serializeScene(roots,detail?1:1000,metadata,format);
+          const result=format==="eqg"?await buildEqgPacket(roots,detail?1:1000):await serializeScene(roots,detail?1:1000,metadata,format);
           if(disposed)return;
-          say("Choose where to save "+filename+"…");
+          say("Choose where to save "+filename+"…"+(format==="eqg"?" Native compilation and archive checks follow.":""));
           const saved=await invoke<{path:string;bytes:number}|null>("planetary_save_export",{project:project.path,revision:index.revision,format,filename,payload:encodeExport(result.bytes)});
           if(disposed)return;
-          say(saved?"Exported "+saved.path+" · "+(saved.bytes/1048576).toFixed(2)+" MiB · "+result.triangles.toLocaleString()+" triangles · not published.":"Export cancelled; no file written.");
+          say(saved?"Exported "+saved.path+" · "+(saved.bytes/1048576).toFixed(2)+" MiB · "+result.triangles.toLocaleString()+" triangles"+(format==="eqg"?" · PFS round-trip verified":"")+" · not published.":"Export cancelled; no file written.");
         }catch(e){if(!disposed)say("Export failed: "+String(e),true);}
         finally{exportBusy=false;if(!disposed)syncExport();}
       };
@@ -485,7 +486,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
             min.toFixed(1)+" to "+max.toFixed(1)+" m · 1,089 vertices · 2,048 triangles · source L"+next.source_level+
             " · "+(next.source_level<next.level?"interpolated, no added source detail · ":"")+"1:1 scale, spherical tangent frame.";
           info.textContent=localInfo;
-          say("Local zone mesh · EGM2008 elevations treated as radial offsets · display only, no EQG export yet.");
+          say("Local zone mesh · EGM2008 elevations treated as radial offsets · static terrain preview; Export → EQG available.");
           if(isContent(a))void changePerspective("settlement");
         }catch(e){if(!disposed&&request===zoneRequest){if(!isGlobe()){if(local){scene.remove(local);local.geometry.dispose();local=null;}controls.enablePan=false;controls.target.set(0,0,0);camera.position.copy(savedCamera);camera.near=.001;camera.far=100;controls.minDistance=1.08;controls.maxDistance=10;camera.updateProjectionMatrix();controls.update();setMode("globe");update();}say(String(e),true);}}
         finally{if(!disposed&&request===zoneRequest){zoneLoading=false;open.disabled=!isGlobe()||!allowed(selection());}}
