@@ -39,7 +39,7 @@ export function buildExportScene(roots:readonly THREE.Object3D[],scale:number,me
   function visit(o:THREE.Object3D,root=false){
     if(!root&&!o.visible)return;
     if(o instanceof THREE.Mesh){
-      if(o instanceof THREE.SkinnedMesh||Object.values(o.geometry.morphAttributes).some(a=>a.length))
+      if(o instanceof THREE.SkinnedMesh||Object.values(o.geometry.morphAttributes).some(a=>!!a?.length))
         throw Error("Skinned or morph-target meshes require a separate animated export.");
       const count=o.geometry.index?.count??o.geometry.getAttribute("position")?.count??0;
       if(!count||count%3!==0)throw Error("Expected triangular mesh geometry.");
@@ -69,7 +69,7 @@ export function buildExportScene(roots:readonly THREE.Object3D[],scale:number,me
     }
     for(const child of o.children)visit(child);
   }
-  const dispose=()=>{for(const m of materials.values())m.dispose();neutral.dispose();group.clear();};
+  const dispose=()=>{for(const child of group.children)if(child instanceof THREE.InstancedMesh)child.dispose();for(const m of materials.values())m.dispose();neutral.dispose();group.clear();};
   try{
     for(const root of roots){root.updateWorldMatrix(true,true);visit(root,true);}
     if(!meshes||!triangles)throw Error("No mesh geometry selected for export.");
