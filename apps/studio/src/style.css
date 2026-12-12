@@ -315,3 +315,6 @@ main.editor-main{padding:0;display:flex;flex-direction:column;overflow:hidden}
 .asset-inspector-viewport canvas{display:block;width:100%;height:100%}
 .asset-inspector aside{min-width:0;overflow-wrap:anywhere}
 @media(max-width:850px){.asset-inspector{grid-template-columns:1fr}.asset-card-grid{grid-template-columns:repeat(auto-fill,minmax(145px,1fr))}}
+
+/* Planetary import / compact zone selection. */
+.planet-controls{flex:none;margin:0;padding:8px 12px;border-radius:0}.planet-controls[hidden]{display:none}.planet-controls .actions{margin:0;gap:12px}.planet-controls input{width:90px}.planet-controls select,#planet-zone-level{background:#151b24;color:inherit;border:1px solid #475469;border-radius:5px;padding:7px}.planet-controls p{margin:5px 0;font-size:12px;overflow-wrap:anywhere}.planet-zone{color:#e4c882}
