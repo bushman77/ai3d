@@ -14,6 +14,7 @@ mod compute;
 mod project_view;
 mod character_jobs;
 mod inference_queue;
+mod planetary;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct EngineBudget { ram_gib:f64, swap_gib:f64 }
@@ -323,6 +324,7 @@ fn add_project(projects: &mut Vec<Project>, path: &Path, kind: &'static str, det
     });
 }
 fn world_index(path: &Path) -> bool {
+    if planetary::recognized(path) { return true; }
     let index = path.join("index.json");
     // Parse bounded metadata only; never load geometry on the home page.
     if !fs::metadata(&index).map(|m| m.len() <= 32 * 1024 * 1024).unwrap_or(false) { return false; }
@@ -356,7 +358,8 @@ fn discover(root: &Path) -> (Vec<Project>, Vec<String>) {
         }
     }
     for path in folders(&out.join("unreal"), &mut warnings) {
-        if world_index(&path) { add_project(&mut projects, &path, "Worlds", "World page library", "index.json"); }
+        if planetary::recognized(&path) { add_project(&mut projects, &path, "Worlds", "Planetary terrain", "index.json"); }
+        else if world_index(&path) { add_project(&mut projects, &path, "Worlds", "World page library", "index.json"); }
     }
     for path in folders(&out.join("eqemu"), &mut warnings) {
         let file = format!("{}.eqg", path.file_name().unwrap_or_default().to_string_lossy());
@@ -497,7 +500,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app|{inference_queue::start(app.handle().clone());Ok(())})
-        .invoke_handler(tauri::generate_handler![load_settings, save_settings, save_character_design, load_character_design, character_jobs::start_character_job, inference_queue::inference_queue_snapshot, inference_queue::inference_queue_action, character_jobs::cancel_character_job, character_jobs::character_library_action, character_jobs::character_jobs_snapshot, scan_workspace, asset_library::list_asset_kits, asset_library::import_asset_zip, asset_library::read_kit_preview_file, model_hub, browse_model_weight, browse_model_cache, hardware::hardware_snapshot, hardware::hardware_cached, dependencies::dependencies_cached, dependencies::dependencies_snapshot, dependencies::configure_dependency, dependencies::install_python_package, dependencies::managed_install_plan, dependencies::install_managed_runtime, dependencies::runtime_releases, workspace::initialize_workspace, dependencies::browse_dependency, dependencies::browse_install_location, dependencies::save_install_location, inference::inference_snapshot, inference::inference_preference, inference::save_inference_preference, inference::model_capabilities_cached, inference::detect_model_capability, inference::test_provider_model, compute::compute_snapshot, project_view::archive_world_project, project_view::list_archived_worlds, project_view::archived_world_action, project_view::project_thumbnail, project_view::choose_project_preview, project_view::open_world_viewer, project_view::stop_world_viewer, project_view::project_assets, project_view::read_project_asset, project_view::project_geometry])
+        .invoke_handler(tauri::generate_handler![load_settings, save_settings, save_character_design, load_character_design, character_jobs::start_character_job, inference_queue::inference_queue_snapshot, inference_queue::inference_queue_action, character_jobs::cancel_character_job, character_jobs::character_library_action, character_jobs::character_jobs_snapshot, scan_workspace, asset_library::list_asset_kits, asset_library::import_asset_zip, asset_library::read_kit_preview_file, model_hub, browse_model_weight, browse_model_cache, hardware::hardware_snapshot, hardware::hardware_cached, dependencies::dependencies_cached, dependencies::dependencies_snapshot, dependencies::configure_dependency, dependencies::install_python_package, dependencies::managed_install_plan, dependencies::install_managed_runtime, dependencies::runtime_releases, workspace::initialize_workspace, dependencies::browse_dependency, dependencies::browse_install_location, dependencies::save_install_location, inference::inference_snapshot, inference::inference_preference, inference::save_inference_preference, inference::model_capabilities_cached, inference::detect_model_capability, inference::test_provider_model, compute::compute_snapshot, planetary::import_planetary_world, planetary::planetary_preview, project_view::archive_world_project, project_view::list_archived_worlds, project_view::archived_world_action, project_view::project_thumbnail, project_view::choose_project_preview, project_view::open_world_viewer, project_view::stop_world_viewer, project_view::project_assets, project_view::read_project_asset, project_view::project_geometry])
         .build(tauri::generate_context!())
         .expect("Unable to start AI3D Studio")
         .run(|_,event|{if matches!(event,tauri::RunEvent::Exit){inference_queue::stop_on_exit();project_view::stop_on_exit();character_jobs::stop_on_exit();}});
