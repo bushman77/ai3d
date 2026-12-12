@@ -51,7 +51,7 @@ export async function buildEqgPacket(roots:readonly THREE.Object3D[],scale:numbe
   function add(mesh:THREE.Mesh,matrix:THREE.Matrix4,permeable:boolean){
     const g=mesh.geometry,pos=g.getAttribute("position"),total=g.index?.count??pos?.count??0;
     if(!pos||!g.getAttribute("normal")||total%3!==0||!total)throw Error("EQG requires triangle positions and normals.");
-    if(mesh instanceof THREE.SkinnedMesh||Object.values(g.morphAttributes).some(a=>!!a?.length))throw Error("Animated meshes require baking before EQG.");
+    if(mesh instanceof THREE.SkinnedMesh||Object.values(g.morphAttributes).some(a=>Array.isArray(a)&&a.length>0))throw Error("Animated meshes require baking before EQG.");
     const mats=Array.isArray(mesh.material)?mesh.material:[mesh.material];
     const groups=Array.isArray(mesh.material)?g.groups:[{start:0,count:total,materialIndex:0}];
     if(!groups.length)throw Error("Mesh has no material groups.");
@@ -109,7 +109,7 @@ export async function buildEqgPacket(roots:readonly THREE.Object3D[],scale:numbe
         const i=local[j];
         p.fromBufferAttribute(pos,i).applyMatrix4(matrix).multiplyScalar(scale);
         normal.fromBufferAttribute(norm,i).applyNormalMatrix(nmat);if(reverse)normal.negate();
-        if(tex)uv.fromBufferAttribute(tex,i);else uv.set(0,0);
+        if(tex)uv.set(tex.getX(i),tex.getY(i));else uv.set(0,0);
         if(map)uv.applyMatrix3(map.matrix);
         // EQG UVs are paired with original PNG scanlines. Keep repeated UV
         // coordinates unwrapped and account for Three's texture orientation.
