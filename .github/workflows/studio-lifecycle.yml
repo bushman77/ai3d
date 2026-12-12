@@ -36,7 +36,7 @@ jobs:
         working-directory: apps/studio
         run: npm install --no-audit --no-fund && npm run build
       - name: Planetary geographic math regression
-        run: node --experimental-strip-types --test apps/studio/tests/planetaryMath.test.mjs apps/studio/tests/planetaryContent.test.mjs apps/studio/tests/regionalTerrain.test.mjs
+        run: node --experimental-strip-types --test apps/studio/tests/planetaryMath.test.mjs apps/studio/tests/planetaryContent.test.mjs apps/studio/tests/regionalTerrain.test.mjs apps/studio/tests/planetaryMenus.test.mjs
       - name: Native world lifecycle regression
         run: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml archive_world_preserves_other_projects_and_external_reports
 
