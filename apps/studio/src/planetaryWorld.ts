@@ -8,6 +8,7 @@ type Index={body_id:string;revision:string;datum:string;max_level:number;zone_le
 import {groupContentZones,zoneKey,zoneLabel,type ContentSite,type ContentZone} from "./planetaryContent";
 import {buildRegional,type RegionalEnvironment} from "./regionalEnvironment";
 import {planetaryEditorMarkup,bindPlanetaryMenus} from "./planetaryMenus";
+import "./planetaryMenus.css";
 type FaceData={face:Face;samples:number[]};
 type Preview={index:Index;faces:FaceData[]};
 type GlobeDetail={revision:string;level:number;side:number;faces:FaceData[]};
@@ -301,7 +302,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
           }else{
             contentStatus.textContent=contentZones.length+" content zone"+(contentZones.length===1?"":"s")+" · assets detected, not imported.";
           }
-        }catch(e){if(!disposed){rebuildMenu();contentStatus.textContent="Could not verify settlement package: "+String(e)+(sites.length?" · previous sites retained for this session.":"");}}
+        }catch(e){if(!disposed){rebuildMenu();contentStatus.textContent="Could not verify settlement package: "+String(e)+(sites.length?" · previous sites retained for this session.":"");say(contentStatus.textContent,true);}}
         finally{siteLoading=false;if(!disposed){locate.disabled=!isGlobe();if(isGlobe())update(false);}}
       }
       locate.onclick=()=>void detectSite(true);
