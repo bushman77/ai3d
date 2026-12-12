@@ -447,6 +447,31 @@ mod tests{
         assert!(globe_detail(&dir,&m,1).is_err());
     }
     #[test]
+    fn planetary_gateway_site_requires_manifest_and_model_headers(){
+        use serde_json::{json,Map,Value};
+        let t=tempfile::tempdir().unwrap();let dir=t.path();
+        let kinds=[("terminal","shuttle_terminal"),("freight","freight_depot"),("inspection","inspection_office"),("power","power_station"),("habitation","habitation_module"),("research","research_facility")];
+        // Minimal header fixtures: discovery checks container headers, not full scenes.
+        let mut glb=Vec::from(&b"glTF"[..]);
+        glb.extend_from_slice(&2u32.to_le_bytes());glb.extend_from_slice(&20u32.to_le_bytes());glb.extend_from_slice(&[0;8]);
+        let mut assets=Map::new();let mut buildings=vec![];
+        for (id,kind) in kinds{
+            let file=format!("{kind}.glb");
+            fs::write(dir.join(&file),&glb).unwrap();
+            assets.insert(kind.into(),json!({"file":file}));
+            buildings.push(json!({"id":id,"building":kind,"bounds_xy":[-5,-5,5,5],"position":[0,0,0],"yaw_deg":0}));
+        }
+        fs::write(dir.join("infrastructure.glb"),&glb).unwrap();
+        let doc=json!({"digest":"0123456789abcdef","infrastructure":"infrastructure.glb","buildings":buildings,"assets":Value::Object(assets)});
+        fs::write(dir.join("manifest.json"),serde_json::to_vec(&doc).unwrap()).unwrap();
+        let site=gateway_site(dir).unwrap();
+        assert_eq!(site.building_count,6);assert_eq!(site.latitude,45.0);assert_eq!(site.longitude,-110.0);
+        fs::remove_file(dir.join("research_facility.glb")).unwrap();
+        assert!(gateway_site(dir).is_err());
+        fs::write(dir.join("research_facility.glb"),b"not a glb").unwrap();
+        assert!(gateway_site(dir).is_err());
+    }
+    #[test]
     fn planetary_import_rejects_corrupt_pack_without_publishing(){
         let t=tempfile::tempdir().unwrap();let root=t.path().canonicalize().unwrap();
         let source=root.join("source");fs::create_dir(&source).unwrap();fixture(&source);
