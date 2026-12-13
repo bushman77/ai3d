@@ -49,7 +49,9 @@ async function update(repository:string,request:Request,render:()=>void){
   reset(repository);if(pending)return;
   const ticket=++epoch;pending=true;error="";feedback="";render();
   try{
+    console.info("[PM-TRACE] invoke",request);
     const next=await invoke<Snapshot>("project_manager_update",{repository,request});
+    console.info("[PM-TRACE] response",next);
     if(ticket!==epoch||scope!==repository)return;
     data=next;
     if(request.action==="assign"){
@@ -62,12 +64,13 @@ async function update(repository:string,request:Request,render:()=>void){
     if(request.action==="create"||request.action==="rename"||request.action==="select"){
       view=next.active?"project":"list";form=null;
     }
-  }catch(e){if(ticket===epoch)error=String(e);}
+  }catch(e){console.error("[PM-TRACE] update failed",e);if(ticket===epoch)error=String(e);}
   finally{if(ticket===epoch){pending=false;render();}}
 }
 export async function projectManagerClick(target:HTMLElement,repository:string,root:ParentNode,render:()=>void){
   const action=target.dataset.pmAction;if(!action)return;
-  reset(repository);if(pending)return;
+  console.info("[PM-TRACE] click",action,target.dataset.pmPath??"",{pending,view,active:data?.active});
+  reset(repository);if(pending){console.warn("[PM-TRACE] ignored click while pending",action);return;}
   error="";feedback="";
   const active=activeProject(repository);
   if(action==="new"){draft={id:"",name:"",parent:""};form="create";render();return;}
