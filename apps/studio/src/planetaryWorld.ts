@@ -88,6 +88,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
   const go=$<HTMLButtonElement>(".planet-go"),open=$<HTMLButtonElement>(".planet-open"),back=$<HTMLButtonElement>(".planet-back"),fit=$<HTMLButtonElement>(".planet-fit");
   const view=$<HTMLSelectElement>(".planet-view"),zoneMenu=$<HTMLSelectElement>(".planet-sites"),settlementMenu=$<HTMLSelectElement>(".planet-settlement"),wire=$<HTMLInputElement>(".planet-wire"),wireLabel=$<HTMLElement>(".planet-wire-label"),retry=$<HTMLButtonElement>(".planet-retry");
   const zone=$<HTMLElement>(".planet-zone"),info=$<HTMLElement>(".planet-info"),contentStatus=$<HTMLElement>(".planet-content");
+  const sourceImport=$<HTMLButtonElement>(".planet-source-import"),sourceStatus=$<HTMLElement>(".planet-source-status");
   const locate=$<HTMLButtonElement>(".planet-locate"),draftButton=$<HTMLButtonElement>(".planet-register-draft"),draftLabel=$<HTMLElement>(".planet-draft-status");
   const perspective=$<HTMLSelectElement>(".planet-perspective"),perspectiveLabel=$<HTMLElement>(".planet-perspective-label"),layers=$<HTMLElement>(".planet-layer-controls"),regionWarnings=$<HTMLElement>(".planet-region-warnings");
   const terrainToggle=$<HTMLInputElement>(".planet-layer-terrain"),buildingToggle=$<HTMLInputElement>(".planet-layer-buildings"),treeToggle=$<HTMLInputElement>(".planet-layer-trees"),focusSettlement=$<HTMLButtonElement>(".planet-focus-settlement");
@@ -116,6 +117,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
       const gridMat=new THREE.LineBasicMaterial({color:0x94b2c5,transparent:true,opacity:.42});
       const grid=new THREE.LineSegments(gridGeometry(gridLevel),gridMat);grid.visible=false;scene.add(grid);
       let sites:ContentSite[]=[],contentZones:ContentZone[]=[],siteLoading=false;
+      let sourceState:"unknown"|"legacy"|"managed"|"error"="unknown",sourceBusy=false;
       let draftState:DraftStatus|null=null,draftBusy=false,draftError="",draftRequest=0,draftSource="";
       const allTerrain=()=>view.value==="all";
       const siteMat=new THREE.LineBasicMaterial({color:0x56d7a0});
@@ -309,6 +311,33 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         }catch(e){if(!disposed){rebuildMenu();contentStatus.textContent="Could not verify settlement package: "+String(e)+(sites.length?" · previous sites retained for this session.":"");say(contentStatus.textContent,true);}}
         finally{siteLoading=false;if(!disposed){locate.disabled=!isGlobe();if(isGlobe())update(false);}}
       }
+      function syncSourceImport(){
+        sourceImport.disabled=sourceBusy||sourceState!=="legacy"||!isGlobe();
+        sourceImport.textContent=sourceState==="managed"?"Regional sources managed by AI3D":"Import regional sources into AI3D";
+      }
+      async function checkSources(importNow=false){
+        if(sourceBusy||importNow&&(!isGlobe()||sourceState!=="legacy"))return;
+        sourceBusy=true;syncSourceImport();
+        sourceStatus.textContent=importNow?"Copying and verifying regional sources…":"Checking regional sources…";
+        if(importNow)say("Importing regional source data into AI3D…");
+        try{
+          const result=await invoke<{state:"legacy"|"managed";files:number;bytes:number}>(importNow?"planetary_import_regional_sources":"planetary_regional_sources_status",{project:project.path,revision:index.revision});
+          if(disposed)return;
+          sourceState=result.state;
+          sourceStatus.textContent=result.state==="managed"?"AI3D-managed · "+result.files+" verified files · "+(result.bytes/1048576).toFixed(2)+" MiB":"Legacy preview · regional data still read from SunRacer.";
+          if(importNow){
+            say("Regional sources imported into AI3D. Open Continental Gateway to verify the independent scene.");
+            void detectSite(false);
+          }
+        }catch(e){
+          if(!disposed){
+            sourceState=importNow?"legacy":"error";
+            sourceStatus.textContent="Regional source error: "+String(e);
+            say(sourceStatus.textContent,true);
+          }
+        }finally{sourceBusy=false;if(!disposed)syncSourceImport();}
+      }
+      sourceImport.onclick=()=>void checkSources(true);
       locate.onclick=()=>void detectSite(true);
       go.onclick=()=>{
         if(mode!=="globe")return;
@@ -324,7 +353,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         menus.close();mode=next;
         const isZone=mode==="zone";
         globe.visible=!isZone;line.visible=!isZone&&allowed(selection());grid.visible=!isZone&&allTerrain();
-        refreshSiteVisibility();locate.disabled=isZone||siteLoading;syncMenus(selection());
+        refreshSiteVisibility();locate.disabled=isZone||siteLoading;syncMenus(selection());syncSourceImport();
         open.hidden=isZone;back.hidden=!isZone;fit.hidden=!isZone;wireLabel.hidden=!isZone;perspectiveLabel.hidden=!isZone;
         perspective.options[1].disabled=perspective.options[2].disabled=!isContent(selection());
         if(!isZone){layerAvailability(false);showWarnings();}
@@ -511,7 +540,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         const picked=address([hit.point.x,hit.point.y,hit.point.z],n);
         if(allowed(picked))setSelection(picked);
       });
-      panel.hidden=false;update();syncExport();globeStatus();void detectSite(false);
+      panel.hidden=false;update();syncExport();globeStatus();void detectSite(false);void checkSources();
       renderer.setAnimationLoop(()=>{
         controls.update();
         if(mode==="globe"){
