@@ -3,7 +3,7 @@ import * as THREE from "three";
 export type GeometryBudget={triangles:number;materials:number;textures:number;texture_mib:number;mode:"warn"|"strict"};
 export const defaultBudget:GeometryBudget={triangles:30000,materials:24,textures:16,texture_mib:128,mode:"warn"};
 export type AssemblyCost={triangles:number;meshes:number;materials:number;textures:number;texture_mib:number;unknown_textures:number};
-export type BudgetReport={budget:GeometryBudget;cost:AssemblyCost;violations:string[];unknown:string[]};
+export type BudgetReport={budget:GeometryBudget;cost:AssemblyCost;violations:string[];unknown:string[];exported_cost?:AssemblyCost};
 export function measureAssemblyCost(root:THREE.Object3D):AssemblyCost{
   let triangles=0,meshes=0;
   const materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>();

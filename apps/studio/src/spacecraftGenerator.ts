@@ -4,7 +4,7 @@ import {loadKitModel} from "./assetBrowser";
 import {defaultBudget,measureAssemblyCost,evaluateBudget,enforceBudget,type GeometryBudget,type BudgetReport} from "./assemblyBudget";
 import {inspectInterference,type MountIntent,type CollisionReport} from "./spatialCollision";
 import {analyzeOrientation,mountingCorrection,type OrientationAnalysis} from "./assetOrientation";
-import {findTopSurface,alignToSurface,type SurfacePlacementReport} from "./spatialAssembly";
+import {findTopSurface,alignToSurface,nearbyMountOffsets,footprintsConflict,type SurfacePlacementReport} from "./spatialAssembly";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {TransformControls} from "three/addons/controls/TransformControls.js";
@@ -97,14 +97,17 @@ export function bakeStaticSkins(source:THREE.Object3D):number{
   source.updateMatrixWorld(true);
   return skins.length;
 }
-async function assembleShip(d:ShipSpec,repository:string){
+type Packing={movable:Set<ShipComponent>;adjustments:string[]};
+export type ProposalPreflight={components:ShipComponent[];adjustments:string[];budget:BudgetReport;collision:CollisionReport};
+async function assembleShip(d:ShipSpec,repository:string,packing?:Packing){
   const root=buildShip(d),L=d.length_m,W=d.width_m,H=Math.min(L,W)*(d.tuning??defaultTuning).hull_height;
   const sources=new Map<string,THREE.Object3D>();
   const orientations=new Map<string,OrientationAnalysis>();
   const mountsForDiagnostics:MountIntent[]=[];
   const reports:(SurfacePlacementReport&{component:string;anchor:string;orientation_mode:string;candidate_mounting_up:[number,number,number]|null})[]=[];
   // Resolve replacement hosts first, independent of the order of the saved instructions.
-  const parts=uniqueComponents(d.components??[]).sort((a,b)=>Number(Boolean(a.placement))-Number(Boolean(b.placement)));
+  const rank=(p:ShipComponent)=>p.placement?(packing?.movable.has(p)?2:1):0;
+  const parts=uniqueComponents(d.components??[]).sort((a,b)=>rank(a)-rank(b));
   const hostByName=(name:string)=>root.children.find(o=>o.name===name);
   try{for(const part of parts){
     const key=JSON.stringify([part.kit_id,part.path]);
@@ -124,30 +127,47 @@ async function assembleShip(d:ShipSpec,repository:string){
       const analysis=orientations.get(key)!;
       const {correction,mode}=mountingCorrection(analysis,t.rotation_deg);
       const rotation=new THREE.Quaternion().setFromEuler(new THREE.Euler(...t.rotation_deg.map(v=>THREE.MathUtils.degToRad(v)) as [number,number,number])).multiply(correction);
-      // Clone a pristine wrapper before placement so later instances cannot inherit its transform.
+      // Prepare linked replicas as a group. Only preflight may change offsets;
+      // ordinary generation and interactive edits honor the stored transform.
       const template=wrapper.clone(true);
-      let n=0;
-      const mount=(hostName:string,x:number,z:number,mirrored:boolean)=>{
-        const instance=n++===0?wrapper:template.clone(true);
-        instance.name="detail_"+part.slot+"_"+root.children.length+"_"+n;
-        instance.scale.set(scale,scale,mirrored?-scale:scale);
-        const host=hostByName(hostName);
-        if(!host)throw Error("Missing attachment host "+hostName);
-        const q=mirrored?new THREE.Quaternion(-rotation.x,-rotation.y,rotation.z,rotation.w):rotation;
+      const occupied=mountsForDiagnostics.map(m=>new THREE.Box3().setFromObject(m.object));
+      const gap=Math.min(L,W)*.004;
+      const movable=packing?.movable.has(part)??false;
+      const offsets=movable?nearbyMountOffsets(t.offset[0],t.offset[2]):[[t.offset[0],t.offset[2]] as [number,number]];
+      let accepted:{instance:THREE.Object3D;hostName:string;report:SurfacePlacementReport;box:THREE.Box3}[]|null=null;
+      let selectedOffset:[number,number]=[t.offset[0],t.offset[2]],lastError="";
+      for(const [dx,dz] of offsets){
+        const group:{instance:THREE.Object3D;hostName:string;report:SurfacePlacementReport;box:THREE.Box3}[]=[];
         try{
-          const hit=findTopSurface(host,x,z);
-          const report=alignToSurface(instance,hit,q,t.offset[1]*H);
-          reports.push({...report,component:part.path,anchor:t.anchor,orientation_mode:mode,candidate_mounting_up:analysis.mounting_up});
-          instance.userData.editorMount={index:(d.components??[]).indexOf(part),primary:n===1,normal:report.normal};
-          root.add(instance);
-          mountsForDiagnostics.push({object:instance,host:hostName,clearance:report.clearance,source:part.path});
-        }catch(e){throw Error("Cannot attach "+part.path+" to "+hostName+": "+String(e));}
-      };
-      for(const anchor of mounts){
-        const x=anchor.x+t.offset[0]*L,z=anchor.z+t.offset[2]*W;
-        mount(anchor.host,x,z,false);
-        if(t.mirror&&Math.abs(z)>1e-5)mount(anchor.host==="wing_starboard"?"wing_port":anchor.host,x,-z,true);
+          const mount=(hostName:string,x:number,z:number,mirrored:boolean)=>{
+            const instance=group.length===0?wrapper:template.clone(true);
+            instance.scale.set(scale,scale,mirrored?-scale:scale);
+            const host=hostByName(hostName);if(!host)throw Error("Missing attachment host "+hostName);
+            const q=mirrored?new THREE.Quaternion(-rotation.x,-rotation.y,rotation.z,rotation.w):rotation;
+            const report=alignToSurface(instance,findTopSurface(host,x,z),q,t.offset[1]*H);
+            const box=new THREE.Box3().setFromObject(instance);
+            if(movable&&[...occupied,...group.map(v=>v.box)].some(b=>footprintsConflict(box,b,gap)))throw Error("Mount footprint occupied");
+            group.push({instance,hostName,report,box});
+          };
+          for(const anchor of mounts){
+            const x=anchor.x+dx*L,z=anchor.z+dz*W;
+            mount(anchor.host,x,z,false);
+            if(t.mirror&&Math.abs(z)>1e-5)mount(anchor.host==="wing_starboard"?"wing_port":anchor.host,x,-z,true);
+          }
+          accepted=group;selectedOffset=[dx,dz];break;
+        }catch(e){lastError=String(e);}
       }
+      if(!accepted)throw Error("Cannot "+(movable?"find a free mounting footprint for ":"attach ")+part.path+" on "+t.anchor+": "+lastError+". Reduce attachment size, remove a competing part or choose a different host.");
+      if(movable&&(selectedOffset[0]!==t.offset[0]||selectedOffset[1]!==t.offset[2])){
+        packing!.adjustments.push(part.path.split("/").pop()+" · "+t.anchor+": X/Z offset "+t.offset[0]+", "+t.offset[2]+" → "+selectedOffset.join(", "));
+        t.offset=[selectedOffset[0],t.offset[1],selectedOffset[1]];
+      }
+      accepted.forEach(({instance,hostName,report},index)=>{
+        instance.name="detail_"+part.slot+"_"+(d.components??[]).indexOf(part)+"_"+(index+1);
+        reports.push({...report,component:part.path,anchor:t.anchor,orientation_mode:mode,candidate_mounting_up:analysis.mounting_up});
+        instance.userData.editorMount={index:(d.components??[]).indexOf(part),primary:index===0,normal:report.normal};
+        root.add(instance);mountsForDiagnostics.push({object:instance,host:hostName,clearance:report.clearance,source:part.path});
+      });
     }else if(part.slot==="engines"){
       for(let j=0;j<d.engines;j++){const instance=j===0?wrapper:wrapper.clone(true);instance.name="imported_engine_"+j;instance.position.set(-.35*L,0,d.engines===1?0:(j/(d.engines-1)-.5)*W*.58);root.add(instance);for(const name of ["engine_","nozzle_","exhaust_"]){const old=root.getObjectByName(name+j);if(old){old.removeFromParent();disposeShip(old);}}}
     }else if(part.slot==="cockpit"){wrapper.name="imported_cockpit";wrapper.position.set(.18*L,H*.48,0);const old=root.getObjectByName("cockpit_canopy");if(old){old.removeFromParent();/* materials are unique to the canopy */disposeShip(old);}}
@@ -158,11 +178,21 @@ async function assembleShip(d:ShipSpec,repository:string){
   for(const child of root.children){if(child.name.startsWith("imported_"))mountsForDiagnostics.push({object:child,host:"",clearance:0,source:child.name});}
   const structures=root.children.filter(o=>!detailObjects.has(o)&&(o instanceof THREE.Mesh||o instanceof THREE.Group));
   const budgetReport=evaluateBudget(measureAssemblyCost(root),d.budget??defaultBudget);
-  enforceBudget(budgetReport);
+  if(!packing)enforceBudget(budgetReport);
   root.userData.performanceBudget=budgetReport;
   root.userData.surfaceAttachments=reports;
   root.userData.collisionDiagnostics=inspectInterference(structures,mountsForDiagnostics,Math.max(1e-6,Math.min(L,W)*1e-6));
   return root;}catch(e){disposeShip(root);throw e;}
+}
+// Preflight runs on cloned instructions and never stores a model or design.
+export async function preflightShipProposal(d:ShipSpec,repository:string,existing:ShipComponent[],all=false):Promise<ProposalPreflight>{
+  const components=uniqueComponents(d.components??[]).map(p=>({...p,placement:p.placement?{...p.placement,offset:[...p.placement.offset] as [number,number,number],rotation_deg:[...p.placement.rotation_deg] as [number,number,number]}:undefined}));
+  const signature=(p:ShipComponent)=>JSON.stringify([p.kit_id,p.path,p.slot,p.placement?[p.placement.anchor,p.placement.offset,p.placement.rotation_deg,p.placement.size_fraction,p.placement.mirror]:null]);
+  const fixed=new Set(existing.map(signature));
+  const packing:Packing={movable:new Set(components.filter(p=>p.placement&&(all||!fixed.has(signature(p))))),adjustments:[]};
+  const root=await assembleShip({...d,components},repository,packing);
+  try{return {components,adjustments:packing.adjustments,budget:root.userData.performanceBudget as BudgetReport,collision:root.userData.collisionDiagnostics as CollisionReport};}
+  finally{disposeShip(root);}
 }
 export function disposeShip(root:THREE.Object3D){const materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>(),geometries=new Set<THREE.BufferGeometry>();root.traverse(o=>{if(o instanceof THREE.Mesh){geometries.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material]){materials.add(m);for(const v of Object.values(m))if(v instanceof THREE.Texture)textures.add(v);}}});textures.forEach(t=>{t.dispose();const image=t.source.data;if(typeof ImageBitmap!=="undefined"&&image instanceof ImageBitmap)image.close();});geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());}
 export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:number,diagnostics:CollisionReport,budget:BudgetReport)=>void){
@@ -177,8 +207,10 @@ export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:n
         let loaded;
         try{loaded=await new GLTFLoader().parseAsync(data,"");}
         catch(e){throw Error("Generated GLB failed re-import validation: "+String(e));}
-        disposeShip(loaded.scene);
-        onPlaced?.((root.userData.surfaceAttachments as SurfacePlacementReport[]).length,root.userData.collisionDiagnostics as CollisionReport,root.userData.performanceBudget as BudgetReport);
+        let exportedCost;
+        try{exportedCost=measureAssemblyCost(loaded.scene);}finally{disposeShip(loaded.scene);}
+        const report:BudgetReport={...root.userData.performanceBudget,exported_cost:exportedCost};
+        onPlaced?.((root.userData.surfaceAttachments as SurfacePlacementReport[]).length,root.userData.collisionDiagnostics as CollisionReport,report);
         return new Uint8Array(data);
       }
       if(maxTextureSize===512)throw Error("Preview GLB is "+(data.byteLength/1048576).toFixed(2)+" MiB even with 512 px textures; limit is 16 MiB. Remove a component or simplify its mesh.");

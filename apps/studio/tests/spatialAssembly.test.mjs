@@ -7,7 +7,7 @@ import * as THREE from "three";
 // Transpile this pure TS module with the installed TypeScript, no browser needed.
 const source=await readFile(new URL("../src/spatialAssembly.ts",import.meta.url),"utf8");
 const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/from ["']three["']/g, "from "+JSON.stringify(import.meta.resolve("three")));
-const {findTopSurface,alignToSurface,minimumProjection}=await import("data:text/javascript;base64,"+Buffer.from(js).toString("base64"));
+const {findTopSurface,alignToSurface,minimumProjection,nearbyMountOffsets,footprintsConflict}=await import("data:text/javascript;base64,"+Buffer.from(js).toString("base64"));
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,`${a} != ${b}`);
 const box=(x,y,z)=>new THREE.Mesh(new THREE.BoxGeometry(x,y,z),new THREE.MeshBasicMaterial());
 test("raycast uses actual host height and places a rotated attachment flush",()=>{
@@ -141,4 +141,19 @@ test("rotation is converted into mount-local Euler angles",()=>{
   const q=alignment.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI/6));
   const p=applyPlacementGesture(placement,{...gesture,mode:"rotate",quaternion:q.toArray()},[12,2,10],normal.toArray());
   near(p.rotation_deg[1],30);
+});
+
+test("mount candidates are bounded, deterministic and nearest-first",()=>{
+  const offsets=nearbyMountOffsets(.03,-.07);
+  assert.deepEqual(offsets[0],[.03,-.07]);assert.ok(offsets.length<=50);
+  for(const [x,z] of offsets){assert.ok(Math.abs(x)<=.15&&Math.abs(z)<=.15);}
+  assert.deepEqual(offsets,nearbyMountOffsets(.03,-.07));
+});
+test("horizontal footprint rejects stacked and contained details",()=>{
+  const a=new THREE.Box3(new THREE.Vector3(-1,0,-1),new THREE.Vector3(1,1,1));
+  const stacked=new THREE.Box3(new THREE.Vector3(-.5,3,-.5),new THREE.Vector3(.5,4,.5));
+  const separate=new THREE.Box3(new THREE.Vector3(1.2,0,-1),new THREE.Vector3(2,1,1));
+  assert.equal(footprintsConflict(a,stacked,.01),true);
+  assert.equal(footprintsConflict(a,separate,.01),false);
+  assert.equal(footprintsConflict(a,separate,.25),true);
 });

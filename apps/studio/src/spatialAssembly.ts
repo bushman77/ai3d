@@ -56,3 +56,18 @@ export function alignToSurface(component:THREE.Object3D,hit:SurfaceHit,rotation:
   component.updateWorldMatrix(true,true);
   return {host:hit.host,point:hit.point.toArray(),normal:hit.normal.toArray(),clearance};
 }
+
+// A bounded deterministic search around the requested horizontal offset.
+// Clearance and rotation are not changed; the caller raycasts all replicas.
+export function nearbyMountOffsets(x:number,z:number):[number,number][]{
+  const out:[number,number][]=[[x,z]];
+  const grid=[-.15,-.10,-.05,0,.05,.10,.15];
+  for(const a of grid)for(const b of grid)if(Math.abs(a-x)>1e-7||Math.abs(b-z)>1e-7)out.push([a,b]);
+  return out.sort((a,b)=>(a[0]-x)**2+(a[1]-z)**2-(b[0]-x)**2-(b[1]-z)**2);
+}
+// Conservative horizontal occupancy: prevent stacked props, including
+// containment and coplanar overlap that triangle-crossing checks may miss.
+export function footprintsConflict(a:THREE.Box3,b:THREE.Box3,gap:number):boolean{
+  if(a.isEmpty()||b.isEmpty())return false;
+  return a.min.x<b.max.x+gap&&a.max.x>b.min.x-gap&&a.min.z<b.max.z+gap&&a.max.z>b.min.z-gap;
+}
