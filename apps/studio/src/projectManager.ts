@@ -152,7 +152,16 @@ export function renderProjectManager(repository:string,outputs:Output[]|null,ass
   const unassigned=outputs?.filter(o=>!assigned.has(o.path)&&!archived.has(o.path))??[];
   const archivedRows=[...archived].map(path=>outputs?.find(o=>o.path===path)??{path,name:path,kind:"Unavailable",detail:"Source not discovered"});
   const visible=archiveView?archivedRows:unassigned;
-  const visiblePaths=new Set(visible.map(o=>{
+  const visiblePaths=new Set(visible.map(o=>o.path));
+  for(const p of checked)if(!visiblePaths.has(p))checked.delete(p);
+  const bulk=(action:string,label:string)=>button(action,label+" ("+checked.size+")",'data-pm-bulk="'+esc(label)+'" '+(!checked.size?"disabled":""));
+  const byPath=new Map(outputs?.map(o=>[o.path,o])??[]);
+  const status=(feedback?'<p role="status" class="notice">'+esc(feedback)+'</p>':"")+(error?'<p role="alert" class="notice error">'+esc(error)+'</p>':"")+(pending?'<p role="status" class="muted">Saving or reading project metadata…</p>':"");
+  if(view==="unassigned"){
+    return '<div class="section-head"><h1>'+(archiveView?"Archived outputs":"Unassigned assets")+'</h1>'+button("list","← All projects")+'</div><p class="lead">Click asset cards to select or deselect. Use the toolbar to act on selected assets.</p>'+
+      '<div class="actions">'+button("unassigned","Active ("+unassigned.length+")")+button("archived","Archived ("+archived.size+")")+(!archiveView&&active?bulk("assign-selected","Assign to "+active.name):"")+bulk(archiveView?"restore-selected":"archive-selected",(archiveView?"Restore":"Archive")+" selected")+button("clear-selection","Clear selection")+'</div>'+
+      '<div class="actions">'+(active?button("show-active","Back to active project"):"")+'<button type="button" data-action="scan">Refresh outputs</button></div>'+status+
+      (outputs===null?'<div class="empty">Output inventory unavailable. Refresh to inspect assets.</div>':visible.length?'<div class="project-grid">'+visible.map(o=>{
         const selected=checked.has(o.path);
         const preview=assetCard(o.path);
         const card=preview?preview.replace(/<button class="project-card([^"]*)" data-project="[^"]*">/, '<button type="button" class="project-card$1 pm-select-card" data-pm-action="toggle-output" data-pm-path="'+esc(o.path)+'" aria-pressed="'+selected+'" '+(pending?"disabled":"")+'>'):button("toggle-output",o.name,'data-pm-path="'+esc(o.path)+'" aria-pressed="'+selected+'"');
