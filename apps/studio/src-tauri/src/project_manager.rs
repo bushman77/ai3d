@@ -358,6 +358,24 @@ mod tests {
         assert_eq!(fs::read(asset.join("building.glb")).unwrap(), b"unchanged fixture");
     }
     #[test]
+    fn archive_restore_is_persistent_and_protects_assignments() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let asset = root.join("outputs/architecture/buildings/terminal");
+        fs::create_dir_all(&asset).unwrap();
+        fs::write(asset.join("building.glb"), b"unchanged fixture").unwrap();
+        new_project(&root, "game-one", None);
+        let path = asset.to_string_lossy().into_owned();
+        let s = apply(&root, Request::Archive { paths: vec![path.clone()] }).unwrap();
+        assert_eq!(s.archived, vec![path.clone()]);
+        assert_eq!(load_archive(&root).unwrap(), vec!["outputs/architecture/buildings/terminal".to_string()]);
+        assert!(apply(&root, Request::Assign { id:"game-one".into(), path:path.clone() }).is_err());
+        assert!(apply(&root, Request::Restore { paths:vec![path.clone()] }).unwrap().archived.is_empty());
+        apply(&root, Request::Assign { id:"game-one".into(), path:path.clone() }).unwrap();
+        assert!(apply(&root, Request::Archive { paths:vec![path] }).is_err());
+        assert_eq!(fs::read(asset.join("building.glb")).unwrap(), b"unchanged fixture");
+    }
+    #[test]
     fn rejects_unsafe_ids_paths_existing_folders_and_corrupt_metadata() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
