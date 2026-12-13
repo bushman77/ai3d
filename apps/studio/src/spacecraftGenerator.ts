@@ -46,10 +46,17 @@ export function buildShip(d:ShipSpec){
   const cockpit=new THREE.Object3D();cockpit.name="socket_cockpit";cockpit.position.set(.18*L,H*.45,0);root.add(cockpit);
   return root;
 }
+export function uniqueComponents(parts:ShipComponent[]):ShipComponent[]{
+  const seen=new Set<string>();return parts.filter(p=>{const key=JSON.stringify([p.kit_id,p.path,p.slot,p.placement?[p.placement.anchor,p.placement.offset,p.placement.rotation_deg,p.placement.size_fraction,p.placement.mirror]:null]);if(seen.has(key))return false;seen.add(key);return true;});
+}
 async function assembleShip(d:ShipSpec,repository:string){
   const root=buildShip(d),L=d.length_m,W=d.width_m,H=Math.min(L,W)*(d.tuning??defaultTuning).hull_height;
-  try{for(const part of d.components??[]){
-    const loaded=await loadKitModel(repository,part.kit_id,part.path);const model=loaded.scene;
+  const sources=new Map<string,THREE.Object3D>();
+  try{for(const part of uniqueComponents(d.components??[])){
+    const key=JSON.stringify([part.kit_id,part.path]);
+    let source=sources.get(key);
+    if(!source){source=(await loadKitModel(repository,part.kit_id,part.path)).scene;sources.set(key,source);}
+    const model=source.clone(true);
     const wrapper=new THREE.Group();wrapper.add(model);root.add(wrapper);
     const box=new THREE.Box3().setFromObject(model);const size=box.getSize(new THREE.Vector3()),center=box.getCenter(new THREE.Vector3());
     const max=Math.max(size.x,size.y,size.z);if(!Number.isFinite(max)||max<=0)throw Error("Empty component: "+part.path);
@@ -83,7 +90,19 @@ async function assembleShip(d:ShipSpec,repository:string){
   }return root;}catch(e){disposeShip(root);throw e;}
 }
 export function disposeShip(root:THREE.Object3D){const materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>(),geometries=new Set<THREE.BufferGeometry>();root.traverse(o=>{if(o instanceof THREE.Mesh){geometries.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material]){materials.add(m);for(const v of Object.values(m))if(v instanceof THREE.Texture)textures.add(v);}}});textures.forEach(t=>{t.dispose();const image=t.source.data;if(typeof ImageBitmap!=="undefined"&&image instanceof ImageBitmap)image.close();});geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());}
-export async function exportShip(d:ShipSpec,repository:string){const root=await assembleShip(d,repository);try{const data=await new GLTFExporter().parseAsync(root,{binary:true});if(!(data instanceof ArrayBuffer))throw Error("Expected binary GLB.");return new Uint8Array(data);}finally{disposeShip(root);}}
+export async function exportShip(d:ShipSpec,repository:string){
+  const root=await assembleShip(d,repository);
+  try{
+    const limit=16*1024*1024;
+    for(const maxTextureSize of [1024,512]){
+      const data=await new GLTFExporter().parseAsync(root,{binary:true,maxTextureSize});
+      if(!(data instanceof ArrayBuffer))throw Error("Expected binary GLB.");
+      if(data.byteLength<=limit)return new Uint8Array(data);
+      if(maxTextureSize===512)throw Error("Preview GLB is "+(data.byteLength/1048576).toFixed(2)+" MiB even with 512 px textures; limit is 16 MiB. Remove a component or simplify its mesh.");
+    }
+    throw Error("Preview export failed.");
+  }finally{disposeShip(root);}
+}
 export function mountShip(host:HTMLElement,d:ShipSpec,bytes:Uint8Array){
   let closed=false,cleanup=()=>{};host.textContent="Loading exported spacecraft…";
   void new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer,"").then(result=>{if(closed){disposeShip(result.scene);return;}host.textContent="";cleanup=mountScene(host,d,result.scene);}).catch(e=>{if(!closed)host.textContent=String(e);});return ()=>{closed=true;cleanup();};

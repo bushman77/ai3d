@@ -115,7 +115,7 @@ mod tests{
          let dir=directory(&workspace,&project_id)?;
          let design=read(&dir.join(format!("{design_id}.json")),&project_id)?;
          super::asset_library::validate_ship_components(&workspace,&design.components)?;
-         if bytes.len()<20||bytes.len()>16*1024*1024||&bytes[..4]!=b"glTF"||u32::from_le_bytes(bytes[4..8].try_into().unwrap())!=2||u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize!=bytes.len(){return Err("Invalid or oversized GLB.".into());}
+         validate_preview_glb(&bytes)?;
          let path=dir.join(format!("{design_id}.preview.glb"));
          match fs::symlink_metadata(&path){Ok(m) if !m.is_file()||m.file_type().is_symlink()=>return Err("Unsafe preview destination.".into()),Ok(_)=>(),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>(),Err(e)=>return Err(e.to_string())}
          let mut temp=tempfile::NamedTempFile::new_in(&dir).map_err(|e|e.to_string())?;
@@ -132,4 +132,31 @@ pub async fn spacecraft_ai_plan(app:tauri::AppHandle,repository:String,project_i
         let design={let _guard=LOCK.lock().map_err(|_|"Spacecraft lock unavailable.")?;read(&directory(&workspace,&project_id)?.join(format!("{design_id}.json")),&project_id)?};
         super::inference::plan_ship(&app,&workspace,serde_json::to_value(design).map_err(|e|e.to_string())?,&instruction,additive_only.unwrap_or(false))
     }).await.map_err(|e|e.to_string())?
+}
+
+const PREVIEW_LIMIT:usize=16*1024*1024;
+fn validate_preview_glb(bytes:&[u8])->Result<(),String>{
+    if bytes.len()>PREVIEW_LIMIT{return Err(format!("Preview GLB is {:.2} MiB; limit is 16 MiB. Reduce component or texture complexity.",bytes.len() as f64/1048576.0));}
+    if bytes.len()<20{return Err(format!("GLB header truncated: {} bytes.",bytes.len()));}
+    if &bytes[..4]!=b"glTF"{return Err("GLB magic header is invalid.".into());}
+    if u32::from_le_bytes(bytes[4..8].try_into().unwrap())!=2{return Err("Expected GLB version 2.".into());}
+    let declared=u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    if declared!=bytes.len(){return Err(format!("GLB length mismatch: header declares {declared}, received {} bytes.",bytes.len()));}
+    let json_len=u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    if &bytes[16..20]!=b"JSON"||json_len==0||json_len>bytes.len()-20||json_len%4!=0{return Err("Invalid GLB JSON chunk.".into());}
+    let json:serde_json::Value=serde_json::from_slice(&bytes[20..20+json_len]).map_err(|e|format!("Invalid GLB JSON: {e}"))?;
+    if json["asset"]["version"]!="2.0"{return Err("GLB JSON lacks a glTF 2.0 asset declaration.".into());}
+    Ok(())
+}
+#[cfg(test)]
+mod preview_validation_tests{
+    use super::*;
+    #[test] fn distinguishes_size_and_header_errors(){
+        assert!(validate_preview_glb(&vec![0;PREVIEW_LIMIT+1]).unwrap_err().contains("16 MiB"));
+        assert!(validate_preview_glb(&[0;20]).unwrap_err().contains("magic"));
+        let mut json=br#"{"asset":{"version":"2.0"}}"#.to_vec();while json.len()%4!=0{json.push(b' ');}
+        let mut bytes=b"glTF".to_vec();bytes.extend(2u32.to_le_bytes());bytes.extend(((20+json.len()) as u32).to_le_bytes());bytes.extend((json.len() as u32).to_le_bytes());bytes.extend(b"JSON");bytes.extend(json);
+        assert!(validate_preview_glb(&bytes).is_ok());
+        bytes[8]=0;assert!(validate_preview_glb(&bytes).unwrap_err().contains("length mismatch"));
+    }
 }
