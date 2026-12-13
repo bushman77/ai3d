@@ -99,3 +99,7 @@ gestures/*.FBX
 # Native Unreal helper build outputs
 /tools/unreal/bin/
 /tools/unreal/obj/
+
+# PM-001 local game-project registry and default metadata storage.
+/.ai3d-projects.json
+/projects/

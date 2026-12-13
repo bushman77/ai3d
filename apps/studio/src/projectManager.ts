@@ -1,0 +1,125 @@
+import {invoke} from "@tauri-apps/api/core";
+
+type Output = {path:string;name:string;kind:string;detail:string};
+type AssetRef = {relative:string;path:string;name:string;kind:string};
+type GameProject = {id:string;name:string;directory:string;assets:AssetRef[]};
+type Snapshot = {active:string|null;projects:GameProject[]};
+type Request =
+  | {action:"create";id:string;name:string;parent:string|null}
+  | {action:"rename";id:string;name:string}
+  | {action:"select";id:string|null}
+  | {action:"assign";id:string;path:string}
+  | {action:"unassign";id:string;relative:string};
+
+const esc=(v:unknown)=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
+let scope="", data:Snapshot|null=null, error="", pending=false, epoch=0;
+let view:"list"|"project"|"unassigned"="list";
+let form:"create"|"rename"|null=null;
+let draft={id:"",name:"",parent:""};
+
+function reset(repository:string){
+  if(scope===repository)return;
+  scope=repository;data=null;error="";pending=false;epoch++;view="list";form=null;draft={id:"",name:"",parent:""};
+}
+export function activeProject(repository:string):GameProject|undefined{
+  return scope===repository?data?.projects.find(p=>p.id===data?.active):undefined;
+}
+export function projectCount(repository:string):number|null{
+  return scope===repository&&data?data.projects.length:null;
+}
+export function projectManagerList(){view="list";form=null;}
+export async function refreshProjectManager(repository:string){
+  reset(repository);
+  if(pending)return;
+  const ticket=++epoch;pending=true;error="";
+  try{const next=await invoke<Snapshot>("project_manager_snapshot",{repository});if(ticket===epoch&&scope===repository)data=next;}
+  catch(e){if(ticket===epoch){data=null;error=String(e);}}
+  finally{if(ticket===epoch)pending=false;}
+}
+function readDraft(root:ParentNode){
+  const f=root.querySelector<HTMLFormElement>("#game-project-form");if(!f)return;
+  const fields=new FormData(f);
+  draft.name=String(fields.get("name")??draft.name);
+  draft.id=String(fields.get("id")??draft.id);
+}
+async function update(repository:string,request:Request,render:()=>void){
+  reset(repository);if(pending)return;
+  const ticket=++epoch;pending=true;error="";render();
+  try{
+    const next=await invoke<Snapshot>("project_manager_update",{repository,request});
+    if(ticket!==epoch||scope!==repository)return;
+    data=next;
+    if(request.action==="create"||request.action==="rename"||request.action==="select"){
+      view=next.active?"project":"list";form=null;
+    }
+  }catch(e){if(ticket===epoch)error=String(e);}
+  finally{if(ticket===epoch){pending=false;render();}}
+}
+export async function projectManagerClick(target:HTMLElement,repository:string,root:ParentNode,render:()=>void){
+  const action=target.dataset.pmAction;if(!action)return;
+  reset(repository);if(pending)return;
+  error="";
+  const active=activeProject(repository);
+  if(action==="new"){draft={id:"",name:"",parent:""};form="create";render();return;}
+  if(action==="list"){view="list";form=null;render();return;}
+  if(action==="unassigned"){view="unassigned";form=null;render();return;}
+  if(action==="cancel"){form=null;render();return;}
+  if(action==="rename"&&active){form="rename";draft={id:active.id,name:active.name,parent:""};render();return;}
+  if(action==="default-location"){readDraft(root);draft.parent="";render();return;}
+  if(action==="browse-location"){
+    readDraft(root);
+    const ticket=++epoch;pending=true;render();
+    try{
+      const location=await invoke<string|null>("project_manager_browse");
+      if(location&&ticket===epoch&&scope===repository)draft.parent=location;
+    }catch(e){if(ticket===epoch)error=String(e);}
+    finally{if(ticket===epoch){pending=false;render();}}
+    return;
+  }
+  if(action==="open"&&target.dataset.pmId)await update(repository,{action:"select",id:target.dataset.pmId},render);
+  if(action==="close")await update(repository,{action:"select",id:null},render);
+  if(action==="assign"&&active&&target.dataset.pmPath)await update(repository,{action:"assign",id:active.id,path:target.dataset.pmPath},render);
+  if(action==="unassign"&&active&&target.dataset.pmRelative&&window.confirm("Remove this reference from the project? The original files will remain untouched.")){
+    await update(repository,{action:"unassign",id:active.id,relative:target.dataset.pmRelative},render);
+  }
+}
+export async function projectManagerSubmit(repository:string,root:ParentNode,render:()=>void){
+  if(pending||scope!==repository||!form)return;
+  readDraft(root);
+  if(form==="create")await update(repository,{action:"create",id:draft.id.trim(),name:draft.name.trim(),parent:draft.parent||null},render);
+  else if(form==="rename"&&activeProject(repository)?.id===draft.id)await update(repository,{action:"rename",id:draft.id,name:draft.name.trim()},render);
+}
+function button(action:string,label:string,attrs="",primary=false){
+  return '<button type="button" data-pm-action="'+action+'" '+attrs+(primary?' class="primary"':'')+(pending?' disabled':'')+'>'+esc(label)+'</button>';
+}
+function editor(){
+  if(!form)return "";
+  return '<section class="panel pm-editor"><h2>'+(form==="create"?"Create project":"Rename project")+'</h2><form id="game-project-form">'+
+    '<label>Project name<input name="name" required maxlength="100" value="'+esc(draft.name)+'" placeholder="SpaceNova"></label>'+
+    (form==="create"?'<label>Stable project ID<input name="id" required pattern="[a-z][a-z0-9\\-]{0,63}" maxlength="64" value="'+esc(draft.id)+'" placeholder="spacenova"></label><p class="muted">The ID identifies the project folder and does not change when renamed.</p><label>Storage parent</label><p class="path">'+esc(draft.parent||"Default: workspace/projects")+'</p><div class="actions">'+button("browse-location","Choose folder")+button("default-location","Use default")+'</div>':"")+
+    '<div class="actions"><button class="primary" type="submit" '+(pending?"disabled":"")+'>'+(form==="create"?"Create project":"Save name")+'</button>'+button("cancel","Cancel")+'</div></form></section>';
+}
+export function renderProjectManager(repository:string,outputs:Output[]|null,assetCard:(path:string)=>string){
+  if(scope!==repository||!data){
+    return '<h1>Projects</h1><p class="lead">Manage actual game projects, not pipeline outputs.</p>'+
+      (error&&scope===repository?'<p role="alert" class="notice error">'+esc(error)+'</p><button data-action="scan">Retry</button>':'<div class="empty">Loading project registry…</div>');
+  }
+  const active=activeProject(repository),assigned=new Set(data.projects.flatMap(p=>p.assets.map(a=>a.path)));
+  const unassigned=outputs?.filter(o=>!assigned.has(o.path))??[];
+  const byPath=new Map(outputs?.map(o=>[o.path,o])??[]);
+  const status=(error?'<p role="alert" class="notice error">'+esc(error)+'</p>':"")+(pending?'<p role="status" class="muted">Saving or reading project metadata…</p>':"");
+  if(view==="unassigned"){
+    return '<div class="section-head"><h1>Unassigned assets</h1>'+button("list","← All projects")+'</div><p class="lead">Existing outputs stay in their original locations. Assign references to the active project.</p>'+
+      '<div class="actions">'+(active?'<strong>Assign to '+esc(active.name)+'</strong>'+button("open","Open active project",'data-pm-id="'+esc(active.id)+'"'):'<p class="muted">Create or open a project before assigning assets.</p>')+'<button data-action="scan">Refresh outputs</button></div>'+status+
+      (outputs===null?'<div class="empty">Output inventory unavailable. Refresh to inspect assets.</div>':unassigned.length?'<div class="project-grid">'+unassigned.map(o=>'<div class="pm-asset-card">'+assetCard(o.path)+(active?button("assign","Assign to "+active.name,'data-pm-path="'+esc(o.path)+'"'):"")+'</div>').join("")+'</div>':'<div class="empty">No unassigned outputs.</div>');
+  }
+  if(view==="project"&&active){
+    const groups=["Characters","Architecture","Worlds","Exports"];
+    return '<div class="section-head"><h1>'+esc(active.name)+'</h1><div class="actions">'+button("list","← All projects")+button("rename","Rename")+button("close","Close project")+'</div></div><p class="lead">Active game project · '+esc(active.id)+'</p><p class="path">'+esc(active.directory)+'</p><div class="actions">'+button("unassigned","Assign existing assets","",true)+'<button data-action="scan">Refresh outputs</button></div>'+status+editor()+
+      '<p class="muted">Project references only. Creation tools and imported kits remain workspace-wide in PM-001.</p>'+
+      groups.map(kind=>{const rows=active.assets.filter(a=>a.kind===kind);return '<h2>'+kind+' ('+rows.length+')</h2>'+(rows.length?'<div class="project-grid">'+rows.map(a=>'<div class="pm-asset-card">'+(byPath.has(a.path)?assetCard(a.path):'<div class="panel"><strong>'+esc(a.name)+'</strong><p class="muted">'+(outputs===null?"Inventory unavailable":"Output unavailable")+'</p><p class="path">'+esc(a.relative)+'</p></div>')+button("unassign","Unassign",'data-pm-relative="'+esc(a.relative)+'"')+'</div>').join("")+'</div>':'<div class="empty">No assigned '+kind.toLowerCase()+'.</div>');}).join("");
+  }
+  return '<div class="section-head"><h1>Projects</h1>'+button("new","+ New project","",true)+'</div><p class="lead">Create and manage your game development projects.</p>'+status+editor()+
+    (data.projects.length?'<div class="project-grid">'+data.projects.map(p=>'<button class="project-card pm-game-card" data-pm-action="open" data-pm-id="'+esc(p.id)+'" '+(pending?"disabled":"")+'><span class="project-art worlds"><span>◇</span><small>Game project</small></span><span class="project-info"><strong>'+esc(p.name)+'</strong><span>'+p.assets.length+' assigned outputs</span><small>'+esc(p.id)+(p.id===data?.active?" · Active project":"")+'</small></span></button>').join("")+'</div>':'<div class="empty">No game projects yet. Create a project to begin organizing your content.</div>')+
+    '<section class="panel pm-unassigned"><div class="section-head"><h2>Unassigned assets'+(outputs===null?"":" ("+unassigned.length+")")+'</h2>'+button("unassigned","Review outputs")+'</div><p class="muted">Review discovered pipeline outputs separately. Nothing is moved or automatically assigned.</p></section>';
+}

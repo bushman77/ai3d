@@ -16,6 +16,10 @@ than replacing its command-line tools.
 > development installers are supported by the build manager. Native Windows
 > validation and workflow integration are ongoing.
 
+## Project management (PM-001)
+
+Studio's Projects page now lists explicitly created game projects rather than discovered pipeline outputs. Projects have a stable ID, configurable storage parent, a local `project.json`, active-project selection and metadata-only assignments. Unassigned outputs are reviewed separately. Existing character and world processing remains workspace-wide until project-aware routing is implemented. See [Project Manager](docs/PROJECT_MANAGER.md). Local build and UI acceptance are pending for PM-001.
+
 ## Workspaces and pipelines
 
 | Area | Capabilities |

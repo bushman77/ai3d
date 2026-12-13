@@ -4,6 +4,10 @@
 
 The sections below record the development milestones in order. Earlier descriptions of missing capabilities and pending installer work are historical; later milestones supersede them. For the current feature overview, installer instructions and limitations, start with the root README.
 
+## PM-001 — Project Manager (current)
+
+The Projects screen now manages registered game projects, not arbitrary outputs. Create a project, select its storage parent, open it, rename it, assign existing outputs and unassign references without deleting files. Active selection persists per workspace. See [Project Manager](../../docs/PROJECT_MANAGER.md) for the storage contract and verification steps. The earlier sections below are milestone history. Creation tools still use the existing workspace output paths.
+
 ## UI-001 — Initial desktop shell
 
 Local Tauri 2 desktop shell with a TypeScript/Vite interface. This branch

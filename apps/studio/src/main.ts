@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
+import {activeProject,projectCount,projectManagerList,refreshProjectManager,renderProjectManager,projectManagerClick,projectManagerSubmit} from "./projectManager";
 import {renderPublishingSources,openPublishingSources,publishingAction,recordPublishingDraft,savePublishingSource} from "./publishingSources";
 import {pipelinePanel,turnaroundReview,jobsPanel,jobFor,jobLocked,jobLaunchAvailable,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView, queueAction } from "./characterJobs";
 import {mountProjectEditor} from "./projectEditor";
@@ -168,7 +169,7 @@ const webgl = (() => {
   } catch { return "WebGL2 unavailable"; }
 })();
 function leaveEditor(){unmountEditor?.();unmountEditor=null;selected=null;}
-function navigate(next: Page) { navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Asset library")void refreshAssetLibrary(); if(next==="Publishing Sources")void openPublishingSources(()=>{if(page==="Publishing Sources")render();}); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
+function navigate(next: Page) { if(next==="Projects")projectManagerList(); navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Asset library")void refreshAssetLibrary(); if(next==="Publishing Sources")void openPublishingSources(()=>{if(page==="Publishing Sources")render();}); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
 const previewFailures=new Map<string,string>();
 function art(p:Project){
   if(isDraft(p))return '<span class="project-art draft-art"><span aria-hidden="true">▤</span><small>Draft</small><span class="preview-state">Not generated</span></span>';
@@ -270,34 +271,27 @@ function settingsForm() {
     <button type="submit" class="primary" ${busy?"disabled":""}>Save and scan</button></form><button data-action="initialize-workspace" ${busy?"disabled":""}>Retry automatic workspace setup</button><button data-action="use-managed-workspace" ${busy?"disabled":""}>Use bundled workspace</button></section>`;
 }
 function home() {
-  const last = projects().find(p => p.path===settings.last_project);
-  const recent = [...(last?[last]:[]),...projects().filter(p=>p.path!==last?.path)].slice(0,6);
-  return `<div class="eyebrow">YOUR DEVELOPMENT ENVIRONMENT</div>
-    <h1>Welcome to AI3D Studio.</h1><p class="lead">Create, reconstruct and export game worlds.</p>
-    <div class="actions"><button class="primary" data-page="Projects">Browse projects</button>
-    <button data-page="Settings">Workspace settings</button><button data-action="scan" ${busy?"disabled":""}>Refresh inventory</button></div>
-    <div class="metrics">${(["Characters","Architecture","Worlds","Exports"] as const).map(k=>`<button class="metric" data-page="${k}"><span>${symbol(k)} ${label(k)}</span><strong>${projects().filter(p=>p.kind===k).length}</strong><small>Detected outputs</small></button>`).join("")}</div>
-    <div class="section-head"><h2>Recent projects</h2><button data-page="Projects">View all</button></div>
-    ${inventory?cards(recent):'<div class="empty">Discovering local project outputs…</div>'}
-    <h2>Quick access</h2><div class="quick-grid">${(["Characters","Architecture","Worlds","Exports"] as const).map(k=>`<button data-page="${k}"><span class="quick-icon">${symbol(k)}</span><span><strong>${label(k)}</strong><small>${escape(descriptions[k])}</small></span><span>›</span></button>`).join("")}</div>
-    <div class="section-head"><h2>Processing jobs</h2><button data-page="Job manager">Job manager</button></div>
-    <div class="empty">Job execution is not connected in UI-001.</div>`;
+  const active=activeProject(settings.repository), count=projectCount(settings.repository);
+  return '<div class="eyebrow">YOUR DEVELOPMENT ENVIRONMENT</div><h1>Welcome to AI3D Studio.</h1><p class="lead">Create, reconstruct and export game worlds.</p>'+
+    '<section class="panel"><h2>Game projects</h2><p>'+ (active?'Active project: <strong>'+escape(active.name)+'</strong>':'No active project')+'</p><p class="muted">'+(count===null?"Project registry not loaded":count+" registered game projects")+'</p><div class="actions"><button class="primary" data-page="Projects">Manage projects</button><button data-action="scan">Refresh inventory</button></div></section>'+
+    '<h2>Workspace-wide tools</h2><p class="muted">Generation and exports still use the existing workspace during PM-001.</p><div class="quick-grid">'+(["Characters","Architecture","Worlds","Exports"] as const).map(k=>'<button data-page="'+k+'"><span class="quick-icon">'+symbol(k)+'</span><span><strong>'+label(k)+'</strong><small>'+escape(descriptions[k])+'</small></span><span>›</span></button>').join("")+'</div>';
 }
 function content() {
   if(selected)return `<section class="project-editor" data-editor-root="${escape(selected.path)}"></section>`;
   if (page==="Characters"&&characterEditorOpen&&characterRepository===settings.repository) return characterEditor();
   if (page==="Home") return home();
+  if (page==="Projects") return renderProjectManager(settings.repository,inventory?.projects??null,path=>{const output=projects().find(p=>p.path===path);return output?card(output):"";});
   if (page==="Model Hub") return renderModelHub();
   if (page==="Publishing Sources") return renderPublishingSources();
   if (page==="Settings") return (returnToCharacterSettings&&characterDesign&&characterRepository===settings.repository?'<div class="actions"><button data-action="return-character-settings">← Return to character design</button></div>':"")+renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">Project renderers open in the central Studio workspace.</p></section>`,settings.performance,settings.image_generation);
   if (page==="Job manager") return '<div id="jobs-panel">'+jobsPanel()+'</div>';
   if(page==="Asset library"&&assetTab==="kits")return `<h1>Asset Library</h1>${assetTabs()}${assetLibraryPanel()}`;
-  const rows = projects().filter(p=>(page==="Projects"||page==="Asset library"||(page==="Characters"?characterMatches(p,characterFilter):p.kind===page))
+  const rows = projects().filter(p=>(page==="Asset library"||(page==="Characters"?characterMatches(p,characterFilter):p.kind===page))
     && (!search||[p.name,p.detail,p.path].join(" ").toLowerCase().includes(search.toLowerCase())));
   const emptyMessage=page==="Characters"&&characterFilter==="drafts"?(search?"No saved drafts match this filter.":"No saved character drafts in this workspace. Click Create New, enter a name and positive prompt, then Save draft."):undefined;
-  return `<h1>${escape(label(page))}</h1><p class="lead">${escape(descriptions[page]||"Browse all recognized local pipeline outputs.")}</p>
+  return `<h1>${escape(label(page))}</h1><p class="lead">${escape(descriptions[page]||"Browse recognized local pipeline outputs.")}</p><p class="muted">Workspace-wide outputs · project assignment is managed in Projects.</p>
     ${page==="Asset library"?assetTabs():""}
-    <div class="actions"><input id="search" aria-label="Filter projects" placeholder="Filter projects…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button>${page==="Characters"?'<button class="primary" data-action="new-character">+ Create New</button><button data-action="image-generation-settings">Generation settings</button>'+ (characterDesign&&characterDirty&&characterRepository===settings.repository?'<button data-action="resume-character-design">Continue unsaved design</button>':""):""}</div>
+    <div class="actions"><input id="search" aria-label="Filter outputs" placeholder="Filter outputs…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button>${page==="Characters"?'<button class="primary" data-action="new-character">+ Create New</button><button data-action="image-generation-settings">Generation settings</button>'+ (characterDesign&&characterDirty&&characterRepository===settings.repository?'<button data-action="resume-character-design">Continue unsaved design</button>':""):""}</div>
     ${page==="Characters"?characterTabs():page==="Worlds"?'<div class="actions"><button class="primary" data-action="import-planet" '+(busy?"disabled":"")+'>+ Import World</button><label>Zone level <select id="planet-zone-level" '+(busy?"disabled":"")+'>'+[5,6,7,8,9,10].map(l=>'<option value="'+l+'" '+(l===planetZoneLevel?"selected":"")+'>L'+l+' · '+(6*4**l).toLocaleString()+' zones</option>').join("")+'</select></label><button data-action="archive-worlds" '+(busy||!rows.length?"disabled":"")+'>Delete displayed worlds (recoverable)</button><button data-action="show-world-archive" '+(busy?"disabled":"")+'>World archive</button></div><p class="muted">Deleted worlds move into a local archive. Shared inputs and reports are kept; disk space is not freed until permanent deletion.</p>':""}
     <p class="muted">${rows.length} matching ${page==="Characters"?(characterFilter==="drafts"?(rows.length===1?"draft":"drafts"):(rows.length===1?"character":"characters")):"output"+(rows.length===1?"":"s")}</p>${cards(rows,emptyMessage)}${page==="Worlds"?worldArchivePanel():""}`;
 }
@@ -310,12 +304,12 @@ function render() {
     <div class="brand"><span class="brand-mark">◇</span><div><strong>AI3D Studio</strong><small>DEVELOPMENT BUILD · 0.1</small></div></div>
     <div class="nav-label">WORKSPACES</div>
     <nav>${navigation.map(([name,icon],i)=>`${i===8?'<div class="nav-label system">SYSTEM</div>':""}<button data-page="${name}" class="${page===name?"active":""}" ${page===name?'aria-current="page"':""}><span class="nav-icon">${icon}</span>${label(name)}</button>`).join("")}</nav>
-    <div class="sidebar-bottom"><small>Local workspace</small><span class="path">${escape(settings.repository||"No checkout selected")}</span></div>
-    </aside><div class="main"><header><span>Workspace <span class="muted">/</span> ${escape(label(page))}${selected?` / ${escape(selected.name)}`:""}</span><span class="muted">${busy?"Scanning…":"Local mode"}</span></header>
+    <div class="sidebar-bottom"><small>Active project</small><strong class="pm-active-name">${escape(activeProject(settings.repository)?.name||"None selected")}</strong><small>Local workspace</small><span class="path">${escape(settings.repository||"No checkout selected")}</span></div>
+    </aside><div class="main"><header><span>Workspace <span class="muted">/</span> ${escape(activeProject(settings.repository)?.name||"No active project")} <span class="muted">/</span> ${escape(label(page))}${selected?` / ${escape(selected.name)}`:""}</span><span class="muted">${busy?"Scanning…":"Local mode"}</span></header>
     <main class="${selected?"editor-main":""}">${selected?"":error?`<div role="alert" class="notice error">${escape(error)} <button data-page="Settings">Settings</button></div>`:""}
     ${!selected&&message?`<div role="status" class="notice">${escape(message)}</div>`:""}
     ${selected?"":(inventory?.warnings||[]).map(w=>`<div class="notice">${escape(w)}</div>`).join("")}
-    ${content()}</main><footer><span>${escape(webgl)}</span><span>UI-010A · Embedded project workspace</span></footer></div></div>`;
+    ${content()}</main><footer><span>${escape(webgl)}</span><span>PM-001 · Project manager</span></footer></div></div>`;
   if(selected){
     previewObserver?.disconnect();
     const p=selected;
@@ -510,6 +504,7 @@ async function scan() {
   if (busy||selected) return;
   busy=true;error="";message="";render();
   try {
+    await refreshProjectManager(settings.repository);
     replaceInventory(await invoke<Inventory>("scan_workspace",{repository:settings.repository}));
     selected=projects().find(p=>p.path===selected?.path)||null;
   } catch(e) { inventory=null;selected=null;error=String(e); }
@@ -518,6 +513,7 @@ async function scan() {
 app.addEventListener("click",async event=>{
   const target=(event.target as Element).closest<HTMLElement>("button");if(!target)return;
   if(starting)return;
+  if(target.dataset.pmAction&&page==="Projects"&&!selected){if(!busy)await projectManagerClick(target,settings.repository,app,()=>{if(page==="Projects"&&!selected)render();});return;}
   if(target.dataset.publishAction&&page==="Publishing Sources"){await publishingAction(target,()=>{if(page==="Publishing Sources")render();});return;}
   if(target.dataset.action==="import-asset-zip"){if(page==="Asset library"&&!busy)await refreshAssetLibrary(true);return;}
   if(target.dataset.action==="refresh-asset-kits"){if(page==="Asset library")await refreshAssetLibrary();return;}
@@ -727,6 +723,7 @@ app.addEventListener("toggle",event=>{
 app.addEventListener("submit",async event=>{
   const form=event.target as HTMLFormElement;
   if(starting){event.preventDefault();return;}
+  if(form.id==="game-project-form"){event.preventDefault();if(page==="Projects"&&!busy&&!selected)await projectManagerSubmit(settings.repository,app,()=>{if(page==="Projects"&&!selected)render();});return;}
   if(form.id==="publishing-source-form"){event.preventDefault();await savePublishingSource(form,()=>{if(page==="Publishing Sources")render();});return;}
   if(form.id==="inference-form"){event.preventDefault();await saveInference(form,settings.repository,()=>{if(page==="Settings")render();});return;}
   if(form.dataset.installLocation){event.preventDefault();await saveInstallLocation(form,settings.repository,()=>{if(page==="Settings")render();});return;}

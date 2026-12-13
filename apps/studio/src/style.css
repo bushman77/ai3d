@@ -329,3 +329,9 @@ main.editor-main{padding:0;display:flex;flex-direction:column;overflow:hidden}
 .publishing-source-card h3{margin:0}
 .publishing-source-card .path{overflow-wrap:anywhere}
 .publishing-descriptor{background:#151b24;border:1px solid var(--line);border-radius:6px;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* PM-001: project manifests and explicit references, not pipeline output discovery. */
+.pm-active-name{display:block;overflow-wrap:anywhere;margin:5px 0 15px;color:var(--accent)}
+.pm-editor{max-width:640px;margin-bottom:20px}.pm-editor form{display:grid;gap:12px}.pm-editor label{display:grid;gap:6px;color:var(--muted)}
+.pm-editor .actions{flex-wrap:wrap}.pm-unassigned{margin-top:24px}.pm-unassigned h2{margin:0}
+.pm-asset-card{display:flex;flex-direction:column;gap:7px;min-width:0}.pm-asset-card>.project-card{width:100%;flex:1}.pm-asset-card>button[data-pm-action]{overflow-wrap:anywhere}.pm-asset-card .panel{min-width:0;overflow-wrap:anywhere}
