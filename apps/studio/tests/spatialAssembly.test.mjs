@@ -157,3 +157,54 @@ test("horizontal footprint rejects stacked and contained details",()=>{
   assert.equal(footprintsConflict(a,separate,.01),false);
   assert.equal(footprintsConflict(a,separate,.25),true);
 });
+
+const resourceSource=await readFile(new URL("../src/assemblyResources.ts",import.meta.url),"utf8");
+const resourceJs=ts.transpileModule(resourceSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/from ["']three["']/g,"from "+JSON.stringify(import.meta.resolve("three")));
+const {deduplicateAssemblyResources,identifyTextureSource,imageFingerprint}=await import("data:text/javascript;base64,"+Buffer.from(resourceJs).toString("base64"));
+const tex=()=>new THREE.Texture({width:256,height:256});
+const pbr=t=>new THREE.MeshStandardMaterial({map:t,roughness:.6});
+const pair=(a,b)=>new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(),a),new THREE.Mesh(new THREE.BoxGeometry(),b));
+test("OPT-001 merges independent textures and PBR materials with verified identical image and state",()=>{
+  const a=tex(),b=tex();identifyTextureSource(a,"same");identifyTextureSource(b,"same");
+  const root=pair(pbr(a),pbr(b)),before=measureAssemblyCost(root);
+  assert.deepEqual(deduplicateAssemblyResources(root),{materials_removed:1,textures_removed:1});
+  const after=measureAssemblyCost(root);
+  assert.equal(after.triangles,before.triangles);assert.equal(after.meshes,before.meshes);
+  assert.equal(after.materials,1);assert.equal(after.textures,1);near(after.texture_mib,before.texture_mib/2);
+  assert.equal(root.children[0].material,root.children[1].material);
+  assert.deepEqual(deduplicateAssemblyResources(root),{materials_removed:0,textures_removed:0});
+});
+test("OPT-001 never deduplicates unverified independent images by dimensions or name",()=>{
+  const a=tex(),b=tex();a.name=b.name="same";
+  const root=pair(pbr(a),pbr(b));
+  assert.equal(deduplicateAssemblyResources(root).textures_removed,0);
+  assert.equal(measureAssemblyCost(root).materials,2);
+});
+test("OPT-001 preserves sampler, color space, UV and material distinctions",()=>{
+  for(const change of [t=>t.wrapS=THREE.RepeatWrapping,t=>t.colorSpace=THREE.SRGBColorSpace,t=>t.offset.x=.1,t=>t.channel=1,t=>t.flipY=false]){
+    const a=tex(),b=tex();identifyTextureSource(a,"same");identifyTextureSource(b,"same");change(b);
+    assert.equal(deduplicateAssemblyResources(pair(pbr(a),pbr(b))).textures_removed,0);
+  }
+  const a=tex(),b=a.clone(),m=pbr(a),n=pbr(b);n.roughness=.8;
+  const root=pair(m,n);assert.deepEqual(deduplicateAssemblyResources(root),{materials_removed:0,textures_removed:1});
+  assert.equal(n.roughness,.8);assert.equal(n.map,a);
+});
+test("OPT-001 preserves custom metadata and ordered material slots",()=>{
+  const a=pbr(null),b=pbr(null),c=pbr(null);c.userData={role:"special"};
+  const root=new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(),[a,c,b]));
+  assert.equal(deduplicateAssemblyResources(root).materials_removed,1);
+  assert.deepEqual(root.children[0].material,[a,c,a]);
+});
+test("OPT-001 does not dispose a retained texture or material",()=>{
+  const a=tex(),b=a.clone(),m=pbr(a),n=pbr(b);let kept=0,dropped=0;
+  a.addEventListener("dispose",()=>kept++);m.addEventListener("dispose",()=>kept++);
+  // Listener-bearing resources are conservatively excluded from interning.
+  const root=pair(m,n);deduplicateAssemblyResources(root);assert.equal(kept,0);
+  assert.equal(root.children[0].material,m);
+});
+test("OPT-001 fingerprints encoded content, not filename",async()=>{
+  const a=await imageFingerprint(new Uint8Array([1,2,3]).buffer,"image/png");
+  const b=await imageFingerprint(new Uint8Array([1,2,3]).buffer,"image/png");
+  const c=await imageFingerprint(new Uint8Array([1,2,4]).buffer,"image/png");
+  assert.ok(a);assert.equal(a,b);assert.notEqual(a,c);
+});

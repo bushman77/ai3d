@@ -3,6 +3,7 @@ import * as THREE from "three";
 import {analyzeOrientation,type OrientationAnalysis} from "./assetOrientation";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
+import {identifyTextureSource,imageFingerprint} from "./assemblyResources";
 
 export type Kit={id:string;name:string;source_archive:string;sha256:string;files:number;bytes:number;models:string[];license_files:string[]};
 export type Asset={key:string;name:string;paths:string[];preview:string|null;category:string};
@@ -58,9 +59,10 @@ function jsonOf(data:ArrayBuffer, path:string):any{
   return JSON.parse(new TextDecoder().decode(new Uint8Array(data,20,n)));
 }
 const mime=(p:string)=>(({png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",ktx2:"image/ktx2"} as Record<string,string>)[ext(p)]||"application/octet-stream");
-export async function loadKitModel(repository:string,kit:string,path:string){
+export async function loadKitModel(repository:string,kit:string,path:string,identifyResources=false){
   const data=await bytes(repository,kit,path),json=jsonOf(data,path);
   const urls=new Map<string,string>();
+  const imageHashes=new Map<string,string>();
   const origin="https://kit.invalid/";
   const base=new URL(path.split("/").map(encodeURIComponent).join("/"),origin);
   const manager=new THREE.LoadingManager();
@@ -80,6 +82,10 @@ export async function loadKitModel(repository:string,kit:string,path:string){
       catch(e){throw Error(path+" references "+uri+" (resolved as "+relative+"): "+String(e));}
       total+=resource.byteLength;if(total>128*1024*1024)throw Error("Preview exceeds 128 MiB");
       const url=URL.createObjectURL(new Blob([resource],{type:mime(relative)}));
+      if(identifyResources&&(json.images||[]).some((image:any)=>image.uri===uri)){
+        const fingerprint=await imageFingerprint(resource,mime(relative));
+        if(fingerprint)imageHashes.set(uri,fingerprint);
+      }
       urls.set(resolved.href,url);
     }
     manager.setURLModifier(url=>{
@@ -88,7 +94,37 @@ export async function loadKitModel(repository:string,kit:string,path:string){
       if(!result)throw Error("Unregistered preview resource");
       return result;
     });
-    return await new GLTFLoader(manager).parseAsync(data,new URL(".",base).href);
+    const result=await new GLTFLoader(manager).parseAsync(data,new URL(".",base).href);
+    if(identifyResources){
+      const hashes=new Map<number,string|undefined>();
+      // Use actual loader associations; do not infer extension-provided images.
+      for(const [object,association] of result.parser.associations){
+        if(!(object instanceof THREE.Texture))continue;
+        const index=(association as {textures?:number})?.textures;
+        if(index===undefined)continue;
+        const definition=json.textures?.[index];
+        if(!definition||Object.keys(definition.extensions??{}).length)continue;
+        const imageIndex=definition.source;
+        if(!Number.isInteger(imageIndex))continue;
+        const image=json.images?.[imageIndex];if(!image)continue;
+        if(!hashes.has(imageIndex)){
+          let key:string|undefined;
+          try{
+            if(typeof image.uri==="string"){
+              if(image.uri.startsWith("data:"))
+                key=await imageFingerprint(new TextEncoder().encode(image.uri).buffer,"data-uri");
+              else key=imageHashes.get(image.uri);
+            }else if(Number.isInteger(image.bufferView)&&typeof image.mimeType==="string"){
+              const encoded=await result.parser.getDependency("bufferView",image.bufferView);
+              if(encoded instanceof ArrayBuffer)key=await imageFingerprint(encoded,image.mimeType);
+            }
+          }catch{/* Unverifiable image: retain independent texture. */}
+          hashes.set(imageIndex,key);
+        }
+        const key=hashes.get(imageIndex);if(key)identifyTextureSource(object,key);
+      }
+    }
+    return result;
   }finally{for(const url of urls.values())URL.revokeObjectURL(url);}
 }
 function dispose(object:THREE.Object3D){

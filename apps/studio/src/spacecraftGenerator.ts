@@ -1,6 +1,7 @@
 // Original procedural geometry, independent of third-party kits.
 import * as THREE from "three";
 import {loadKitModel} from "./assetBrowser";
+import {deduplicateAssemblyResources} from "./assemblyResources";
 import {defaultBudget,measureAssemblyCost,evaluateBudget,enforceBudget,type GeometryBudget,type BudgetReport} from "./assemblyBudget";
 import {inspectInterference,type MountIntent,type CollisionReport} from "./spatialCollision";
 import {analyzeOrientation,mountingCorrection,type OrientationAnalysis} from "./assetOrientation";
@@ -112,7 +113,7 @@ async function assembleShip(d:ShipSpec,repository:string,packing?:Packing){
   try{for(const part of parts){
     const key=JSON.stringify([part.kit_id,part.path]);
     let source=sources.get(key);
-    if(!source){source=(await loadKitModel(repository,part.kit_id,part.path)).scene;try{orientations.set(key,analyzeOrientation(source));bakeStaticSkins(source);}catch(e){disposeShip(source);throw Error("Static component conversion failed for "+part.path+": "+String(e));}sources.set(key,source);}
+    if(!source){source=(await loadKitModel(repository,part.kit_id,part.path,true)).scene;try{orientations.set(key,analyzeOrientation(source));bakeStaticSkins(source);}catch(e){disposeShip(source);throw Error("Static component conversion failed for "+part.path+": "+String(e));}sources.set(key,source);}
     const model=source.clone(true);
     const wrapper=new THREE.Group();wrapper.add(model);root.add(wrapper);
     const box=new THREE.Box3().setFromObject(model);const size=box.getSize(new THREE.Vector3()),center=box.getCenter(new THREE.Vector3());
@@ -177,7 +178,9 @@ async function assembleShip(d:ShipSpec,repository:string,packing?:Packing){
   // Inspect imported replacements as well as additive details, but do not test native-to-native intentional joins.
   for(const child of root.children){if(child.name.startsWith("imported_"))mountsForDiagnostics.push({object:child,host:"",clearance:0,source:child.name});}
   const structures=root.children.filter(o=>!detailObjects.has(o)&&(o instanceof THREE.Mesh||o instanceof THREE.Group));
-  const budgetReport=evaluateBudget(measureAssemblyCost(root),d.budget??defaultBudget);
+  const originalCost=measureAssemblyCost(root);
+  deduplicateAssemblyResources(root);
+  const budgetReport:BudgetReport={...evaluateBudget(measureAssemblyCost(root),d.budget??defaultBudget),original_cost:originalCost};
   if(!packing)enforceBudget(budgetReport);
   root.userData.performanceBudget=budgetReport;
   root.userData.surfaceAttachments=reports;
