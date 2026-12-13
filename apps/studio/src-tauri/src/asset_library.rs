@@ -468,3 +468,46 @@ mod semantic_tests{
         l.roles=vec!["arbitrary".into()];assert!(validate_semantic_labels(&l).is_err());
     }
 }
+
+#[tauri::command]
+pub async fn semantic_batch_propose(app:AppHandle,repository:String,kit_id:String,paths:Vec<String>)->Result<Vec<SemanticRecord>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        if paths.is_empty()||paths.len()>6{return Err("Select 1–6 models per request.".into());}
+        let workspace=root(app.clone(),&repository)?;
+        let mut unique=std::collections::HashSet::new();
+        let approved=read_semantics(&workspace)?;
+        let mut kit_name=String::new();
+        for path in &paths{
+            if !unique.insert(path)||approved.iter().any(|r|r.kit_id==kit_id&&r.path==*path){return Err("Duplicate or already approved asset; refresh catalogue.".into());}
+            kit_name=semantic_source(&workspace,&kit_id,path)?.0;
+        }
+        let labels=super::inference::classify_asset_batch(&app,&workspace,&kit_name,&paths)?;
+        Ok(paths.into_iter().zip(labels).map(|(path,labels)|SemanticRecord{kit_id:kit_id.clone(),path,labels,evidence:"unreviewed_text_metadata".into()}).collect())
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn semantic_batch_save(app:AppHandle,repository:String,kit_id:String,records:Vec<SemanticRecord>)->Result<Vec<SemanticRecord>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        if records.is_empty()||records.len()>2000{return Err("Select 1–2000 reviewed classifications.".into());}
+        let workspace=root(app,&repository)?;
+        let mut unique=std::collections::HashSet::new();
+        for row in &records{
+            if row.kit_id!=kit_id||!unique.insert(row.path.as_str()){return Err("Duplicate or mismatched kit source.".into());}
+            semantic_source(&workspace,&kit_id,&row.path)?;validate_semantic_labels(&row.labels)?;
+        }
+        let _guard=SEMANTIC_LOCK.lock().map_err(|_|"Semantic catalogue lock unavailable.")?;
+        let mut rows=read_semantics(&workspace)?;
+        let mut added=vec![];
+        for mut row in records{
+            if rows.iter().any(|r|r.kit_id==row.kit_id&&r.path==row.path){continue;}
+            row.evidence="user_reviewed_text_metadata".into();rows.push(row.clone());added.push(row);
+        }
+        if rows.len()>20_000{return Err("Semantic catalogue limit reached.".into());}
+        let dest=semantic_path(&workspace)?;
+        let data=serde_json::to_vec_pretty(&SemanticCatalogue{schema:"ai3d.semantic_catalogue.v1".into(),records:rows}).map_err(|e|e.to_string())?;
+        if data.len() as u64>REGISTRY_LIMIT{return Err("Semantic catalogue too large.".into());}
+        let mut tmp=tempfile::NamedTempFile::new_in(dest.parent().ok_or("Missing catalogue parent")?).map_err(|e|e.to_string())?;
+        tmp.write_all(&data).map_err(|e|e.to_string())?;tmp.as_file().sync_all().map_err(|e|e.to_string())?;tmp.persist(dest).map_err(|e|e.to_string())?;
+        Ok(added)
+    }).await.map_err(|e|e.to_string())?
+}
