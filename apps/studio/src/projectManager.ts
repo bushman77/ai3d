@@ -64,6 +64,7 @@ export async function projectManagerClick(target:HTMLElement,repository:string,r
   if(action==="list"){view="list";form=null;render();return;}
   if(action==="unassigned"){view="unassigned";form=null;render();return;}
   if(action==="cancel"){form=null;render();return;}
+  if(action==="save"){await projectManagerSubmit(repository,root,render);return;}
   if(action==="rename"&&active){form="rename";draft={id:active.id,name:active.name,parent:""};render();return;}
   if(action==="default-location"){readDraft(root);draft.parent="";render();return;}
   if(action==="browse-location"){
@@ -106,7 +107,7 @@ function editor(){
   return '<section class="panel pm-editor"><h2>'+(form==="create"?"Create project":"Rename project")+'</h2><form id="game-project-form" novalidate>'+
     '<label>Project name<input name="name" required maxlength="100" value="'+esc(draft.name)+'" placeholder="Enter project name"></label>'+
     (form==="create"?'<label>Stable project ID<input name="id" required pattern="[a-z][a-z0-9\\-]{0,63}" maxlength="64" value="'+esc(draft.id)+'" placeholder="Auto-generated from project name"></label><p class="muted">The ID identifies the project folder and does not change when renamed.</p><label>Storage parent</label><p class="path">'+esc(draft.parent||"Default: workspace/projects")+'</p><div class="actions">'+button("browse-location","Choose folder")+button("default-location","Use default")+'</div>':"")+
-    '<div class="actions"><button class="primary" type="submit" '+(pending?"disabled":"")+'>'+(form==="create"?"Create project":"Save name")+'</button>'+button("cancel","Cancel")+'</div></form></section>';
+    '<div class="actions"><button class="primary" type="button" data-pm-action="save" '+(pending?"disabled":"")+'>'+(form==="create"?"Create project":"Save name")+'</button>'+button("cancel","Cancel")+'</div></form></section>';
 }
 export function renderProjectManager(repository:string,outputs:Output[]|null,assetCard:(path:string)=>string){
   if(scope!==repository||!data){
