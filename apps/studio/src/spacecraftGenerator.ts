@@ -295,7 +295,7 @@ export async function captureShipReview(bytes:Uint8Array):Promise<string>{
     for(let n=0;n<views.length;n++){
       const v=views[n],x=(n%2)*512,y=Math.floor(n/2)*384;
       camera.up.set(0,1,0);if(n===2)camera.up.set(1,0,0);
-      camera.position.copy(sphere.center).addScaledVector(new THREE.Vector3(...v.dir).normalize(),sphere.radius*3);
+      camera.position.copy(sphere.center).addScaledVector(new THREE.Vector3(v.dir[0],v.dir[1],v.dir[2]).normalize(),sphere.radius*3);
       camera.lookAt(sphere.center);renderer.render(scene,camera);
       ctx.drawImage(renderer.domElement,x,y+24);ctx.fillStyle="#e5edf8";ctx.font="15px sans-serif";ctx.fillText(v.name,x+10,y+17);
     }
