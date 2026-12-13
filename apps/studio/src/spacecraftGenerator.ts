@@ -7,6 +7,8 @@ import {analyzeOrientation,mountingCorrection,type OrientationAnalysis} from "./
 import {findTopSurface,alignToSurface,type SurfacePlacementReport} from "./spatialAssembly";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
+import {TransformControls} from "three/addons/controls/TransformControls.js";
+import {applyPlacementGesture,type EditGesture} from "./placementEditor";
 import {GLTFExporter} from "three/addons/exporters/GLTFExporter.js";
 export type Tuning={hull_height:number;hull_width:number;wing_sweep:number;engine_length:number;cockpit_length:number;detail_count:number;primary_color:string};
 export const defaultTuning:Tuning={hull_height:.20,hull_width:.56,wing_sweep:.26,engine_length:.25,cockpit_length:.145,detail_count:5,primary_color:"#345d83"};
@@ -136,6 +138,7 @@ async function assembleShip(d:ShipSpec,repository:string){
           const hit=findTopSurface(host,x,z);
           const report=alignToSurface(instance,hit,q,t.offset[1]*H);
           reports.push({...report,component:part.path,anchor:t.anchor,orientation_mode:mode,candidate_mounting_up:analysis.mounting_up});
+          instance.userData.editorMount={index:(d.components??[]).indexOf(part),primary:n===1,normal:report.normal};
           root.add(instance);
           mountsForDiagnostics.push({object:instance,host:hostName,clearance:report.clearance,source:part.path});
         }catch(e){throw Error("Cannot attach "+part.path+" to "+hostName+": "+String(e));}
@@ -183,18 +186,90 @@ export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:n
     throw Error("Preview export failed.");
   }finally{disposeShip(root);}
 }
-export function mountShip(host:HTMLElement,d:ShipSpec,bytes:Uint8Array){
+export type ShipEditOptions={selected:number|null;onSelect:(index:number|null)=>void;onEdit:(index:number,placement:ShipPlacement)=>void;onError:(message:string)=>void;};
+export function mountShip(host:HTMLElement,d:ShipSpec,bytes:Uint8Array,edit?:ShipEditOptions){
   let closed=false,cleanup=()=>{};host.textContent="Loading exported spacecraft…";
-  void new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer,"").then(result=>{if(closed){disposeShip(result.scene);return;}host.textContent="";cleanup=mountScene(host,d,result.scene);}).catch(e=>{if(!closed)host.textContent=String(e);});return ()=>{closed=true;cleanup();};
+  void new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer,"").then(result=>{if(closed){disposeShip(result.scene);return;}host.textContent="";cleanup=mountScene(host,d,result.scene,edit);}).catch(e=>{if(!closed)host.textContent=String(e);});return ()=>{closed=true;cleanup();};
 }
-function mountScene(host:HTMLElement,d:ShipSpec,ship:THREE.Object3D){
+function mountScene(host:HTMLElement,d:ShipSpec,ship:THREE.Object3D,edit?:ShipEditOptions){
   const scene=new THREE.Scene();scene.background=new THREE.Color(0x253140);scene.add(ship,new THREE.HemisphereLight(0xe8f2ff,0xaab5c4,3));
   const fill=new THREE.DirectionalLight(0xcce2ff,3);fill.position.set(-4,3,-6);scene.add(fill);const lower=new THREE.DirectionalLight(0xffffff,1.8);lower.position.set(0,-5,3);scene.add(lower);
   const light=new THREE.DirectionalLight(0xffffff,3);light.position.set(4,8,5);scene.add(light);
   const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));host.append(renderer.domElement);
   const size=Math.max(d.length_m,d.width_m),camera=new THREE.PerspectiveCamera(40,1,size*.001,size*100);camera.position.set(size*.85,size*.65,size*.85);
   const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;
+  const cleanupEditor=edit?attachEditor(host,ship,scene,camera,renderer.domElement,controls,d,edit):()=>{};
   const resize=()=>{const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();};
   const observer=new ResizeObserver(resize);observer.observe(host);resize();renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera);});
-  return ()=>{observer.disconnect();renderer.setAnimationLoop(null);controls.dispose();disposeShip(ship);renderer.dispose();renderer.domElement.remove();};
+  return ()=>{observer.disconnect();renderer.setAnimationLoop(null);cleanupEditor();controls.dispose();disposeShip(ship);renderer.dispose();renderer.domElement.remove();};
+}
+
+function attachEditor(host:HTMLElement,ship:THREE.Object3D,scene:THREE.Scene,camera:THREE.Camera,canvas:HTMLCanvasElement,orbit:OrbitControls,d:ShipSpec,edit:ShipEditOptions){
+  type Meta={index:number;primary:boolean;normal:[number,number,number]};
+  const groups=new Map<number,THREE.Object3D>();
+  ship.traverse(o=>{const meta=o.userData.editorMount as Meta|undefined;if(meta?.primary&&d.components?.[meta.index]?.placement)groups.set(meta.index,o);});
+  const toolbar=document.createElement("div");toolbar.className="actions";toolbar.style.cssText="position:absolute;top:8px;left:8px;right:8px;z-index:2;padding:8px;background:#17212ddd;border-radius:6px;color:white;display:flex;flex-wrap:wrap;align-items:center;gap:6px";
+  const previousPosition=host.style.position;host.style.position="relative";host.append(toolbar);
+  const chooser=document.createElement("select");chooser.setAttribute("aria-label","Editable attachment");chooser.add(new Option("Select attachment…",""));
+  for(const [index] of groups)chooser.add(new Option((d.components![index].path.split("/").pop()??"Attachment")+" · "+d.components![index].placement!.anchor,String(index)));
+  toolbar.append(chooser);
+  const label=document.createElement("small");label.textContent="Click an attachment or select it here.";toolbar.append(label);
+  const gizmo=new TransformControls(camera,canvas);gizmo.setSize(.85);scene.add(gizmo.getHelper());
+  const proxy=new THREE.Object3D();scene.add(proxy);
+  let selected:THREE.Object3D|null=null,index:number|null=null,mode:EditGesture["mode"]="translate",dragging=false,gestureUsed=false;
+  const basePosition=new THREE.Vector3(),baseQuaternion=new THREE.Quaternion(),baseScale=new THREE.Vector3();
+  const buttons:HTMLButtonElement[]=[];
+  for(const [value,name] of [["translate","Move"],["rotate","Rotate"],["scale","Scale"]] as const){
+    const button=document.createElement("button");button.type="button";button.textContent=name;button.dataset.mode=value;button.onclick=()=>{mode=value;gizmo.setMode(value);gizmo.setSpace(value==="translate"?"world":"local");for(const b of buttons)b.setAttribute("aria-pressed",String(b===button));};buttons.push(button);toolbar.insertBefore(button,label);
+  }
+  buttons[0].setAttribute("aria-pressed","true");gizmo.setMode("translate");gizmo.setSpace("world");
+  function select(next:number|null){
+    if(dragging)return;
+    selected=next===null?null:groups.get(next)??null;index=selected?next:null;
+    chooser.value=index===null?"":String(index);edit.onSelect(index);
+    gizmo.detach();for(const b of buttons)b.disabled=!selected;
+    if(!selected){label.textContent=groups.size?"Select an additive attachment.":"No editable additive attachments.";return;}
+    selected.updateWorldMatrix(true,false);
+    selected.getWorldPosition(proxy.position);selected.getWorldQuaternion(proxy.quaternion);proxy.scale.setScalar(1);proxy.updateMatrixWorld(true);
+    gizmo.attach(proxy);label.textContent="Linked replicas update together after release.";
+  }
+  chooser.onchange=()=>select(chooser.value===""?null:Number(chooser.value));
+  gizmo.addEventListener("dragging-changed",event=>{dragging=Boolean(event.value);orbit.enabled=!dragging;chooser.disabled=dragging;for(const b of buttons)b.disabled=dragging||!selected;});
+  gizmo.addEventListener("mouseDown",()=>{
+    gestureUsed=true;if(!selected)return;
+    basePosition.copy(selected.position);baseQuaternion.copy(selected.quaternion);baseScale.copy(selected.scale);
+  });
+  const proxyStart=new THREE.Vector3(),proxyRotation=new THREE.Quaternion();
+  gizmo.addEventListener("mouseDown",()=>{proxyStart.copy(proxy.position);proxyRotation.copy(proxy.quaternion);});
+  gizmo.addEventListener("objectChange",()=>{
+    if(!selected||!dragging)return;
+    if(mode==="translate")selected.position.copy(basePosition).add(proxy.position.clone().sub(proxyStart));
+    else if(mode==="rotate")selected.quaternion.copy(baseQuaternion).premultiply(proxy.quaternion.clone().multiply(proxyRotation.clone().invert()));
+    else{const factor=proxy.scale.toArray().sort((a,b)=>Math.abs(b-1)-Math.abs(a-1))[0];selected.scale.copy(baseScale).multiplyScalar(Math.max(.01,factor));}
+    selected.updateMatrixWorld(true);
+  });
+  gizmo.addEventListener("mouseUp",()=>{
+    if(!selected||index===null)return;
+    const meta=selected.userData.editorMount as Meta,placement=d.components?.[index]?.placement;if(!placement)return;
+    const moved=proxy.position.distanceToSquared(proxyStart)>1e-12||1-Math.abs(proxy.quaternion.dot(proxyRotation))>1e-10||proxy.scale.distanceToSquared(new THREE.Vector3(1,1,1))>1e-12;
+    if(!moved)return;
+    const gesture:EditGesture={mode,translation:proxy.position.clone().sub(proxyStart).toArray(),quaternion:selected.quaternion.toArray(),scale:proxy.scale.toArray()};
+    // Rebuild from the design, never persist a transient edited GLB.
+    selected.position.copy(basePosition);selected.quaternion.copy(baseQuaternion);selected.scale.copy(baseScale);selected.updateMatrixWorld(true);
+    try{const next=applyPlacementGesture(placement,gesture,[d.length_m,Math.min(d.length_m,d.width_m)*(d.tuning??defaultTuning).hull_height,d.width_m],meta.normal);edit.onEdit(index,next);}
+    catch(e){proxy.position.copy(proxyStart);proxy.quaternion.copy(proxyRotation);proxy.scale.setScalar(1);proxy.updateMatrixWorld(true);edit.onError(String(e));}
+  });
+  const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();let startX=0,startY=0;
+  const down=(e:PointerEvent)=>{startX=e.clientX;startY=e.clientY;gestureUsed=Boolean(gizmo.axis);};
+  const up=(e:PointerEvent)=>{
+    if(e.button!==0||gestureUsed||dragging||Math.hypot(e.clientX-startX,e.clientY-startY)>5)return;
+    const rect=canvas.getBoundingClientRect();pointer.set((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);
+    ray.setFromCamera(pointer,camera);
+    const hit=ray.intersectObject(ship,true)[0];let object:THREE.Object3D|null=hit?.object??null;
+    while(object){const meta=object.userData.editorMount as Meta|undefined;if(meta&&groups.has(meta.index)){select(meta.index);return;}object=object.parent;}
+    select(null);
+  };
+  canvas.addEventListener("pointerdown",down,true);canvas.addEventListener("pointerup",up);
+  select(edit.selected);
+  return ()=>{canvas.removeEventListener("pointerdown",down,true);canvas.removeEventListener("pointerup",up);gizmo.detach();scene.remove(gizmo.getHelper(),proxy);gizmo.dispose();toolbar.remove();host.style.position=previousPosition;};
 }

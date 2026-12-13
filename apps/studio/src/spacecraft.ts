@@ -1,15 +1,27 @@
 import {invoke} from "@tauri-apps/api/core";
 import type {CollisionReport} from "./spatialCollision";
 import {defaultBudget,type GeometryBudget,type BudgetReport} from "./assemblyBudget";
-import {exportShip,mountShip,defaultTuning,uniqueComponents,type Tuning,type ShipComponent} from "./spacecraftGenerator";
+import {exportShip,mountShip,defaultTuning,uniqueComponents,type Tuning,type ShipComponent,type ShipPlacement} from "./spacecraftGenerator";
 type Design={schema:string;id:string;project_id:string;name:string;runtime_id:string;role:string;crew:number;length_m:number;width_m:number;engines:number;prompt:string;tuning:Tuning;components:ShipComponent[];budget:GeometryBudget};
 const esc=(v:unknown)=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
 let scope="",rows:Design[]=[],draft:Design|null=null,editing=false,pending=false,loaded=false,error="",notice="",tab="designs",epoch=0;
 let preview:Design|null=null,previewBytes:Uint8Array|null=null,collisionReport:CollisionReport|null=null,performanceReport:BudgetReport|null=null;
+let previewDirty=false,selectedAttachment:number|null=null;
 let proposal:{tuning:Tuning;explanation:string;components:ShipComponent[];candidates:string[]}|null=null, refinement="Make this spacecraft more industrial and realistic within the supported parameters.";
-export function mountSpacecraftPreview(host:HTMLElement){if(!preview||!previewBytes)return ()=>{};try{return mountShip(host,preview,previewBytes);}catch(e){host.textContent=String(e);return ()=>{};}}
+export function mountSpacecraftPreview(host:HTMLElement,repository:string,render:()=>void){if(!preview||!previewBytes)return ()=>{};try{return mountShip(host,preview,previewBytes,pending?undefined:{selected:selectedAttachment,onSelect:index=>{selectedAttachment=index;},onEdit:(index,placement)=>{void editPreview(repository,index,placement,render);},onError:message=>{error=message;render();}});}catch(e){host.textContent=String(e);return ()=>{};}}
+async function editPreview(repository:string,index:number,placement:ShipPlacement,render:()=>void){
+  if(!preview||pending||!preview.components[index]?.placement)return;
+  const next:Design={...preview,components:preview.components.map((part,n)=>n===index?{...part,placement}:part)};
+  const ticket=++epoch;pending=true;error="";notice="Resolving edited attachment…";render();
+  try{
+    let diagnostics:CollisionReport|null=null,budgetResult:BudgetReport|null=null;
+    const bytes=await exportShip(next,repository,(_,report,budget)=>{diagnostics=report;budgetResult=budget;});
+    if(ticket===epoch){preview=next;previewBytes=bytes;collisionReport=diagnostics;performanceReport=budgetResult;previewDirty=true;notice="Unsaved viewport edit · surface placement, interference and budgets recalculated.";}
+  }catch(e){if(ticket===epoch){error=String(e);notice="Edit rejected; previous preview retained.";}}
+  finally{if(ticket===epoch){pending=false;render();}}
+}
 const key=(r:string,p:string)=>r+"\n"+p;
-function reset(r:string,p:string){if(scope===key(r,p))return;scope=key(r,p);rows=[];draft=null;preview=null;previewBytes=null;collisionReport=null;performanceReport=null;proposal=null;editing=false;pending=false;loaded=false;error="";notice="";tab="designs";epoch++;}
+function reset(r:string,p:string){if(scope===key(r,p))return;scope=key(r,p);rows=[];draft=null;preview=null;previewBytes=null;collisionReport=null;performanceReport=null;previewDirty=false;selectedAttachment=null;proposal=null;editing=false;pending=false;loaded=false;error="";notice="";tab="designs";epoch++;}
 export async function loadSpacecraft(repository:string,project:string,render:()=>void){
   reset(repository,project);if(!project||pending)return;
   const ticket=++epoch;pending=true;error="";render();
@@ -32,7 +44,7 @@ export function spacecraftView(repository:string,project:string,components:()=>s
   const status=(error?'<p class="notice error" role="alert">'+esc(error)+'</p>':"")+(notice?'<p class="notice" role="status">'+esc(notice)+'</p>':"");
   const tabs='<div class="character-library-tabs">'+["designs","components","generators"].map(t=>'<button type="button" data-sc-action="tab-'+t+'" aria-pressed="'+(tab===t)+'">'+t[0].toUpperCase()+t.slice(1)+'</button>').join("")+'</div>';
   if(tab==="components")return '<h1>Spacecraft</h1>'+tabs+components();
-  if(preview&&tab==="designs")return '<h1>'+esc(preview.name)+' · Procedural preview</h1>'+tabs+status+'<div class="actions">'+button("close-preview","Back to designs")+'</div><div data-sc-preview style="height: min(65vh, 720px); min-height: 320px; width:100%; overflow:hidden"></div><p class="muted">Original native procedural draft · bow +X, up +Y · AI-tunable native geometry · Imported parts include additive attachments · surface-aligned additive mounts · orientation and license review required.</p>'+performancePanel()+collisionPanel();
+  if(preview&&tab==="designs")return '<h1>'+esc(preview.name)+' · Procedural preview</h1>'+tabs+status+'<div class="actions">'+button("close-preview","Back to designs")+(previewDirty?button("save-preview-edits","Save viewport edits"):"")+'</div><div data-sc-preview style="height: min(65vh, 720px); min-height: 320px; width:100%; overflow:hidden"></div><p class="muted">Original native procedural draft · bow +X, up +Y · AI-tunable native geometry · Imported parts include additive attachments · surface-aligned additive mounts · select an attachment to edit; linked copies update on release. Orientation and license review required.</p>'+performancePanel()+collisionPanel();
   if(tab==="generators")return '<h1>Spacecraft</h1>'+tabs+'<section class="panel"><h2>Procedural generators</h2><p>Native scout generator available: open a saved design and choose Generate preview. Third-party Blender generators are not integrated yet.</p></section>';
   if(!project)return '<h1>Spacecraft</h1>'+tabs+'<section class="panel"><p>Open a game project before creating a spacecraft design.</p><button data-page="Projects">Open Projects</button></section>';
   if(draft){
@@ -54,8 +66,20 @@ export async function spacecraftClick(target:HTMLElement,repository:string,proje
   if(action==="deduplicate-components"&&draft){draft={...draft,components:uniqueComponents(draft.components)};proposal=null;error="";notice="Removed identical attachments from draft. Save design to persist.";render();return;}
   if(action?.startsWith("remove-component-")&&draft){const index=Number(action.slice("remove-component-".length));if(Number.isInteger(index)&&index>=0&&index<draft.components.length){draft={...draft,components:draft.components.filter((_,n)=>n!==index)};proposal=null;error="";notice="Component removed from draft. Save design to persist.";render();}return;}
   if(action==="ai-discard"){proposal=null;notice="Proposal discarded.";render();return;}
-  if(action==="close-preview"){preview=null;previewBytes=null;collisionReport=null;performanceReport=null;draft=null;render();return;}
-  if(action==="generate"&&draft&&editing){const saved=rows.find(d=>d.id===draft?.id);if(!saved||JSON.stringify(saved)!==JSON.stringify(draft)){error="Save design changes before generating.";render();return;}const ticket=++epoch;pending=true;error="";notice="";render();try{let placed=0,diagnostics:CollisionReport|null=null,budgetResult:BudgetReport|null=null;const bytes=await exportShip(saved,repository,(count,report,budget)=>{placed=count;diagnostics=report;budgetResult=budget;});const path=await invoke<string>("spacecraft_store_preview",{repository,projectId:project,designId:saved.id,bytes:Array.from(bytes)});if(ticket===epoch){preview={...saved};previewBytes=bytes;collisionReport=diagnostics;performanceReport=budgetResult;notice="Generated GLB: "+path+" · "+(bytes.byteLength/1048576).toFixed(2)+" MiB · "+placed+" surface-aligned attachments · preview textures capped at 1024 px (512 px if needed)"+(uniqueComponents(saved.components).length<saved.components.length?" · identical attachments skipped":"");}}catch(e){if(ticket===epoch)error=String(e);}finally{if(ticket===epoch){pending=false;render();}}return;}
+  if(action==="close-preview"){if(previewDirty&&!window.confirm("Discard unsaved viewport edits?"))return;previewDirty=false;selectedAttachment=null;preview=null;previewBytes=null;collisionReport=null;performanceReport=null;draft=null;render();return;}
+  if(action==="save-preview-edits"&&preview&&previewBytes&&previewDirty){
+    const next=preview,bytes=previewBytes,ticket=++epoch;pending=true;error="";render();
+    let designSaved=false;
+    try{
+      const saved=await invoke<Design>("spacecraft_save",{repository,projectId:project,design:next,update:true});designSaved=true;
+      if(ticket!==epoch)return;
+      rows=rows.map(d=>d.id===saved.id?saved:d);preview=saved;
+      const path=await invoke<string>("spacecraft_store_preview",{repository,projectId:project,designId:saved.id,bytes:Array.from(bytes)});
+      if(ticket===epoch){previewDirty=false;notice="Saved viewport edits and regenerated GLB: "+path;}
+    }catch(e){if(ticket===epoch){error=String(e);notice=designSaved?"Design saved, GLB storage failed. Retry Save viewport edits.":"Viewport edits not saved.";}}
+    finally{if(ticket===epoch){pending=false;render();}}return;
+  }
+  if(action==="generate"&&draft&&editing){const saved=rows.find(d=>d.id===draft?.id);if(!saved||JSON.stringify(saved)!==JSON.stringify(draft)){error="Save design changes before generating.";render();return;}const ticket=++epoch;pending=true;error="";notice="";render();try{let placed=0,diagnostics:CollisionReport|null=null,budgetResult:BudgetReport|null=null;const bytes=await exportShip(saved,repository,(count,report,budget)=>{placed=count;diagnostics=report;budgetResult=budget;});const path=await invoke<string>("spacecraft_store_preview",{repository,projectId:project,designId:saved.id,bytes:Array.from(bytes)});if(ticket===epoch){preview={...saved};previewDirty=false;selectedAttachment=null;previewBytes=bytes;collisionReport=diagnostics;performanceReport=budgetResult;notice="Generated GLB: "+path+" · "+(bytes.byteLength/1048576).toFixed(2)+" MiB · "+placed+" surface-aligned attachments · preview textures capped at 1024 px (512 px if needed)"+(uniqueComponents(saved.components).length<saved.components.length?" · identical attachments skipped":"");}}catch(e){if(ticket===epoch)error=String(e);}finally{if(ticket===epoch){pending=false;render();}}return;}
   if(action==="back"){draft=null;error="";render();return;}
   if(action==="save"&&draft){const form=root.querySelector<HTMLFormElement>("#spacecraft-form");if(!form?.reportValidity())return;const ticket=++epoch;pending=true;error="";notice="";render();try{const saved=await invoke<Design>("spacecraft_save",{repository,projectId:project,design:draft,update:editing});if(ticket===epoch){rows=[...rows.filter(d=>d.id!==saved.id),saved].sort((a,b)=>a.name.localeCompare(b.name));draft=null;loaded=true;notice="Saved "+saved.name+".";}}catch(e){if(ticket===epoch)error=String(e);}finally{if(ticket===epoch){pending=false;render();}}}
 }

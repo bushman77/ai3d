@@ -498,7 +498,7 @@ function render() {
     unmountEditor=mountProjectEditor(app.querySelector<HTMLElement>("[data-editor-root]")!,p,()=>{previewCache.delete(p.path);previewFailures.delete(p.path);p.has_preview=true;});
     return;
   }
-  const scHost=app.querySelector<HTMLElement>("[data-sc-preview]");if(scHost)cleanupSpacecraftPreview=mountSpacecraftPreview(scHost);
+  const scHost=app.querySelector<HTMLElement>("[data-sc-preview]");if(scHost)cleanupSpacecraftPreview=mountSpacecraftPreview(scHost,settings.repository,()=>{if(page==="Spacecraft"&&!selected)render();});
   hydratePreviews();
   if(page==="Asset library"&&assetTab==="kits"){const kit=selectedKit(),asset=selectedAsset(),host=app.querySelector<HTMLElement>(".asset-inspector");if(kit&&asset&&host)assetInspectorCleanup=mountAssetInspector(host,settings.repository,kit,asset);else hydrateAssetThumbnails(app,settings.repository);}else if(awarePages.includes(page))hydrateAssetThumbnails(app,settings.repository);
   const kitInput=document.querySelector<HTMLInputElement>("#asset-kit-search");

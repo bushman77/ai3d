@@ -122,3 +122,23 @@ test("unknown texture dimensions prevent strict verification",()=>{
   const cost=measureAssemblyCost(mesh);assert.equal(cost.unknown_textures,1);
   assert.throws(()=>enforceBudget(evaluateBudget(cost,{...defaultBudget,mode:"strict"})),/unknown/);
 });
+
+const editorSource=await readFile(new URL("../src/placementEditor.ts",import.meta.url),"utf8");
+const editorJs=ts.transpileModule(editorSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/from ["']three["']/g,"from "+JSON.stringify(import.meta.resolve("three")));
+const {applyPlacementGesture}=await import("data:text/javascript;base64,"+Buffer.from(editorJs).toString("base64"));
+const placement={anchor:"engine_top",offset:[0,0,0],rotation_deg:[0,0,0],size_fraction:.1,mirror:false};
+const gesture={mode:"translate",translation:[.12,.2,.1],quaternion:[0,0,0,1],scale:[1,1,1]};
+test("viewport translation maps to normalized design offsets",()=>{
+  const p=applyPlacementGesture(placement,gesture,[12,2,10],[0,1,0]);assert.deepEqual(p.offset,[.01,.1,.01]);assert.deepEqual(placement.offset,[0,0,0]);
+});
+test("scale gesture remains uniform and bounded",()=>{
+  const p=applyPlacementGesture(placement,{...gesture,mode:"scale",scale:[1.2,1,1]},[12,2,10],[0,1,0]);near(p.size_fraction,.12);
+  assert.throws(()=>applyPlacementGesture(placement,{...gesture,mode:"scale",scale:[3,3,3]},[12,2,10],[0,1,0]),/outside supported/);
+});
+test("rotation is converted into mount-local Euler angles",()=>{
+  const normal=new THREE.Vector3(.3,1,0).normalize();
+  const alignment=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),normal);
+  const q=alignment.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI/6));
+  const p=applyPlacementGesture(placement,{...gesture,mode:"rotate",quaternion:q.toArray()},[12,2,10],normal.toArray());
+  near(p.rotation_deg[1],30);
+});
