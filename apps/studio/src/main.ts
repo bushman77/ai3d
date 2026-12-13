@@ -52,7 +52,7 @@ const semanticRoles=["architecture","station","interior","furniture","character"
 function semanticInspector(kit:AssetKit,asset:Asset){
   if(!asset.preview)return "<p>No GLB/glTF classification source.</p>";
   const record=semanticRows.find(r=>r.kit_id===kit.id&&r.path===asset.preview);const draft=semanticDraft?.kit_id===kit.id&&semanticDraft.path===asset.preview?semanticDraft.labels:record?.labels;
-  return '<section class="panel"><h3>Semantic classification</h3><p class="muted">Text metadata only · no geometry or vision verification. Select multiple roles; approval does not certify publishing rights.</p>'+(semanticError?'<p class="notice error">'+escape(semanticError)+'</p>':"")+'<button data-action="semantic-propose" '+(semanticBusy?"disabled":"")+'>'+(semanticBusy?"Classifying…":"Propose AI classification")+'</button><p>'+(record?"Saved classification":"Not classified")+'</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px">'+semanticRoles.map(r=>'<label><input type="checkbox" name="semantic-role" value="'+r+'" '+(draft?.roles.includes(r)?"checked":"")+'> '+r+'</label>').join("")+'</div><textarea id="semantic-description" rows="4" style="width:100%">'+escape(draft?.description||"")+'</textarea><button data-action="semantic-save" '+(semanticBusy?"disabled":"")+'>Approve and save classification</button></section>';
+  return '<section class="panel"><h3>Semantic classification</h3><p class="muted">Text metadata only · no geometry or vision verification. Select multiple roles; approval does not certify publishing rights.</p>'+(semanticError?'<p class="notice error">'+escape(semanticError)+'</p>':"")+'<button data-action="semantic-propose" '+(semanticBusy?"disabled":"")+'>'+(semanticBusy?"Classifying…":"Propose AI classification")+'</button><p>'+(record?(record.evidence==="ai_text_metadata"?"Automatically classified · not manually reviewed":"Saved · manually reviewed"):"Not classified")+'</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px">'+semanticRoles.map(r=>'<label><input type="checkbox" name="semantic-role" value="'+r+'" '+(draft?.roles.includes(r)?"checked":"")+'> '+r+'</label>').join("")+'</div><textarea id="semantic-description" rows="4" style="width:100%">'+escape(draft?.description||"")+'</textarea><button data-action="semantic-save" '+(semanticBusy?"disabled":"")+'>Approve and save classification</button></section>';
 }
 async function semanticAction(action:string){
   const kit=selectedKit(),asset=selectedAsset(),repository=settings.repository;if(!kit||!asset?.preview||semanticBusy||semanticBatch?.running)return;const path=asset.preview;
@@ -62,75 +62,69 @@ async function semanticAction(action:string){
   else{const result=await invoke<SemanticRecord>("semantic_asset_save",{repository,kitId:kit.id,path,labels});if(settings.repository===repository){semanticRows=[...semanticRows.filter(r=>r.kit_id!==kit.id||r.path!==path),result];semanticDraft=null;}}}catch(e){if(settings.repository===repository)semanticError=String(e);}finally{semanticBusy=false;render();}
 }
 
-type BatchState={repository:string;kitId:string;paths:string[];next:number;rows:SemanticRecord[];rejected:Set<string>;running:boolean;cancel:boolean;error:string;page:number;done:boolean;failed:{path:string;error:string}[]};
+type SemanticTask={kitId:string;path:string};
+type BatchState={repository:string;scope:string;tasks:SemanticTask[];next:number;saved:number;running:boolean;cancel:boolean;error:string;done:boolean;failed:{task:SemanticTask;error:string}[]};
 let semanticBatch:BatchState|null=null;
-function batchPanel(kit:AssetKit){
-  const paths=assetsFor(kit).flatMap(a=>a.preview?[a.preview]:[]);
-  const approved=paths.filter(path=>semanticRows.some(r=>r.kit_id===kit.id&&r.path===path)).length;
-  const b=semanticBatch?.repository===settings.repository&&semanticBatch.kitId===kit.id?semanticBatch:null;
-  const disabled=semanticBusy||Boolean(semanticBatch?.running);
-  let result='<section class="panel"><h3>Classify entire kit</h3><p class="muted">'+approved+' / '+paths.length+' previewable assets approved · filename and kit metadata only.</p>';
-  if(!b)return result+'<button data-action="semantic-batch-start" '+(disabled||approved===paths.length?"disabled":"")+'>Classify unreviewed assets</button></section>';
-  const pages=Math.max(1,Math.ceil(b.rows.length/20));const page=Math.min(b.page,pages-1);
-  result+='<progress value="'+b.next+'" max="'+Math.max(1,b.paths.length)+'" style="width:100%"></progress><p role="status">'+b.next+' / '+b.paths.length+' processed · ' +b.rows.length+' proposed · '+b.failed.length+' failed'+(b.running?' · Running':b.done?' · Complete':' · Paused')+'</p>';
+function semanticTasks(kits:AssetKit[]):SemanticTask[]{
+  return kits.flatMap(k=>[...new Set(assetsFor(k).flatMap(a=>a.preview?[a.preview]:[]))].map(path=>({kitId:k.id,path})));
+}
+function isClassified(t:SemanticTask){return semanticRows.some(r=>r.kit_id===t.kitId&&r.path===t.path);}
+function batchPanel(kit?:AssetKit){
+  const tasks=semanticTasks(kit?[kit]:(assetCatalog?.kits??[]));
+  const classified=tasks.filter(isClassified).length;
+  const manual=tasks.filter(t=>semanticRows.some(r=>r.kit_id===t.kitId&&r.path===t.path&&r.evidence==="user_reviewed_text_metadata")).length;
+  const b=semanticBatch?.repository===settings.repository?semanticBatch:null;
+  const disabled=semanticBusy||assetLoading||Boolean(b?.running);
+  let result='<section class="panel"><h3>'+(kit?"Automatic kit classification":"Automatic library classification")+'</h3><p class="muted">'+classified+' / '+tasks.length+' previewable assets classified and saved · '+manual+' manually reviewed. AI labels use text metadata only; licensing is separate.</p><div class="actions"><button data-action="'+(kit?"semantic-batch-start":"semantic-batch-all")+'" '+(disabled||classified===tasks.length?"disabled":"")+'> '+(kit?"Auto-classify remaining kit assets":"Auto-classify all imported kits")+'</button></div>';
+  if(!b)return result+'<p class="muted">Every successful batch is saved immediately. Restart Studio and run again to resume remaining assets. Edit any classification later in the model inspector.</p></section>';
+  result+='<p>Current job: '+escape(b.scope)+'</p><progress value="'+b.next+'" max="'+Math.max(1,b.tasks.length)+'" style="width:100%"></progress><p role="status">'+b.next+' / '+b.tasks.length+' processed · '+b.saved+' saved · '+b.failed.length+' failed'+(b.running?' · Running':b.done?' · Complete':' · Paused')+'</p>';
   if(b.error)result+='<p class="notice error">'+escape(b.error)+'</p>';
-  if(b.failed.length)result+='<details><summary>'+b.failed.length+' assets require retry or manual classification</summary>'+b.failed.map(f=>'<p><strong>'+escape(f.path.split("/").pop())+'</strong> · '+escape(f.error)+'</p>').join("")+'</details>'+(!b.running&&b.done?'<button data-action="semantic-batch-retry">Retry failed assets</button>':'');
-  result+='<div class="actions">'+(b.running?'<button data-action="semantic-batch-pause" '+(b.cancel?"disabled":"")+'>Pause after current request</button>':(!b.done?'<button data-action="semantic-batch-resume" '+(semanticBusy?"disabled":"")+'>Resume</button>':'')+'<button data-action="semantic-batch-save" '+(!b.rows.length||semanticBusy||b.running?"disabled":"")+'>Approve selected ('+b.rows.filter(r=>!b.rejected.has(r.path)).length+')</button><button data-action="semantic-batch-discard" '+(semanticBusy||b.running?"disabled":"")+'>Discard proposals</button>')+'</div>';
-  result+='<p class="muted">Uncheck any proposal you do not approve. Approved records are never overwritten by batch approval. Unsaved proposals are kept in this Studio session only.</p>';
-  for(const [offset,r] of b.rows.slice(page*20,page*20+20).entries()){
-    const index=page*20+offset;
-    result+='<div class="hub-row"><div><strong>'+escape(r.path.split("/").pop())+'</strong><small>'+escape(r.labels.roles.join(" · "))+'</small><p>'+escape(r.labels.description)+'</p></div><label><input type="checkbox" data-semantic-review="'+index+'" '+(!b.rejected.has(r.path)?"checked":"")+' '+(b.running||semanticBusy?"disabled":"")+'> Approve</label></div>';
-  }
-  return result+'<div class="actions"><button data-action="semantic-batch-prev" '+(page===0?"disabled":"")+'>Previous</button><span>Page '+(page+1)+' / '+pages+'</span><button data-action="semantic-batch-next" '+(page+1>=pages?"disabled":"")+'>Next</button></div></section>';
+  if(b.failed.length)result+='<details><summary>'+b.failed.length+' assets require retry</summary>'+b.failed.map(f=>'<p><strong>'+escape(f.task.path.split("/").pop())+'</strong> · '+escape(f.error)+'</p>').join("")+'</details>'+(!b.running&&b.done?'<button data-action="semantic-batch-retry">Retry failed assets</button>':'');
+  result+='<div class="actions">'+(b.running?'<button data-action="semantic-batch-pause" '+(b.cancel?"disabled":"")+'>Pause after current request</button>':(!b.done?'<button data-action="semantic-batch-resume" '+(semanticBusy?"disabled":"")+'>Resume</button>':''))+'</div><p class="muted">Saved results are available immediately. Existing classifications are preserved. AI-generated labels are not verified geometry or publication approval.</p></section>';
+  return result;
 }
 async function batchRun(b:BatchState){
   if(b.running||semanticBusy)return;b.running=true;b.cancel=false;b.error="";render();
-  try{while(b.next<b.paths.length&&!b.cancel&&semanticBatch===b&&settings.repository===b.repository){
-    let count=Math.min(6,b.paths.length-b.next),singleRetries=0;
+  try{while(b.next<b.tasks.length&&!b.cancel&&semanticBatch===b&&settings.repository===b.repository){
+    const kitId=b.tasks[b.next].kitId;
+    let count=0,singleRetries=0;
+    while(count<6&&b.next+count<b.tasks.length&&b.tasks[b.next+count].kitId===kitId)count++;
     while(!b.cancel&&semanticBatch===b&&settings.repository===b.repository){
-      const paths=b.paths.slice(b.next,b.next+count);
+      const batch=b.tasks.slice(b.next,b.next+count);
       try{
-        const rows=await invoke<SemanticRecord[]>("semantic_batch_propose",{repository:b.repository,kitId:b.kitId,paths});
+        const rows=await invoke<SemanticRecord[]>("semantic_batch_auto",{repository:b.repository,kitId,paths:batch.map(t=>t.path)});
         if(semanticBatch!==b||settings.repository!==b.repository)break;
-        b.rows.push(...rows);b.next+=paths.length;b.error="";break;
+        const returned=new Map(rows.map(r=>[r.kit_id+"\\n"+r.path,r]));
+        semanticRows=[...semanticRows.filter(r=>!returned.has(r.kit_id+"\\n"+r.path)),...rows];
+        b.saved+=rows.length;b.next+=batch.length;b.error="";break;
       }catch(e){
         if(semanticBatch!==b||settings.repository!==b.repository)break;
         const message=String(e);
-        // Only malformed model output is recoverable. Provider or source errors pause the job.
         if(!message.includes("SEMANTIC_INVALID:"))throw e;
         if(count>1){count=Math.max(1,Math.floor(count/2));b.error="Invalid AI response; retrying with "+count+" asset(s).";}
-        else if(singleRetries++<1){b.error="Retrying invalid classification for "+paths[0].split("/").pop();}
-        else{b.failed.push({path:paths[0],error:message});b.next++;b.error="";break;}
-        if(page==="Asset library"&&activeKit===b.kitId&&!activeAsset)render();
+        else if(singleRetries++<1){b.error="Retrying invalid classification for "+batch[0].path.split("/").pop();}
+        else{b.failed.push({task:batch[0],error:message});b.next++;b.error="";break;}
+        if(page==="Asset library"&&!activeAsset)render();
       }
     }
-    if(page==="Asset library"&&activeKit===b.kitId&&!activeAsset)render();
-  }b.done=b.next===b.paths.length;}catch(e){b.error=String(e);}finally{b.running=false;if(page==="Asset library"&&settings.repository===b.repository)render();}
+    if(page==="Asset library"&&!activeAsset)render();
+  }b.done=b.next===b.tasks.length;}catch(e){b.error=String(e);}finally{b.running=false;if(page==="Asset library"&&settings.repository===b.repository)render();}
 }
 async function batchAction(action:string){
-  const kit=selectedKit();if(!kit)return;
   let b=semanticBatch;
-  if(action==="semantic-batch-start"){
-    if(semanticBusy||b?.running)return;
-    if(b&&b.rows.length&&!window.confirm("Discard unsaved proposals from the previous kit?"))return;
-    const paths=[...new Set(assetsFor(kit).flatMap(a=>a.preview?[a.preview]:[]))].filter(path=>!semanticRows.some(r=>r.kit_id===kit.id&&r.path===path));
-    b={repository:settings.repository,kitId:kit.id,paths,next:0,rows:[],rejected:new Set(),running:false,cancel:false,error:"",page:0,done:false,failed:[]};semanticBatch=b;await batchRun(b);return;
+  if(action==="semantic-batch-start"||action==="semantic-batch-all"){
+    if(semanticBusy||assetLoading||b?.running)return;
+    const kit=selectedKit();
+    if(action==="semantic-batch-start"&&!kit)return;
+    const kits=action==="semantic-batch-all"?(assetCatalog?.kits??[]):kit?[kit]:[];
+    const tasks=semanticTasks(kits).filter(t=>!isClassified(t));
+    b={repository:settings.repository,scope:action==="semantic-batch-all"?"All imported kits":kit!.name,tasks,next:0,saved:0,running:false,cancel:false,error:"",done:false,failed:[]};semanticBatch=b;await batchRun(b);return;
   }
-  if(!b||b.repository!==settings.repository||b.kitId!==kit.id)return;
+  if(!b||b.repository!==settings.repository)return;
   if(action==="semantic-batch-pause"){b.cancel=true;render();return;}
-  if(action==="semantic-batch-prev"||action==="semantic-batch-next"){b.page=Math.max(0,b.page+(action.endsWith("prev")?-1:1));render();return;}
   if(b.running||semanticBusy)return;
   if(action==="semantic-batch-resume"){await batchRun(b);return;}
-  if(action==="semantic-batch-retry"&&b.done&&b.failed.length){b.paths=b.failed.map(f=>f.path).filter(path=>!semanticRows.some(r=>r.kit_id===b!.kitId&&r.path===path));b.next=0;b.failed=[];b.done=false;await batchRun(b);return;}
-  if(action==="semantic-batch-discard"){if(window.confirm("Discard unsaved classifications?")){semanticBatch=null;render();}return;}
-  if(action==="semantic-batch-save"){
-    const records=b.rows.filter(r=>!b.rejected.has(r.path));if(!records.length)return;
-    if(!window.confirm("Approve "+records.length+" selected text classifications?"))return;
-    semanticBusy=true;b.error="";render();
-    try{const saved=await invoke<SemanticRecord[]>("semantic_batch_save",{repository:b.repository,kitId:b.kitId,records});
-      if(settings.repository===b.repository&&semanticBatch===b){const fresh=await invoke<SemanticRecord[]>("semantic_asset_list",{repository:b.repository});semanticRows=fresh;const submitted=new Set(records.map(r=>r.path));b.rows=b.rows.filter(r=>!submitted.has(r.path));b.page=0;assetMessage="Approved "+saved.length+" new classifications; existing approved records preserved.";}
-    }catch(e){b.error=String(e);}finally{semanticBusy=false;render();}
-  }
+  if(action==="semantic-batch-retry"&&b.done&&b.failed.length){b.tasks=b.failed.map(f=>f.task).filter(t=>!isClassified(t));b.next=0;b.saved=0;b.failed=[];b.done=false;await batchRun(b);}
 }
 
 function registeredAssetPanel(){
@@ -153,7 +147,10 @@ const assetCategories=["All assets","Architecture","Furniture","Spacecraft","Cha
 const assetGroupsCache=new WeakMap<AssetKit,Asset[]>();
 function assetsFor(kit:AssetKit){let value=assetGroupsCache.get(kit);if(!value){value=groupAssets(kit);assetGroupsCache.set(kit,value);}return value;}
 const awarePages=["Characters","Architecture","Worlds","Spacecraft","Stations","Materials"];
-function assetMatchesWorkspace(a:Asset,workspace:string){
+function assetMatchesWorkspace(a:Asset,workspace:string,kitId:string){
+  const roles=semanticRows.find(r=>r.kit_id===kitId&&r.path===a.preview)?.labels.roles;
+  const byWorkspace:Record<string,string[]>={Characters:["character"],Architecture:["architecture","interior","furniture","mechanical","lighting","cabling"],Worlds:["architecture","terrain","station"],Spacecraft:["engines","cockpit","sensor","propulsion_detail","hull_detail","cabling"],Stations:["station","architecture","interior","furniture","mechanical","lighting","cabling"]};
+  if(roles&&byWorkspace[workspace])return roles.some(r=>byWorkspace[workspace].includes(r));
   const n=a.name.toLowerCase();
   const mechanical=/pipe|vent|clamp|computer|panel|plate|metal.?support|door|window|light|crate|rail|utility|platform|mechanical/.test(n);
   switch(workspace){
@@ -169,7 +166,7 @@ function assetMatchesWorkspace(a:Asset,workspace:string){
 function workspaceAssetPanel(){
   if(!awarePages.includes(page))return "";
   const ready=assetRepository===settings.repository&&assetCatalog!==null;
-  const rows=ready?assetCatalog!.kits.flatMap(kit=>assetsFor(kit).filter(a=>assetMatchesWorkspace(a,page)).map(asset=>({kit,asset}))):[];
+  const rows=ready?assetCatalog!.kits.flatMap(kit=>assetsFor(kit).filter(a=>assetMatchesWorkspace(a,page,kit.id)).map(asset=>({kit,asset}))):[];
   const matches=rows.filter(({kit,asset})=>!search||[kit.name,asset.name,...asset.paths].join(" ").toLowerCase().includes(search.toLowerCase()));
   return '<section class="panel"><div class="section-head"><h2>Relevant shared assets ('+rows.length+')</h2><div class="actions"><button data-page="Asset library">Import / manage assets</button><button data-action="refresh-asset-kits" '+(assetLoading?"disabled":"")+'>Refresh library</button></div></div><p class="muted">Imported once, visible across relevant workspaces. Associations are inferred from names and categories; inspect before use. No publishing approval implied.</p>'+
     (assetError?'<p role="alert" class="notice error">'+escape(assetError)+'</p>':"")+
@@ -190,7 +187,7 @@ function assetLibraryPanel(){
   if(!kit){
     const query=assetSearch.toLowerCase();
     const matching=kits.filter(k=>k.name.toLowerCase().includes(query)||k.models.some(p=>p.toLowerCase().includes(query)));
-    return '<section class="panel">'+header+'<p class="muted">Choose an asset kit to browse its models. Source files are kept intact.</p><input id="asset-kit-search" placeholder="Search kits and models…" aria-label="Search kits and models" value="'+escape(assetSearch)+'"><div class="asset-card-grid">'+matching.map(k=>'<button class="asset-model-card asset-kit-card" data-asset-open-kit="'+escape(k.id)+'"><span class="asset-kit-symbol">▦</span><strong>'+escape(k.name)+'</strong><small>'+assetsFor(k).length+' grouped assets · '+k.models.length+' source files</small><small>'+storageSize(k.bytes)+'</small><small>Browse kit ›</small></button>').join("")+'</div>'+(!matching.length&&!assetLoading?'<p class="muted">No matching kits. Import a ZIP to add assets.</p>':"")+'</section>';
+    return '<section class="panel">'+header+batchPanel()+'<p class="muted">Choose an asset kit to browse its models. Source files are kept intact.</p><input id="asset-kit-search" placeholder="Search kits and models…" aria-label="Search kits and models" value="'+escape(assetSearch)+'"><div class="asset-card-grid">'+matching.map(k=>'<button class="asset-model-card asset-kit-card" data-asset-open-kit="'+escape(k.id)+'"><span class="asset-kit-symbol">▦</span><strong>'+escape(k.name)+'</strong><small>'+assetsFor(k).length+' grouped assets · '+k.models.length+' source files</small><small>'+storageSize(k.bytes)+'</small><small>Browse kit ›</small></button>').join("")+'</div>'+(!matching.length&&!assetLoading?'<p class="muted">No matching kits. Import a ZIP to add assets.</p>':"")+'</section>';
   }
   const query=assetSearch.toLowerCase(),all=assetsFor(kit);
   const matching=all.filter(a=>(assetCategory==="All assets"||a.category===assetCategory)&&[a.name,...a.paths].some(p=>p.toLowerCase().includes(query)));
@@ -462,7 +459,6 @@ function render() {
   const scHost=app.querySelector<HTMLElement>("[data-sc-preview]");if(scHost)cleanupSpacecraftPreview=mountSpacecraftPreview(scHost);
   hydratePreviews();
   if(page==="Asset library"&&assetTab==="kits"){const kit=selectedKit(),asset=selectedAsset(),host=app.querySelector<HTMLElement>(".asset-inspector");if(kit&&asset&&host)assetInspectorCleanup=mountAssetInspector(host,settings.repository,kit,asset);else hydrateAssetThumbnails(app,settings.repository);}else if(awarePages.includes(page))hydrateAssetThumbnails(app,settings.repository);
-  for(const input of document.querySelectorAll<HTMLInputElement>("input[data-semantic-review]"))input.onchange=()=>{const b=semanticBatch;const row=b?.rows[Number(input.dataset.semanticReview)];if(b&&row){if(input.checked)b.rejected.delete(row.path);else b.rejected.add(row.path);render();}};
   const kitInput=document.querySelector<HTMLInputElement>("#asset-kit-search");
   if(kitInput)kitInput.oninput=()=>{const pos=kitInput.selectionStart;assetSearch=kitInput.value;assetPage=0;render();const next=document.querySelector<HTMLInputElement>("#asset-kit-search");next?.focus();next?.setSelectionRange(pos,pos);};
   const input = document.querySelector<HTMLInputElement>("#search");

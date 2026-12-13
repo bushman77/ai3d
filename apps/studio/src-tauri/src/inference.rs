@@ -437,7 +437,7 @@ pub(crate) fn plan_ship(app:&tauri::AppHandle,root:&std::path::Path,design:Value
     let saved_tuning:crate::spacecraft::Tuning=serde_json::from_value(design["tuning"].clone()).map_err(|e|e.to_string())?;
     if additive_only{
         candidates.retain(|c|matches!(c.slot.as_str(),"propulsion_detail"|"hull_detail"|"cabling"));
-        if candidates.is_empty(){return Err("No approved additive component candidates found. Approve propulsion_detail, hull_detail or cabling classifications in Asset Library first.".into());}
+        if candidates.is_empty(){return Err("No classified additive component candidates found. Auto-classify imported kits or assign propulsion_detail, hull_detail or cabling roles in Asset Library first.".into());}
         if existing.len()>=8{return Err("Design already contains eight component entries.".into());}
     }else{
         // Existing components stay addressable even if not ranked into this request's shortlist.

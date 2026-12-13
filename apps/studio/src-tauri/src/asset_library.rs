@@ -554,3 +554,63 @@ mod additive_tests{
         p.placement=None;assert!(validate_component_layout(&[p]).is_err());
     }
 }
+
+ // Automatically classified records are usable metadata, not human approval or license certification.
+fn merge_auto_semantics(rows:&mut Vec<SemanticRecord>,incoming:Vec<SemanticRecord>)->Vec<SemanticRecord>{
+    let mut result=Vec::new();
+    for mut row in incoming{
+        if let Some(old)=rows.iter().find(|r|r.kit_id==row.kit_id&&r.path==row.path){result.push(old.clone());continue;}
+        row.evidence="ai_text_metadata".into();
+        rows.push(row.clone());result.push(row);
+    }
+    result
+}
+fn write_semantics(root:&Path,rows:Vec<SemanticRecord>)->Result<(),String>{
+    if rows.len()>20_000{return Err("Semantic catalogue limit reached.".into());}
+    let dest=semantic_path(root)?;
+    let data=serde_json::to_vec_pretty(&SemanticCatalogue{schema:"ai3d.semantic_catalogue.v1".into(),records:rows}).map_err(|e|e.to_string())?;
+    if data.len() as u64>REGISTRY_LIMIT{return Err("Semantic catalogue too large.".into());}
+    let mut tmp=tempfile::NamedTempFile::new_in(dest.parent().ok_or("Missing catalogue parent")?).map_err(|e|e.to_string())?;
+    tmp.write_all(&data).map_err(|e|e.to_string())?;tmp.as_file().sync_all().map_err(|e|e.to_string())?;tmp.persist(dest).map_err(|e|e.to_string())?;
+    Ok(())
+}
+#[tauri::command]
+pub async fn semantic_batch_auto(app:AppHandle,repository:String,kit_id:String,paths:Vec<String>)->Result<Vec<SemanticRecord>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        if paths.is_empty()||paths.len()>6{return Err("Select 1–6 models per request.".into());}
+        let workspace=root(app.clone(),&repository)?;
+        let mut unique=std::collections::HashSet::new();
+        let prior=read_semantics(&workspace)?;
+        let mut kit_name=String::new();
+        let mut pending=Vec::new();
+        for path in &paths{
+            if !unique.insert(path){return Err("Duplicate source path.".into());}
+            kit_name=semantic_source(&workspace,&kit_id,path)?.0;
+            if !prior.iter().any(|r|r.kit_id==kit_id&&r.path==*path){pending.push(path.clone());}
+        }
+        let incoming=if pending.is_empty(){vec![]}else{
+            let labels=super::inference::classify_asset_batch(&app,&workspace,&kit_name,&pending)?;
+            pending.into_iter().zip(labels).map(|(path,labels)|SemanticRecord{kit_id:kit_id.clone(),path,labels,evidence:"ai_text_metadata".into()}).collect()
+        };
+        // Commit in the same native operation, before reporting progress to the UI.
+        // Re-read under lock so concurrent manual edits always win.
+        let _guard=SEMANTIC_LOCK.lock().map_err(|_|"Semantic catalogue lock unavailable.")?;
+        let mut rows=read_semantics(&workspace)?;
+        for row in &incoming{semantic_source(&workspace,&kit_id,&row.path)?;validate_semantic_labels(&row.labels)?;}
+        let added=!incoming.is_empty();
+        merge_auto_semantics(&mut rows,incoming);
+        let result=paths.iter().map(|path|rows.iter().find(|r|r.kit_id==kit_id&&r.path==*path).cloned().ok_or_else(||"Classification disappeared during save; retry.".to_owned())).collect::<Result<Vec<_>,_>>()?;
+        if added{write_semantics(&workspace,rows)?;}
+        Ok(result)
+    }).await.map_err(|e|e.to_string())?
+}
+#[cfg(test)]
+mod auto_semantic_tests{
+    use super::*;
+    fn record(path:&str,evidence:&str,role:&str)->SemanticRecord{SemanticRecord{kit_id:"kit".into(),path:path.into(),labels:SemanticLabels{roles:vec![role.into()],description:"Test label".into()},evidence:evidence.into()}}
+    #[test] fn preserves_manual_records_and_marks_new_ai_labels(){
+        let mut rows=vec![record("old.glb","user_reviewed_text_metadata","mechanical")];
+        let returned=merge_auto_semantics(&mut rows,vec![record("old.glb","unreviewed_text_metadata","other"),record("new.glb","user_reviewed_text_metadata","hull_detail")]);
+        assert_eq!(rows.len(),2);assert_eq!(returned[0].labels.roles,vec!["mechanical"]);assert_eq!(returned[0].evidence,"user_reviewed_text_metadata");assert_eq!(returned[1].evidence,"ai_text_metadata");
+    }
+}
