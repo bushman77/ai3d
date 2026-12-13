@@ -56,7 +56,7 @@ function semanticInspector(kit:AssetKit,asset:Asset){
 }
 async function semanticAction(action:string){
   const kit=selectedKit(),asset=selectedAsset(),repository=settings.repository;if(!kit||!asset?.preview||semanticBusy)return;const path=asset.preview;
-  const labels={roles:[...document.querySelectorAll<HTMLInputElement>(\'input[name="semantic-role"]:checked\')].map(v=>v.value),description:document.querySelector<HTMLTextAreaElement>("#semantic-description")?.value.trim()||""};
+  const labels={roles:[...document.querySelectorAll<HTMLInputElement>('input[name="semantic-role"]:checked')].map(v=>v.value),description:document.querySelector<HTMLTextAreaElement>("#semantic-description")?.value.trim()||""};
   semanticBusy=true;semanticError="";semanticDraft={kit_id:kit.id,path,labels};render();
   try{if(action==="semantic-propose"){const result=await invoke<SemanticLabels>("semantic_asset_propose",{repository,kitId:kit.id,path});if(settings.repository===repository)semanticDraft={kit_id:kit.id,path,labels:result};}
   else{const result=await invoke<SemanticRecord>("semantic_asset_save",{repository,kitId:kit.id,path,labels});if(settings.repository===repository){semanticRows=[...semanticRows.filter(r=>r.kit_id!==kit.id||r.path!==path),result];semanticDraft=null;}}}catch(e){if(settings.repository===repository)semanticError=String(e);}finally{semanticBusy=false;render();}
