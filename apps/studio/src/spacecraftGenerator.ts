@@ -6,7 +6,8 @@ import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {GLTFExporter} from "three/addons/exporters/GLTFExporter.js";
 export type Tuning={hull_height:number;hull_width:number;wing_sweep:number;engine_length:number;cockpit_length:number;detail_count:number;primary_color:string};
 export const defaultTuning:Tuning={hull_height:.20,hull_width:.56,wing_sweep:.26,engine_length:.25,cockpit_length:.145,detail_count:5,primary_color:"#345d83"};
-export type ShipComponent={kit_id:string;path:string;slot:"engines"|"cockpit"|"sensor"};
+export type ShipPlacement={anchor:"engine_top"|"hull_top"|"wing_top";offset:[number,number,number];rotation_deg:[number,number,number];size_fraction:number;mirror:boolean};
+export type ShipComponent={kit_id:string;path:string;slot:"engines"|"cockpit"|"sensor"|"propulsion_detail"|"hull_detail"|"cabling";placement?:ShipPlacement};
 export type ShipSpec={length_m:number;width_m:number;engines:number;tuning?:Tuning;components?:ShipComponent[]};
 export function buildShip(d:ShipSpec){
   if(!Number.isFinite(d.length_m)||!Number.isFinite(d.width_m)||d.length_m<0.1||d.width_m<0.1||!Number.isInteger(d.engines)||d.engines<1||d.engines>16)throw Error("Native scout generator supports 1–16 engines and positive dimensions.");
@@ -55,7 +56,27 @@ async function assembleShip(d:ShipSpec,repository:string){
     // Normalize a uniformly scaled asset to its role envelope. Imported axes are retained; no inferred orientation.
     model.position.sub(center);const target=part.slot==="engines"?Math.min(L*.28,W*.30/d.engines*2):part.slot==="cockpit"?Math.min(L*.32,W*.24):Math.min(L*.12,W*.15);
     wrapper.scale.setScalar(target/max);
-    if(part.slot==="engines"){
+    if(part.placement){
+      const t=part.placement, tuning=d.tuning??defaultTuning;
+      const radius=Math.min(H*.36,W*.23/d.engines);
+      const anchors:THREE.Vector3[]=t.anchor==="engine_top"?Array.from({length:d.engines},(_,j)=>new THREE.Vector3((-.475+tuning.engine_length/2)*L,radius,d.engines===1?0:(j/(d.engines-1)-.5)*W*.58)):t.anchor==="wing_top"?[new THREE.Vector3(-.23*L,-H*.12,.33*W)]:[new THREE.Vector3(-.08*L,H*.46,0)];
+      wrapper.scale.setScalar(Math.min(L,W)*t.size_fraction/max);
+      wrapper.rotation.set(...t.rotation_deg.map(v=>THREE.MathUtils.degToRad(v)) as [number,number,number]);
+      for(let j=0;j<anchors.length;j++){
+        const instance=j===0?wrapper:wrapper.clone(true);
+        instance.name="detail_"+part.slot+"_"+root.children.length+"_"+j;
+        instance.position.copy(anchors[j]).add(new THREE.Vector3(t.offset[0]*L,t.offset[1]*H,t.offset[2]*W));
+        // Lift the rotated bounds to contact the nominal mount surface; offsets allow intentional overlap.
+        instance.updateMatrixWorld(true);
+        const bounds=new THREE.Box3().setFromObject(instance);
+        instance.position.y+=instance.position.y-bounds.min.y;
+        root.add(instance);
+        if(t.mirror&&Math.abs(instance.position.z)>1e-5){
+          const reflected=new THREE.Group();reflected.name=instance.name+"_mirror";reflected.scale.z=-1;
+          reflected.add(instance.clone(true));root.add(reflected);
+        }
+      }
+    }else if(part.slot==="engines"){
       for(let j=0;j<d.engines;j++){const instance=j===0?wrapper:wrapper.clone(true);instance.name="imported_engine_"+j;instance.position.set(-.35*L,0,d.engines===1?0:(j/(d.engines-1)-.5)*W*.58);root.add(instance);for(const name of ["engine_","nozzle_","exhaust_"]){const old=root.getObjectByName(name+j);if(old){old.removeFromParent();disposeShip(old);}}}
     }else if(part.slot==="cockpit"){wrapper.name="imported_cockpit";wrapper.position.set(.18*L,H*.48,0);const old=root.getObjectByName("cockpit_canopy");if(old){old.removeFromParent();/* materials are unique to the canopy */disposeShip(old);}}
     else{wrapper.name="imported_sensor";wrapper.position.set(-.10*L,H*.55,0);}

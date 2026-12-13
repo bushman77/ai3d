@@ -355,10 +355,30 @@ pub async fn register_kit_asset(app:AppHandle,repository:String,kit_id:String,pa
 
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ShipComponent {pub kit_id:String,pub path:String,pub slot:String}
+pub(crate) struct ShipComponent {pub kit_id:String,pub path:String,pub slot:String,#[serde(default,skip_serializing_if="Option::is_none")] pub placement:Option<ShipPlacement>}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ShipPlacement{pub anchor:String,pub offset:[f64;3],pub rotation_deg:[f64;3],pub size_fraction:f64,pub mirror:bool}
+pub(crate) fn validate_component_layout(parts:&[ShipComponent])->Result<(),String>{
+    if parts.len()>8{return Err("At most eight component entries are supported.".into());}
+    let mut slots=std::collections::HashSet::new();
+    for p in parts{
+        if p.path.is_empty()||p.path.len()>1024||p.kit_id.is_empty()||p.kit_id.len()>128{return Err("Invalid component identity.".into());}
+        match p.slot.as_str(){
+            "engines"|"cockpit"|"sensor"=>{if p.placement.is_some()||!slots.insert(p.slot.as_str()){return Err("Replacement slots must be unique and use default placement.".into());}},
+            "propulsion_detail"|"hull_detail"|"cabling"=>{
+                let t=p.placement.as_ref().ok_or("Additive detail requires placement.")?;
+                if !matches!(t.anchor.as_str(),"engine_top"|"hull_top"|"wing_top")||t.offset.iter().any(|v|!(-0.15..=0.15).contains(v))||t.rotation_deg.iter().any(|v|!(-180.0..=180.0).contains(v))||!(0.025..=0.18).contains(&t.size_fraction)||t.anchor=="engine_top"&&t.mirror{return Err("Invalid additive placement: check anchor, offsets, rotation, size and symmetry.".into());}
+                if p.slot=="propulsion_detail"&&t.anchor!="engine_top"{return Err("Propulsion details must use engine_top.".into());}
+            },
+            _=>return Err("Unknown component slot.".into())
+        }
+    }
+    Ok(())
+}
 #[derive(Clone,Debug,Serialize)]
 pub(crate) struct ShipCandidate {pub kit_id:String,pub path:String,pub slot:String,pub name:String,pub kit:String,pub description:String}
-pub(crate) fn ship_candidates(root:&Path)->Result<Vec<ShipCandidate>,String>{
+fn all_ship_candidates(root:&Path)->Result<Vec<ShipCandidate>,String>{
     let labels=read_semantics(root)?;
     let mut out=vec![];
     for kit in catalog(root)?.kits {
@@ -367,7 +387,7 @@ pub(crate) fn ship_candidates(root:&Path)->Result<Vec<ShipCandidate>,String>{
             let low=name.to_ascii_lowercase();
             if !(low.ends_with(".glb")||low.ends_with(".gltf")){continue;}
             if let Some(record)=labels.iter().find(|r|r.kit_id==kit.id&&r.path==path){
-                for slot in ["engines","cockpit","sensor"]{if record.labels.roles.iter().any(|r|r==slot){out.push(ShipCandidate{kit_id:kit.id.clone(),path:path.clone(),slot:slot.into(),name:name.into(),kit:kit.name.clone(),description:record.labels.description.clone()});}}
+                for slot in ["engines","cockpit","sensor","propulsion_detail","hull_detail","cabling"]{if record.labels.roles.iter().any(|r|r==slot){out.push(ShipCandidate{kit_id:kit.id.clone(),path:path.clone(),slot:slot.into(),name:name.into(),kit:kit.name.clone(),description:record.labels.description.clone()});}}
                 continue;
             }
             let slot=if ["engine","thruster","propulsion","rocket","nozzle"].iter().any(|s|low.contains(s)){"engines"}
@@ -378,14 +398,23 @@ pub(crate) fn ship_candidates(root:&Path)->Result<Vec<ShipCandidate>,String>{
         }
     }
     out.sort_by(|a,b|a.slot.cmp(&b.slot).then(a.name.cmp(&b.name)).then(a.kit_id.cmp(&b.kit_id)).then(a.path.cmp(&b.path)));
-    // Cap each role independently so plentiful engines cannot crowd out other roles.
+    Ok(out)
+}
+pub(crate) fn ship_candidates(root:&Path,instruction:&str)->Result<Vec<ShipCandidate>,String>{
+    let all=all_ship_candidates(root)?;
+    let words:Vec<String>=instruction.to_ascii_lowercase().split(|c:char|!c.is_alphanumeric()).filter(|w|w.len()>3).map(str::to_owned).collect();
     let mut selected=vec![];
-    for slot in ["engines","cockpit","sensor"]{selected.extend(out.iter().filter(|v|v.slot==slot).take(12).cloned());}
+    for slot in ["engines","cockpit","sensor","propulsion_detail","hull_detail","cabling"]{
+        let mut items:Vec<_>=all.iter().filter(|v|v.slot==slot).collect();
+        items.sort_by_key(|v|{let name=v.name.to_ascii_lowercase();let desc=v.description.to_ascii_lowercase();std::cmp::Reverse(words.iter().map(|w|if name.contains(w){3}else if desc.contains(w){1}else{0}).sum::<u32>())});
+        selected.extend(items.into_iter().take(4).map(|v|{let mut v=v.clone();v.description=v.description.chars().take(140).collect();v}));
+    }
     Ok(selected)
 }
 pub(crate) fn validate_ship_components(root:&Path,parts:&[ShipComponent])->Result<(),String>{
+    validate_component_layout(parts)?;
     if parts.is_empty(){return Ok(());}
-    let candidates=ship_candidates(root)?;
+    let candidates=all_ship_candidates(root)?;
     for part in parts{if !candidates.iter().any(|v|v.kit_id==part.kit_id&&v.path==part.path&&v.slot==part.slot){return Err("Component is not in the current supported spacecraft catalogue.".into());}}
     Ok(())
 }
@@ -512,4 +541,15 @@ pub async fn semantic_batch_save(app:AppHandle,repository:String,kit_id:String,r
         tmp.write_all(&data).map_err(|e|e.to_string())?;tmp.as_file().sync_all().map_err(|e|e.to_string())?;tmp.persist(dest).map_err(|e|e.to_string())?;
         Ok(added)
     }).await.map_err(|e|e.to_string())?
+}
+
+#[cfg(test)]
+mod additive_tests{
+    use super::*;
+    #[test] fn validates_additive_layout(){
+        let mut p=ShipComponent{kit_id:"kit".into(),path:"fan.gltf".into(),slot:"propulsion_detail".into(),placement:Some(ShipPlacement{anchor:"engine_top".into(),offset:[0.0;3],rotation_deg:[0.0;3],size_fraction:0.08,mirror:false})};
+        assert!(validate_component_layout(&[p.clone()]).is_ok());
+        p.placement.as_mut().unwrap().mirror=true;assert!(validate_component_layout(&[p.clone()]).is_err());
+        p.placement=None;assert!(validate_component_layout(&[p]).is_err());
+    }
 }

@@ -419,13 +419,17 @@ pub(crate) fn classify_asset(app:&tauri::AppHandle,root:&std::path::Path,kit:&st
     super::asset_library::validate_semantic_labels(&labels)?;Ok(labels)
 }
 pub(crate) fn plan_ship(app:&tauri::AppHandle,root:&std::path::Path,design:Value,instruction:&str)->Result<ShipProposal,String>{
-    let candidates=super::asset_library::ship_candidates(root)?;
-    let system="You tune a procedural spacecraft generator. Output only one JSON object with keys tuning and explanation. Tuning must have exactly hull_height (0.12–0.36), hull_width (0.35–0.85), wing_sweep (0.12–0.38), engine_length (0.15–0.36), cockpit_length (0.08–0.22), detail_count (integer 0–12), primary_color (#RRGGBB). All dimensions are relative factors, not metres. Preserve all other design attributes. Change only supported parameters. You may also output components, an array of up to three objects with exactly kit_id, path, slot copied verbatim from supplied candidates. At most one per slot (engines replaces all engine bodies, cockpit replaces canopy, sensor adds dorsal detail). Preserve existing component selections unless requested to change them. If no suitable candidate, use an empty array or retain valid existing selections. Do not invent paths, claim to inspect images, or create new geometry types. Explanation must briefly describe actual changes.";
-    let messages=serde_json::json!([{"role":"system","content":system},{"role":"user","content":serde_json::json!({"saved_design":design,"refinement":instruction,"component_candidates":candidates}).to_string()}]);
+    let candidates=super::asset_library::ship_candidates(root,instruction)?;
+    let system="You tune a procedural spacecraft generator. Output only one JSON object with keys tuning and explanation. Tuning must have exactly hull_height (0.12–0.36), hull_width (0.35–0.85), wing_sweep (0.12–0.38), engine_length (0.15–0.36), cockpit_length (0.08–0.22), detail_count (integer 0–12), primary_color (#RRGGBB). All dimensions are relative factors, not metres. Preserve all other design attributes. Change only supported parameters. Output components as the complete resulting list, up to eight entries. Copy kit_id, path and slot verbatim from candidates or saved components. For engines, cockpit, sensor use at most one per slot and omit placement. For propulsion_detail, hull_detail, cabling include placement object with exactly anchor, offset, rotation_deg, size_fraction, mirror. Anchor is engine_top (replicated per engine, mirror false), hull_top (centreline), or wing_top (positive Z side). Propulsion_detail must use engine_top. Offset is [x,y,z] each between -0.15 and 0.15, relative to length, hull height, width. Rotation_deg is [x,y,z] each -180 to 180. Size_fraction is 0.025–0.18 of min(length,width), uniform scale of largest mesh dimension. Mirror true reflects hull or wing placement across Z; use wing_top and mirror true for bilateral detailing. Do not replace engines or cockpit when user asks for additive details. Preserve saved components unless requested to change. No suitable asset means retain prior list. Do not invent paths or claim visual inspection. Explanation briefly describes actual changes.";
+    let messages=serde_json::json!([{"role":"system","content":system},{"role":"user","content":serde_json::json!({"saved_design":&design,"refinement":instruction,"component_candidates":&candidates}).to_string()}]);
     let content=reasoning_json(app,root,messages)?;
     let proposal=parse_ship_proposal(&content)?;
-    let mut slots=std::collections::HashSet::new();
-    if proposal.components.len()>3||proposal.components.iter().any(|p|!slots.insert(p.slot.as_str())){return Err("Duplicate or excessive component slots.".into());}
+    super::asset_library::validate_component_layout(&proposal.components)?;
+    for part in &proposal.components{
+        let offered=candidates.iter().any(|c|c.kit_id==part.kit_id&&c.path==part.path&&c.slot==part.slot);
+        let existing=design["components"].as_array().is_some_and(|rows|rows.iter().any(|v|v["kit_id"].as_str()==Some(part.kit_id.as_str())&&v["path"].as_str()==Some(part.path.as_str())&&v["slot"].as_str()==Some(part.slot.as_str())));
+        if !offered&&!existing{return Err("AI selected a component outside the supplied shortlist.".into());}
+    }
     super::asset_library::validate_ship_components(root,&proposal.components)?;
     Ok(proposal)
 }

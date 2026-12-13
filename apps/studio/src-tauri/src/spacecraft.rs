@@ -28,8 +28,7 @@ fn directory(root:&Path,project:&str)->Result<PathBuf,String>{
 }
 fn validate(d:&Design,project:&str)->Result<(),String>{
     d.tuning.validate()?;
-    let mut slots=std::collections::HashSet::new();
-    if d.components.len()>3||d.components.iter().any(|p|!matches!(p.slot.as_str(),"engines"|"cockpit"|"sensor")||!slots.insert(p.slot.as_str())||p.path.len()>1024||p.kit_id.len()>128){return Err("Invalid or duplicate spacecraft component slot.".into());}
+    super::asset_library::validate_component_layout(&d.components)?;
     if d.schema!="ai3d.spacecraft_design.v1"||d.project_id!=project||!super::project_manager::valid_id(&d.id)||!super::project_manager::valid_id(&d.runtime_id){return Err("Invalid spacecraft identity.".into());}
     if d.name.trim().is_empty()||d.name.chars().count()>100||d.role.trim().is_empty()||d.role.chars().count()>100||d.name.chars().any(char::is_control)||d.role.chars().any(char::is_control)||d.prompt.trim().is_empty()||d.prompt.len()>16000||!(1..=10000).contains(&d.crew)||!(1..=128).contains(&d.engines)||!d.length_m.is_finite()||!d.width_m.is_finite()||!(0.1..=100000.0).contains(&d.length_m)||!(0.1..=100000.0).contains(&d.width_m){return Err("Invalid spacecraft specification.".into());}
     Ok(())
