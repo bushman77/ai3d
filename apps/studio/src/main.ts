@@ -62,7 +62,7 @@ async function semanticAction(action:string){
   else{const result=await invoke<SemanticRecord>("semantic_asset_save",{repository,kitId:kit.id,path,labels});if(settings.repository===repository){semanticRows=[...semanticRows.filter(r=>r.kit_id!==kit.id||r.path!==path),result];semanticDraft=null;}}}catch(e){if(settings.repository===repository)semanticError=String(e);}finally{semanticBusy=false;render();}
 }
 
-type BatchState={repository:string;kitId:string;paths:string[];next:number;rows:SemanticRecord[];rejected:Set<string>;running:boolean;cancel:boolean;error:string;page:number;done:boolean};
+type BatchState={repository:string;kitId:string;paths:string[];next:number;rows:SemanticRecord[];rejected:Set<string>;running:boolean;cancel:boolean;error:string;page:number;done:boolean;failed:{path:string;error:string}[]};
 let semanticBatch:BatchState|null=null;
 function batchPanel(kit:AssetKit){
   const paths=assetsFor(kit).flatMap(a=>a.preview?[a.preview]:[]);
@@ -72,9 +72,10 @@ function batchPanel(kit:AssetKit){
   let result='<section class="panel"><h3>Classify entire kit</h3><p class="muted">'+approved+' / '+paths.length+' previewable assets approved · filename and kit metadata only.</p>';
   if(!b)return result+'<button data-action="semantic-batch-start" '+(disabled||approved===paths.length?"disabled":"")+'>Classify unreviewed assets</button></section>';
   const pages=Math.max(1,Math.ceil(b.rows.length/20));const page=Math.min(b.page,pages-1);
-  result+='<progress value="'+b.next+'" max="'+Math.max(1,b.paths.length)+'" style="width:100%"></progress><p role="status">'+b.next+' / '+b.paths.length+' processed · '+b.rows.length+' proposed'+(b.running?' · Running':b.done?' · Complete':' · Paused')+'</p>';
+  result+='<progress value="'+b.next+'" max="'+Math.max(1,b.paths.length)+'" style="width:100%"></progress><p role="status">'+b.next+' / '+b.paths.length+' processed · ' +b.rows.length+' proposed · '+b.failed.length+' failed'+(b.running?' · Running':b.done?' · Complete':' · Paused')+'</p>';
   if(b.error)result+='<p class="notice error">'+escape(b.error)+'</p>';
-  result+='<div class="actions">'+(b.running?'<button data-action="semantic-batch-pause" '+(b.cancel?"disabled":"")+'>Pause after current request</button>':(!b.done?'<button data-action="semantic-batch-resume" '+(semanticBusy?"disabled":"")+'>Resume</button>':'')+'<button data-action="semantic-batch-save" '+(!b.rows.length||semanticBusy?"disabled":"")+'>Approve selected ('+b.rows.filter(r=>!b.rejected.has(r.path)).length+')</button><button data-action="semantic-batch-discard" '+(semanticBusy?"disabled":"")+'>Discard proposals</button>')+'</div>';
+  if(b.failed.length)result+='<details><summary>'+b.failed.length+' assets require retry or manual classification</summary>'+b.failed.map(f=>'<p><strong>'+escape(f.path.split("/").pop())+'</strong> · '+escape(f.error)+'</p>').join("")+'</details>'+(!b.running&&b.done?'<button data-action="semantic-batch-retry">Retry failed assets</button>':'');
+  result+='<div class="actions">'+(b.running?'<button data-action="semantic-batch-pause" '+(b.cancel?"disabled":"")+'>Pause after current request</button>':(!b.done?'<button data-action="semantic-batch-resume" '+(semanticBusy?"disabled":"")+'>Resume</button>':'')+'<button data-action="semantic-batch-save" '+(!b.rows.length||semanticBusy||b.running?"disabled":"")+'>Approve selected ('+b.rows.filter(r=>!b.rejected.has(r.path)).length+')</button><button data-action="semantic-batch-discard" '+(semanticBusy||b.running?"disabled":"")+'>Discard proposals</button>')+'</div>';
   result+='<p class="muted">Uncheck any proposal you do not approve. Approved records are never overwritten by batch approval. Unsaved proposals are kept in this Studio session only.</p>';
   for(const [offset,r] of b.rows.slice(page*20,page*20+20).entries()){
     const index=page*20+offset;
@@ -85,10 +86,24 @@ function batchPanel(kit:AssetKit){
 async function batchRun(b:BatchState){
   if(b.running||semanticBusy)return;b.running=true;b.cancel=false;b.error="";render();
   try{while(b.next<b.paths.length&&!b.cancel&&semanticBatch===b&&settings.repository===b.repository){
-    const paths=b.paths.slice(b.next,b.next+6);
-    const rows=await invoke<SemanticRecord[]>("semantic_batch_propose",{repository:b.repository,kitId:b.kitId,paths});
-    if(semanticBatch!==b||settings.repository!==b.repository)break;
-    b.rows.push(...rows);b.next+=paths.length;
+    let count=Math.min(6,b.paths.length-b.next),singleRetries=0;
+    while(!b.cancel&&semanticBatch===b&&settings.repository===b.repository){
+      const paths=b.paths.slice(b.next,b.next+count);
+      try{
+        const rows=await invoke<SemanticRecord[]>("semantic_batch_propose",{repository:b.repository,kitId:b.kitId,paths});
+        if(semanticBatch!==b||settings.repository!==b.repository)break;
+        b.rows.push(...rows);b.next+=paths.length;b.error="";break;
+      }catch(e){
+        if(semanticBatch!==b||settings.repository!==b.repository)break;
+        const message=String(e);
+        // Only malformed model output is recoverable. Provider or source errors pause the job.
+        if(!message.includes("SEMANTIC_INVALID:"))throw e;
+        if(count>1){count=Math.max(1,Math.floor(count/2));b.error="Invalid AI response; retrying with "+count+" asset(s).";}
+        else if(singleRetries++<1){b.error="Retrying invalid classification for "+paths[0].split("/").pop();}
+        else{b.failed.push({path:paths[0],error:message});b.next++;b.error="";break;}
+        if(page==="Asset library"&&activeKit===b.kitId&&!activeAsset)render();
+      }
+    }
     if(page==="Asset library"&&activeKit===b.kitId&&!activeAsset)render();
   }b.done=b.next===b.paths.length;}catch(e){b.error=String(e);}finally{b.running=false;if(page==="Asset library"&&settings.repository===b.repository)render();}
 }
@@ -99,13 +114,14 @@ async function batchAction(action:string){
     if(semanticBusy||b?.running)return;
     if(b&&b.rows.length&&!window.confirm("Discard unsaved proposals from the previous kit?"))return;
     const paths=[...new Set(assetsFor(kit).flatMap(a=>a.preview?[a.preview]:[]))].filter(path=>!semanticRows.some(r=>r.kit_id===kit.id&&r.path===path));
-    b={repository:settings.repository,kitId:kit.id,paths,next:0,rows:[],rejected:new Set(),running:false,cancel:false,error:"",page:0,done:false};semanticBatch=b;await batchRun(b);return;
+    b={repository:settings.repository,kitId:kit.id,paths,next:0,rows:[],rejected:new Set(),running:false,cancel:false,error:"",page:0,done:false,failed:[]};semanticBatch=b;await batchRun(b);return;
   }
   if(!b||b.repository!==settings.repository||b.kitId!==kit.id)return;
   if(action==="semantic-batch-pause"){b.cancel=true;render();return;}
   if(action==="semantic-batch-prev"||action==="semantic-batch-next"){b.page=Math.max(0,b.page+(action.endsWith("prev")?-1:1));render();return;}
   if(b.running||semanticBusy)return;
   if(action==="semantic-batch-resume"){await batchRun(b);return;}
+  if(action==="semantic-batch-retry"&&b.done&&b.failed.length){b.paths=b.failed.map(f=>f.path).filter(path=>!semanticRows.some(r=>r.kit_id===b!.kitId&&r.path===path));b.next=0;b.failed=[];b.done=false;await batchRun(b);return;}
   if(action==="semantic-batch-discard"){if(window.confirm("Discard unsaved classifications?")){semanticBatch=null;render();}return;}
   if(action==="semantic-batch-save"){
     const records=b.rows.filter(r=>!b.rejected.has(r.path));if(!records.length)return;

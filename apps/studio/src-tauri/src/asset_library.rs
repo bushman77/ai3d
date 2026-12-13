@@ -403,7 +403,9 @@ struct SemanticCatalogue{schema:String,records:Vec<SemanticRecord>}
 static SEMANTIC_LOCK:Mutex<()>=Mutex::new(());
 pub(crate) fn validate_semantic_labels(labels:&SemanticLabels)->Result<(),String>{
     let mut unique=std::collections::HashSet::new();
-    if labels.roles.is_empty()||labels.roles.len()>8||labels.roles.iter().any(|r|!SEMANTIC_ROLES.contains(&r.as_str())||!unique.insert(r))||labels.description.trim().is_empty()||labels.description.len()>600||labels.description.chars().any(char::is_control){return Err("Invalid semantic roles or description.".into());}
+    if labels.roles.is_empty()||labels.roles.len()>8{return Err("Expected 1–8 semantic roles.".into());}
+    for role in &labels.roles{if !SEMANTIC_ROLES.contains(&role.as_str()){return Err(format!("Unknown semantic role: {:?}",role.chars().take(80).collect::<String>()));}if !unique.insert(role){return Err(format!("Duplicate semantic role: {role}"));}}
+    if labels.description.trim().is_empty()||labels.description.len()>600||labels.description.chars().any(char::is_control){return Err("Description must be nonempty plain text, at most 600 bytes, without control characters.".into());}
     Ok(())
 }
 fn semantic_path(root:&Path)->Result<PathBuf,String>{library(root)?;Ok(root.join("assets/semantic_catalogue.json"))}
