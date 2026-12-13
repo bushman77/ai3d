@@ -302,7 +302,22 @@ pub async fn project_manager_update(repository: String, request: Request) -> Res
     tauri::async_runtime::spawn_blocking(move || {
         let root = super::checked_root(&repository)?;
         let _guard = LOCK.lock().map_err(|_| "Project registry is busy.")?;
-        apply(&root, request)
+        let action = match &request {
+            Request::Assign { id, path } => format!("assign id={id} path={path}"),
+            Request::Archive { paths } => format!("archive count={}", paths.len()),
+            Request::Restore { paths } => format!("restore count={}", paths.len()),
+            Request::Create { .. } => "create".into(),
+            Request::Rename { .. } => "rename".into(),
+            Request::Select { id } => format!("select {id:?}"),
+            Request::Unassign { .. } => "unassign".into(),
+        };
+        eprintln!("[PM-TRACE] received {action}");
+        let result = apply(&root, request);
+        match &result {
+            Ok(snapshot) => eprintln!("[PM-TRACE] completed {action}; active={:?}; assigned={}", snapshot.active, snapshot.projects.iter().map(|p| p.assets.len()).sum::<usize>()),
+            Err(error) => eprintln!("[PM-TRACE] failed {action}: {error}"),
+        }
+        result
     }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
