@@ -208,3 +208,24 @@ test("OPT-001 fingerprints encoded content, not filename",async()=>{
   const c=await imageFingerprint(new Uint8Array([1,2,4]).buffer,"image/png");
   assert.ok(a);assert.equal(a,b);assert.notEqual(a,c);
 });
+
+test("OPT-001 compares environment Euler angles and rotation order",()=>{
+  const a=pbr(null),b=pbr(null);a.envMapRotation.set(.2,.3,.4,"ZYX");b.envMapRotation.copy(a.envMapRotation);
+  assert.equal(deduplicateAssemblyResources(pair(a,b)).materials_removed,1);
+  const c=pbr(null),d=pbr(null);d.envMapRotation.y=.5;
+  assert.equal(deduplicateAssemblyResources(pair(c,d)).materials_removed,0);
+  const e=pbr(null),f=pbr(null);f.envMapRotation.order="ZYX";
+  assert.equal(deduplicateAssemblyResources(pair(e,f)).materials_removed,0);
+});
+test("OPT-001 compares physical material iridescence ranges",()=>{
+  const make=()=>new THREE.MeshPhysicalMaterial({iridescence:1});
+  assert.equal(deduplicateAssemblyResources(pair(make(),make())).materials_removed,1);
+  const a=make(),b=make();b.iridescenceThicknessRange=[100,500];
+  assert.equal(deduplicateAssemblyResources(pair(a,b)).materials_removed,0);
+});
+test("OPT-001 preserves custom shader hooks and incompatible clipping planes",()=>{
+  const a=pbr(null),b=pbr(null);b.onBeforeCompile=()=>{};
+  assert.equal(deduplicateAssemblyResources(pair(a,b)).materials_removed,0);
+  const c=pbr(null),d=pbr(null);d.clippingPlanes=[new THREE.Plane(new THREE.Vector3(1,0,0),0)];
+  assert.equal(deduplicateAssemblyResources(pair(c,d)).materials_removed,0);
+});

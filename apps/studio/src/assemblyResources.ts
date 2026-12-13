@@ -23,7 +23,11 @@ function comparable(value:unknown):unknown{
     return [value.constructor.name,...value.toArray().map(comparable)];
   if(value instanceof THREE.Matrix3||value instanceof THREE.Matrix4)
     return [value.constructor.name,...value.elements.map(comparable)];
-  if(Array.isArray(value)&&value.length===0)return ["empty-array"];
+  // Standard PBR materials include envMapRotation (Euler); physical
+  // materials also include a numeric iridescence thickness range.
+  if(value instanceof THREE.Euler)return ["euler",comparable(value.x),comparable(value.y),comparable(value.z),value.order];
+  if(Array.isArray(value)&&value.every(v=>typeof v==="number"))
+    return ["numeric-array",...value.map(comparable)];
   if(typeof value==="object"&&Object.getPrototypeOf(value)===Object.prototype){
     const entries=Object.entries(value);
     if(Object.getOwnPropertySymbols(value).length||entries.some(([,v])=>v!==null&&!["string","number","boolean","undefined"].includes(typeof v)))throw Error("Unsupported record");
