@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
+import {renderPublishingSources,openPublishingSources,publishingAction,recordPublishingDraft,savePublishingSource} from "./publishingSources";
 import {pipelinePanel,turnaroundReview,jobsPanel,jobFor,jobLocked,jobLaunchAvailable,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView, queueAction } from "./characterJobs";
 import {mountProjectEditor} from "./projectEditor";
 import {groupAssets,assetFormatLabel,hydrateAssetThumbnails,stopAssetThumbnails,retryAssetThumbnails,mountAssetInspector,type Asset} from "./assetBrowser";
@@ -13,10 +14,10 @@ type Settings = { repository: string; last_project: string | null; performance: 
 type Project = { name: string; kind: string; detail: string; path: string; evidence: string; modified: number; has_preview:boolean; has_design:boolean; character_complete:boolean; viewer_available:boolean };
 type Runtime = { name: string; location: string | null; detail: string };
 type Inventory = { projects: Project[]; runtimes: Runtime[]; warnings: string[] };
-type Page = "Home" | "Projects" | "Characters" | "Architecture" | "Worlds" | "Asset library" | "Exports" | "Model Hub" | "Job manager" | "Settings";
+type Page = "Home" | "Projects" | "Characters" | "Architecture" | "Worlds" | "Asset library" | "Exports" | "Publishing Sources" | "Model Hub" | "Job manager" | "Settings";
 const navigation: [Page,string][] = [
   ["Home","⌂"],["Projects","▤"],["Characters","♙"],["Architecture","▥"],["Worlds","◎"],
-  ["Asset library","▦"],["Exports","⇧"],["Model Hub","◈"],["Job manager","≡"],["Settings","⚒"]
+  ["Asset library","▦"],["Exports","⇧"],["Publishing Sources","⇪"],["Model Hub","◈"],["Job manager","≡"],["Settings","⚒"]
 ];
 const descriptions: Record<string,string> = {
   Characters:"Reference generation · multiview · shape · texture · rigging",
@@ -167,7 +168,7 @@ const webgl = (() => {
   } catch { return "WebGL2 unavailable"; }
 })();
 function leaveEditor(){unmountEditor?.();unmountEditor=null;selected=null;}
-function navigate(next: Page) { navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Asset library")void refreshAssetLibrary(); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
+function navigate(next: Page) { navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Asset library")void refreshAssetLibrary(); if(next==="Publishing Sources")void openPublishingSources(()=>{if(page==="Publishing Sources")render();}); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
 const previewFailures=new Map<string,string>();
 function art(p:Project){
   if(isDraft(p))return '<span class="project-art draft-art"><span aria-hidden="true">▤</span><small>Draft</small><span class="preview-state">Not generated</span></span>';
@@ -287,6 +288,7 @@ function content() {
   if (page==="Characters"&&characterEditorOpen&&characterRepository===settings.repository) return characterEditor();
   if (page==="Home") return home();
   if (page==="Model Hub") return renderModelHub();
+  if (page==="Publishing Sources") return renderPublishingSources();
   if (page==="Settings") return (returnToCharacterSettings&&characterDesign&&characterRepository===settings.repository?'<div class="actions"><button data-action="return-character-settings">← Return to character design</button></div>':"")+renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">Project renderers open in the central Studio workspace.</p></section>`,settings.performance,settings.image_generation);
   if (page==="Job manager") return '<div id="jobs-panel">'+jobsPanel()+'</div>';
   if(page==="Asset library"&&assetTab==="kits")return `<h1>Asset Library</h1>${assetTabs()}${assetLibraryPanel()}`;
@@ -307,7 +309,7 @@ function render() {
   app.innerHTML = `<div class="shell"><aside class="sidebar">
     <div class="brand"><span class="brand-mark">◇</span><div><strong>AI3D Studio</strong><small>DEVELOPMENT BUILD · 0.1</small></div></div>
     <div class="nav-label">WORKSPACES</div>
-    <nav>${navigation.map(([name,icon],i)=>`${i===7?'<div class="nav-label system">SYSTEM</div>':""}<button data-page="${name}" class="${page===name?"active":""}" ${page===name?'aria-current="page"':""}><span class="nav-icon">${icon}</span>${label(name)}</button>`).join("")}</nav>
+    <nav>${navigation.map(([name,icon],i)=>`${i===8?'<div class="nav-label system">SYSTEM</div>':""}<button data-page="${name}" class="${page===name?"active":""}" ${page===name?'aria-current="page"':""}><span class="nav-icon">${icon}</span>${label(name)}</button>`).join("")}</nav>
     <div class="sidebar-bottom"><small>Local workspace</small><span class="path">${escape(settings.repository||"No checkout selected")}</span></div>
     </aside><div class="main"><header><span>Workspace <span class="muted">/</span> ${escape(label(page))}${selected?` / ${escape(selected.name)}`:""}</span><span class="muted">${busy?"Scanning…":"Local mode"}</span></header>
     <main class="${selected?"editor-main":""}">${selected?"":error?`<div role="alert" class="notice error">${escape(error)} <button data-page="Settings">Settings</button></div>`:""}
@@ -516,6 +518,7 @@ async function scan() {
 app.addEventListener("click",async event=>{
   const target=(event.target as Element).closest<HTMLElement>("button");if(!target)return;
   if(starting)return;
+  if(target.dataset.publishAction&&page==="Publishing Sources"){await publishingAction(target,()=>{if(page==="Publishing Sources")render();});return;}
   if(target.dataset.action==="import-asset-zip"){if(page==="Asset library"&&!busy)await refreshAssetLibrary(true);return;}
   if(target.dataset.action==="refresh-asset-kits"){if(page==="Asset library")await refreshAssetLibrary();return;}
   if(target.dataset.assetTab){assetTab=target.dataset.assetTab==="outputs"?"outputs":"kits";activeAsset="";render();return;}
@@ -695,6 +698,7 @@ document.addEventListener("keydown",event=>{
 });
 app.addEventListener("input",event=>{
   const target=event.target;
+  if(target instanceof HTMLInputElement&&page==="Publishing Sources")recordPublishingDraft(target);
   if(!characterDesign||!(target instanceof HTMLInputElement||target instanceof HTMLTextAreaElement)||target.form?.id!=="character-design-form")return;
   if(target.name==="name"&&!characterSaved)characterDesign.name=target.value;
   else if(target.name==="positive_prompt")characterDesign.positive_prompt=target.value;
@@ -723,6 +727,7 @@ app.addEventListener("toggle",event=>{
 app.addEventListener("submit",async event=>{
   const form=event.target as HTMLFormElement;
   if(starting){event.preventDefault();return;}
+  if(form.id==="publishing-source-form"){event.preventDefault();await savePublishingSource(form,()=>{if(page==="Publishing Sources")render();});return;}
   if(form.id==="inference-form"){event.preventDefault();await saveInference(form,settings.repository,()=>{if(page==="Settings")render();});return;}
   if(form.dataset.installLocation){event.preventDefault();await saveInstallLocation(form,settings.repository,()=>{if(page==="Settings")render();});return;}
   if(form.dataset.dependencyForm){event.preventDefault();await configureDependency(form,settings.repository,()=>{if(page==="Settings")render();});return;}
