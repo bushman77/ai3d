@@ -1,6 +1,7 @@
 // Original procedural geometry, independent of third-party kits.
 import * as THREE from "three";
 import {loadKitModel} from "./assetBrowser";
+import {inspectInterference,type MountIntent,type CollisionReport} from "./spatialCollision";
 import {analyzeOrientation,mountingCorrection,type OrientationAnalysis} from "./assetOrientation";
 import {findTopSurface,alignToSurface,type SurfacePlacementReport} from "./spatialAssembly";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
@@ -97,6 +98,7 @@ async function assembleShip(d:ShipSpec,repository:string){
   const root=buildShip(d),L=d.length_m,W=d.width_m,H=Math.min(L,W)*(d.tuning??defaultTuning).hull_height;
   const sources=new Map<string,THREE.Object3D>();
   const orientations=new Map<string,OrientationAnalysis>();
+  const mountsForDiagnostics:MountIntent[]=[];
   const reports:(SurfacePlacementReport&{component:string;anchor:string;orientation_mode:string;candidate_mounting_up:[number,number,number]|null})[]=[];
   // Resolve replacement hosts first, independent of the order of the saved instructions.
   const parts=uniqueComponents(d.components??[]).sort((a,b)=>Number(Boolean(a.placement))-Number(Boolean(b.placement)));
@@ -134,6 +136,7 @@ async function assembleShip(d:ShipSpec,repository:string){
           const report=alignToSurface(instance,hit,q,t.offset[1]*H);
           reports.push({...report,component:part.path,anchor:t.anchor,orientation_mode:mode,candidate_mounting_up:analysis.mounting_up});
           root.add(instance);
+          mountsForDiagnostics.push({object:instance,host:hostName,clearance:report.clearance,source:part.path});
         }catch(e){throw Error("Cannot attach "+part.path+" to "+hostName+": "+String(e));}
       };
       for(const anchor of mounts){
@@ -145,10 +148,17 @@ async function assembleShip(d:ShipSpec,repository:string){
       for(let j=0;j<d.engines;j++){const instance=j===0?wrapper:wrapper.clone(true);instance.name="imported_engine_"+j;instance.position.set(-.35*L,0,d.engines===1?0:(j/(d.engines-1)-.5)*W*.58);root.add(instance);for(const name of ["engine_","nozzle_","exhaust_"]){const old=root.getObjectByName(name+j);if(old){old.removeFromParent();disposeShip(old);}}}
     }else if(part.slot==="cockpit"){wrapper.name="imported_cockpit";wrapper.position.set(.18*L,H*.48,0);const old=root.getObjectByName("cockpit_canopy");if(old){old.removeFromParent();/* materials are unique to the canopy */disposeShip(old);}}
     else{wrapper.name="imported_sensor";wrapper.position.set(-.10*L,H*.55,0);}
-  }root.userData.surfaceAttachments=reports;return root;}catch(e){disposeShip(root);throw e;}
+  }
+  const detailObjects=new Set(mountsForDiagnostics.map(m=>m.object));
+  // Inspect imported replacements as well as additive details, but do not test native-to-native intentional joins.
+  for(const child of root.children){if(child.name.startsWith("imported_"))mountsForDiagnostics.push({object:child,host:"",clearance:0,source:child.name});}
+  const structures=root.children.filter(o=>!detailObjects.has(o)&&(o instanceof THREE.Mesh||o instanceof THREE.Group));
+  root.userData.surfaceAttachments=reports;
+  root.userData.collisionDiagnostics=inspectInterference(structures,mountsForDiagnostics,Math.max(1e-6,Math.min(L,W)*1e-6));
+  return root;}catch(e){disposeShip(root);throw e;}
 }
 export function disposeShip(root:THREE.Object3D){const materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>(),geometries=new Set<THREE.BufferGeometry>();root.traverse(o=>{if(o instanceof THREE.Mesh){geometries.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material]){materials.add(m);for(const v of Object.values(m))if(v instanceof THREE.Texture)textures.add(v);}}});textures.forEach(t=>{t.dispose();const image=t.source.data;if(typeof ImageBitmap!=="undefined"&&image instanceof ImageBitmap)image.close();});geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());}
-export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:number)=>void){
+export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:number,diagnostics:CollisionReport)=>void){
   const root=await assembleShip(d,repository);
   try{
     const limit=16*1024*1024;
@@ -161,7 +171,7 @@ export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:n
         try{loaded=await new GLTFLoader().parseAsync(data,"");}
         catch(e){throw Error("Generated GLB failed re-import validation: "+String(e));}
         disposeShip(loaded.scene);
-        onPlaced?.((root.userData.surfaceAttachments as SurfacePlacementReport[]).length);
+        onPlaced?.((root.userData.surfaceAttachments as SurfacePlacementReport[]).length,root.userData.collisionDiagnostics as CollisionReport);
         return new Uint8Array(data);
       }
       if(maxTextureSize===512)throw Error("Preview GLB is "+(data.byteLength/1048576).toFixed(2)+" MiB even with 512 px textures; limit is 16 MiB. Remove a component or simplify its mesh.");

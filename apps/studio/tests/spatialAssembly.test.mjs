@@ -65,3 +65,36 @@ test("compact shapes and zero thickness surfaces do not invent a signed mounting
   const plane=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.MeshBasicMaterial());
   assert.equal(analyzeOrientation(plane).mounting_up,null);
 });
+
+const collisionSource=await readFile(new URL("../src/spatialCollision.ts",import.meta.url),"utf8");
+const collisionJs=ts.transpileModule(collisionSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/from ["']three["']/g,"from "+JSON.stringify(import.meta.resolve("three")));
+const {inspectInterference}=await import("data:text/javascript;base64,"+Buffer.from(collisionJs).toString("base64"));
+function checkPair(host,part,clearance=0){
+  host.name="host";part.name="attachment";
+  return inspectInterference([host],[{object:part,host:"host",source:"test",clearance}]);
+}
+test("flush box contact does not become a penetration warning",()=>{
+  const host=box(4,1,4),part=box(1,1,1);part.position.y=1;
+  assert.equal(checkPair(host,part).findings.length,0);
+});
+test("transverse triangle crossing is detected",()=>{
+  const host=box(3,1,3),part=box(1.2,1.2,1.2);part.position.set(.17,.4,.13);part.rotation.set(.21,.37,.18);
+  const r=checkPair(host,part);assert.equal(r.crossings,1);assert.equal(r.findings[0].kind,"surface_crossing");
+});
+test("contained mesh is flagged as unresolved rather than certified clear",()=>{
+  const r=checkPair(box(4,4,4),box(1,1,1));
+  assert.equal(r.crossings,0);assert.equal(r.unresolved,1);assert.equal(r.findings[0].kind,"bounds_overlap");
+});
+test("separated meshes produce no finding",()=>{
+  const part=box(1,1,1);part.position.x=10;
+  assert.equal(checkPair(box(2,2,2),part).findings.length,0);
+});
+test("negative clearance is explicitly reported",()=>{
+  const part=box(1,1,1);part.position.x=10;
+  assert.equal(checkPair(box(2,2,2),part,-.1).findings[0].kind,"negative_clearance");
+});
+test("attachment pairs are checked once",()=>{
+  const a=box(1,1,1),b=box(1,1,1);a.name="a";b.name="b";b.position.set(.2,.2,.2);
+  const r=inspectInterference([],[{object:a,host:"",source:"a",clearance:0},{object:b,host:"",source:"b",clearance:0}]);
+  assert.equal(r.checked_pairs,1);assert.equal(r.bounds_candidates,1);
+});
