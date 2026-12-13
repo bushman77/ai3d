@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
+import {loadSpacecraft,spacecraftView,spacecraftClick} from "./spacecraft";
 import {activeProject,projectCount,projectManagerList,refreshProjectManager,renderProjectManager,projectManagerClick,projectManagerSubmit,outputArchived} from "./projectManager";
 import {renderPublishingSources,openPublishingSources,publishingAction,recordPublishingDraft,savePublishingSource} from "./publishingSources";
 import {pipelinePanel,turnaroundReview,jobsPanel,jobFor,jobLocked,jobLaunchAvailable,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView, queueAction } from "./characterJobs";
@@ -217,7 +218,7 @@ const webgl = (() => {
   } catch { return "WebGL2 unavailable"; }
 })();
 function leaveEditor(){unmountEditor?.();unmountEditor=null;selected=null;}
-function navigate(next: Page) { if(next==="Projects")projectManagerList(); navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Asset library"||awarePages.includes(next))void refreshAssetLibrary(); if(next==="Publishing Sources")void openPublishingSources(()=>{if(page==="Publishing Sources")render();}); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
+function navigate(next: Page) { if(next==="Projects")projectManagerList(); navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Asset library"||awarePages.includes(next))void refreshAssetLibrary(); if(next==="Spacecraft")void loadSpacecraft(settings.repository,activeProject(settings.repository)?.id??"",()=>{if(page==="Spacecraft"&&!selected)render();}); if(next==="Publishing Sources")void openPublishingSources(()=>{if(page==="Publishing Sources")render();}); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
 const previewFailures=new Map<string,string>();
 function art(p:Project){
   if(isDraft(p))return '<span class="project-art draft-art"><span aria-hidden="true">▤</span><small>Draft</small><span class="preview-state">Not generated</span></span>';
@@ -328,6 +329,7 @@ function content() {
   if(selected)return `<section class="project-editor" data-editor-root="${escape(selected.path)}"></section>`;
   if (page==="Characters"&&characterEditorOpen&&characterRepository===settings.repository) return characterEditor();
   if (page==="Home") return home();
+  if(page==="Spacecraft")return spacecraftView(settings.repository,activeProject(settings.repository)?.id??"",workspaceAssetPanel);
   if (page==="Projects") return renderProjectManager(settings.repository,inventory?.projects??null,path=>{const output=projects().find(p=>p.path===path);return output?card(output):"";});
   if (page==="Model Hub") return renderModelHub();
   if (page==="Publishing Sources") return renderPublishingSources();
@@ -562,6 +564,7 @@ async function scan() {
 app.addEventListener("click",async event=>{
   const target=(event.target as Element).closest<HTMLElement>("button");if(!target)return;
   if(starting)return;
+  if(target.dataset.scAction&&page==="Spacecraft"&&!selected){await spacecraftClick(target,settings.repository,activeProject(settings.repository)?.id??"",app,()=>{if(page==="Spacecraft"&&!selected)render();});return;}
   if(target.dataset.pmAction&&page==="Projects"&&!selected){if(!busy)await projectManagerClick(target,settings.repository,app,()=>{if(page==="Projects"&&!selected)render();});return;}
   if(target.dataset.publishAction&&page==="Publishing Sources"){await publishingAction(target,()=>{if(page==="Publishing Sources")render();});return;}
   if(target.dataset.action==="import-asset-zip"){if(page==="Asset library"&&!busy)await refreshAssetLibrary(true);return;}
@@ -775,6 +778,7 @@ app.addEventListener("toggle",event=>{
 app.addEventListener("submit",async event=>{
   const form=event.target as HTMLFormElement;
   if(starting){event.preventDefault();return;}
+  if(form.id==="spacecraft-form"){event.preventDefault();return;}
   if(form.id==="game-project-form"){event.preventDefault();if(page==="Projects"&&!busy&&!selected)await projectManagerSubmit(settings.repository,app,()=>{if(page==="Projects"&&!selected)render();});return;}
   if(form.id==="publishing-source-form"){event.preventDefault();await savePublishingSource(form,()=>{if(page==="Publishing Sources")render();});return;}
   if(form.id==="inference-form"){event.preventDefault();await saveInference(form,settings.repository,()=>{if(page==="Settings")render();});return;}

@@ -1,0 +1,93 @@
+//! SC-001: persistent editable spacecraft specifications, no geometry generation.
+use serde::{Deserialize,Serialize};
+use std::{fs,io::{Read,Write},path::{Path,PathBuf},sync::Mutex};
+const LIMIT:u64=1024*1024;
+static LOCK:Mutex<()>=Mutex::new(());
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Design {
+    schema:String,id:String,project_id:String,name:String,runtime_id:String,role:String,
+    crew:u32,length_m:f64,width_m:f64,engines:u32,prompt:String,
+}
+fn directory(root:&Path,project:&str)->Result<PathBuf,String>{
+    let parent=super::project_manager::active_design_directory(root,project)?;
+    let dir=parent.join("spacecraft");
+    match fs::create_dir(&dir){Ok(())=>(),Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>(),Err(e)=>return Err(e.to_string())}
+    let meta=fs::symlink_metadata(&dir).map_err(|e|e.to_string())?;
+    if !meta.is_dir()||meta.file_type().is_symlink()||dir.canonicalize().map_err(|e|e.to_string())?!=dir{return Err("Unsafe spacecraft directory.".into());}
+    Ok(dir)
+}
+fn validate(d:&Design,project:&str)->Result<(),String>{
+    if d.schema!="ai3d.spacecraft_design.v1"||d.project_id!=project||!super::project_manager::valid_id(&d.id)||!super::project_manager::valid_id(&d.runtime_id){return Err("Invalid spacecraft identity.".into());}
+    if d.name.trim().is_empty()||d.name.chars().count()>100||d.role.trim().is_empty()||d.role.chars().count()>100||d.name.chars().any(char::is_control)||d.role.chars().any(char::is_control)||d.prompt.trim().is_empty()||d.prompt.len()>16000||!(1..=10000).contains(&d.crew)||!(1..=128).contains(&d.engines)||!d.length_m.is_finite()||!d.width_m.is_finite()||!(0.1..=100000.0).contains(&d.length_m)||!(0.1..=100000.0).contains(&d.width_m){return Err("Invalid spacecraft specification.".into());}
+    Ok(())
+}
+fn read(path:&Path,project:&str)->Result<Design,String>{
+    let meta=fs::symlink_metadata(path).map_err(|e|e.to_string())?;
+    if !meta.is_file()||meta.file_type().is_symlink()||meta.len()>LIMIT{return Err("Unsafe spacecraft metadata.".into());}
+    let mut bytes=Vec::new();fs::File::open(path).map_err(|e|e.to_string())?.take(LIMIT+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+    if bytes.len() as u64>LIMIT{return Err("Spacecraft metadata too large.".into());}
+    let d:Design=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;validate(&d,project)?;
+    if path.file_stem().and_then(|s|s.to_str())!=Some(d.id.as_str()){return Err("Spacecraft filename mismatch.".into());}Ok(d)
+}
+fn list(dir:&Path,project:&str)->Result<Vec<Design>,String>{
+    let mut out=Vec::new();
+    for item in fs::read_dir(dir).map_err(|e|e.to_string())?{
+        let path=item.map_err(|e|e.to_string())?.path();
+        if path.extension().and_then(|v|v.to_str())!=Some("json"){continue;}
+        if out.len()>=2000{return Err("Spacecraft design limit reached.".into());}
+        out.push(read(&path,project)?);
+    }
+    out.sort_by(|a,b|a.name.cmp(&b.name));Ok(out)
+}
+fn save(dir:&Path,project:&str,design:Design,update:bool)->Result<Design,String>{
+    validate(&design,project)?;
+    let path=dir.join(format!("{}.json",design.id));
+    match fs::symlink_metadata(&path){
+        Ok(_) if update=>{let old=read(&path,project)?;if old.runtime_id!=design.runtime_id{return Err("Runtime identity cannot change after creation.".into());}},
+        Ok(_)=>return Err("A design with this ID already exists.".into()),
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound&&!update=>(),
+        Err(e)=>return Err(e.to_string()),
+    }
+    let rows=list(dir,project)?;
+    if rows.iter().any(|d|d.id!=design.id&&d.runtime_id==design.runtime_id){return Err("Runtime model ID already exists in this project.".into());}
+    if !update&&rows.len()>=2000{return Err("Spacecraft design limit reached.".into());}
+    let mut temp=tempfile::NamedTempFile::new_in(dir).map_err(|e|e.to_string())?;
+    serde_json::to_writer_pretty(&mut temp,&design).map_err(|e|e.to_string())?;
+    temp.write_all(b"\n").map_err(|e|e.to_string())?;temp.as_file().sync_all().map_err(|e|e.to_string())?;
+    if update{temp.persist(&path).map_err(|e|e.to_string())?;}else{temp.persist_noclobber(&path).map_err(|e|e.to_string())?;}
+    Ok(design)
+}
+fn root(app:tauri::AppHandle,repository:&str)->Result<PathBuf,String>{
+    let root=super::checked_root(&super::load_settings(app)?.repository)?;
+    if super::checked_root(repository)?!=root{return Err("Workspace changed.".into());}Ok(root)
+}
+#[tauri::command]
+pub async fn spacecraft_list(app:tauri::AppHandle,repository:String,project_id:String)->Result<Vec<Design>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let _guard=LOCK.lock().map_err(|_|"Spacecraft lock unavailable.")?;
+        list(&directory(&root(app,&repository)?,&project_id)?,&project_id)
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn spacecraft_save(app:tauri::AppHandle,repository:String,project_id:String,design:Design,update:bool)->Result<Design,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let _guard=LOCK.lock().map_err(|_|"Spacecraft lock unavailable.")?;
+        save(&directory(&root(app,&repository)?,&project_id)?,&project_id,design,update)
+    }).await.map_err(|e|e.to_string())?
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    fn sample()->Design{Design{schema:"ai3d.spacecraft_design.v1".into(),id:"sunracer".into(),project_id:"spacenova".into(),name:"SunRacer".into(),runtime_id:"spacenova".into(),role:"Explorer".into(),crew:1,length_m:12.0,width_m:10.0,engines:2,prompt:"Design a blue scout.".into()}}
+    #[test] fn spacecraft_create_edit_and_reload(){
+        let dir=tempfile::tempdir().unwrap();let d=sample();
+        save(dir.path(),"spacenova",d.clone(),false).unwrap();
+        assert!(save(dir.path(),"spacenova",d.clone(),false).is_err());
+        let mut edited=d.clone();edited.length_m=14.0;
+        save(dir.path(),"spacenova",edited,true).unwrap();
+        assert_eq!(list(dir.path(),"spacenova").unwrap()[0].length_m,14.0);
+        let mut bad=d.clone();bad.id="../escape".into();assert!(save(dir.path(),"spacenova",bad,false).is_err());
+        assert!(save(dir.path(),"other",d,false).is_err());
+    }
+}

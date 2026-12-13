@@ -47,7 +47,7 @@ pub enum Request {
     Unassign { id: String, relative: String },
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.as_bytes()[0].is_ascii_lowercase()
         && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         && !id.ends_with('-')
@@ -426,3 +426,13 @@ mod tests {
         assert_eq!(fs::read(registry_path(&root)).unwrap(), b"broken");
     }
 }
+
+ // SC-001: use the validated active project directory, never a caller-supplied path.
+ pub(crate) fn active_design_directory(root: &Path, id: &str) -> Result<PathBuf,String> {
+     let _guard=LOCK.lock().map_err(|_|"Project registry lock unavailable.")?;
+     let registry=load_registry(root)?;
+     if registry.active.as_deref()!=Some(id){return Err("Open the intended game project first.".into());}
+     let entry=registry.projects.iter().find(|e|e.id==id).ok_or("Unknown project.")?;
+     load_manifest(entry)?;
+     Ok(entry.directory.clone())
+ }
