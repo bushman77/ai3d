@@ -357,19 +357,24 @@ pub async fn register_kit_asset(app:AppHandle,repository:String,kit_id:String,pa
 #[serde(deny_unknown_fields)]
 pub(crate) struct ShipComponent {pub kit_id:String,pub path:String,pub slot:String}
 #[derive(Clone,Debug,Serialize)]
-pub(crate) struct ShipCandidate {pub kit_id:String,pub path:String,pub slot:String,pub name:String,pub kit:String}
+pub(crate) struct ShipCandidate {pub kit_id:String,pub path:String,pub slot:String,pub name:String,pub kit:String,pub description:String}
 pub(crate) fn ship_candidates(root:&Path)->Result<Vec<ShipCandidate>,String>{
+    let labels=read_semantics(root)?;
     let mut out=vec![];
     for kit in catalog(root)?.kits {
         for path in kit.models{
             let name=path.rsplit('/').next().unwrap_or(&path);
             let low=name.to_ascii_lowercase();
             if !(low.ends_with(".glb")||low.ends_with(".gltf")){continue;}
+            if let Some(record)=labels.iter().find(|r|r.kit_id==kit.id&&r.path==path){
+                for slot in ["engines","cockpit","sensor"]{if record.labels.roles.iter().any(|r|r==slot){out.push(ShipCandidate{kit_id:kit.id.clone(),path:path.clone(),slot:slot.into(),name:name.into(),kit:kit.name.clone(),description:record.labels.description.clone()});}}
+                continue;
+            }
             let slot=if ["engine","thruster","propulsion","rocket","nozzle"].iter().any(|s|low.contains(s)){"engines"}
                 else if ["cockpit","canopy"].iter().any(|s|low.contains(s)){"cockpit"}
                 else if ["antenna","sensor","radar","scanner","dish"].iter().any(|s|low.contains(s)){"sensor"}
                 else{continue;};
-            out.push(ShipCandidate{kit_id:kit.id.clone(),path:path.clone(),slot:slot.into(),name:name.into(),kit:kit.name.clone()});
+            out.push(ShipCandidate{kit_id:kit.id.clone(),path:path.clone(),slot:slot.into(),name:name.into(),kit:kit.name.clone(),description:"Filename-based candidate; unreviewed.".into()});
         }
     }
     out.sort_by(|a,b|a.slot.cmp(&b.slot).then(a.name.cmp(&b.name)).then(a.kit_id.cmp(&b.kit_id)).then(a.path.cmp(&b.path)));
@@ -383,4 +388,83 @@ pub(crate) fn validate_ship_components(root:&Path,parts:&[ShipComponent])->Resul
     let candidates=ship_candidates(root)?;
     for part in parts{if !candidates.iter().any(|v|v.kit_id==part.kit_id&&v.path==part.path&&v.slot==part.slot){return Err("Component is not in the current supported spacecraft catalogue.".into());}}
     Ok(())
+}
+
+const SEMANTIC_ROLES:&[&str]=&["architecture","station","interior","furniture","character","terrain","mechanical","engines","cockpit","sensor","propulsion_detail","hull_detail","cabling","lighting","other"];
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SemanticLabels{pub roles:Vec<String>,pub description:String}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SemanticRecord{pub kit_id:String,pub path:String,pub labels:SemanticLabels,pub evidence:String}
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SemanticCatalogue{schema:String,records:Vec<SemanticRecord>}
+static SEMANTIC_LOCK:Mutex<()>=Mutex::new(());
+pub(crate) fn validate_semantic_labels(labels:&SemanticLabels)->Result<(),String>{
+    let mut unique=std::collections::HashSet::new();
+    if labels.roles.is_empty()||labels.roles.len()>8||labels.roles.iter().any(|r|!SEMANTIC_ROLES.contains(&r.as_str())||!unique.insert(r))||labels.description.trim().is_empty()||labels.description.len()>600||labels.description.chars().any(char::is_control){return Err("Invalid semantic roles or description.".into());}
+    Ok(())
+}
+fn semantic_path(root:&Path)->Result<PathBuf,String>{library(root)?;Ok(root.join("assets/semantic_catalogue.json"))}
+fn read_semantics(root:&Path)->Result<Vec<SemanticRecord>,String>{
+    let path=semantic_path(root)?;
+    match fs::symlink_metadata(&path){
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(vec![]),
+        Ok(m) if m.is_file()&&!m.file_type().is_symlink()&&m.len()<=REGISTRY_LIMIT=>{},
+        Ok(_)=>return Err("Unsafe semantic catalogue.".into()),Err(e)=>return Err(e.to_string())
+    }
+    let data:SemanticCatalogue=serde_json::from_reader(fs::File::open(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    if data.schema!="ai3d.semantic_catalogue.v1"||data.records.len()>20_000{return Err("Unsupported semantic catalogue.".into());}
+    for r in &data.records{validate_semantic_labels(&r.labels)?;}
+    Ok(data.records)
+}
+fn semantic_source(root:&Path,kit_id:&str,path:&str)->Result<(String,String),String>{
+    let catalog=catalog(root)?;
+    let kit=catalog.kits.iter().find(|k|k.id==kit_id).ok_or("Unknown kit.")?;
+    if !kit.models.iter().any(|p|p==path)||!["glb","gltf"].contains(&path.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str()){return Err("Select a manifest-listed GLB/glTF model.".into());}
+    let file=library(root)?.join(kit_id).join("content").join(safe_name(path)?);
+    if !file.is_file()||file.canonicalize().map_err(|e|e.to_string())?!=file{return Err("Model source unavailable or unsafe.".into());}
+    Ok((kit.name.clone(),path.to_owned()))
+}
+#[tauri::command]
+pub async fn semantic_asset_list(app:AppHandle,repository:String)->Result<Vec<SemanticRecord>,String>{
+    tauri::async_runtime::spawn_blocking(move||read_semantics(&root(app,&repository)?)).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn semantic_asset_propose(app:AppHandle,repository:String,kit_id:String,path:String)->Result<SemanticLabels,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let workspace=root(app.clone(),&repository)?;
+        let (kit,path)=semantic_source(&workspace,&kit_id,&path)?;
+        super::inference::classify_asset(&app,&workspace,&kit,&path)
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn semantic_asset_save(app:AppHandle,repository:String,kit_id:String,path:String,labels:SemanticLabels)->Result<SemanticRecord,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let workspace=root(app,&repository)?;
+        semantic_source(&workspace,&kit_id,&path)?;validate_semantic_labels(&labels)?;
+        let _guard=SEMANTIC_LOCK.lock().map_err(|_|"Semantic catalogue lock unavailable.")?;
+        let mut rows=read_semantics(&workspace)?;
+        rows.retain(|r|r.kit_id!=kit_id||r.path!=path);
+        if rows.len()>=20_000{return Err("Semantic catalogue limit reached.".into());}
+        let record=SemanticRecord{kit_id,path,labels,evidence:"user_reviewed_text_metadata".into()};
+        rows.push(record.clone());
+        let dest=semantic_path(&workspace)?;
+        let data=serde_json::to_vec_pretty(&SemanticCatalogue{schema:"ai3d.semantic_catalogue.v1".into(),records:rows}).map_err(|e|e.to_string())?;
+        if data.len() as u64>REGISTRY_LIMIT{return Err("Semantic catalogue too large.".into());}
+        let mut tmp=tempfile::NamedTempFile::new_in(dest.parent().ok_or("Missing catalogue parent")?).map_err(|e|e.to_string())?;
+        tmp.write_all(&data).map_err(|e|e.to_string())?;tmp.as_file().sync_all().map_err(|e|e.to_string())?;tmp.persist(dest).map_err(|e|e.to_string())?;
+        Ok(record)
+    }).await.map_err(|e|e.to_string())?
+}
+#[cfg(test)]
+mod semantic_tests{
+    use super::*;
+    #[test] fn rejects_unrecognized_and_duplicate_roles(){
+        let mut l=SemanticLabels{roles:vec!["mechanical".into(),"hull_detail".into()],description:"Candidate detail".into()};
+        assert!(validate_semantic_labels(&l).is_ok());
+        l.roles.push("mechanical".into());assert!(validate_semantic_labels(&l).is_err());
+        l.roles=vec!["arbitrary".into()];assert!(validate_semantic_labels(&l).is_err());
+    }
 }

@@ -1,0 +1,5 @@
+# Shared semantic catalogue (SC-004B/C initial)
+
+Asset Library → Imported assets → inspect a GLB/glTF model → Propose AI classification → review/edit roles and description → Approve and save. Manual classification also works. Records persist in assets/semantic_catalogue.json, keyed by kit and manifest path. The local default reasoning model uses the same managed runtime as spacecraft refinement. It receives only kit and path; evidence is user-reviewed text metadata, not vision or geometry certification. Existing source files and license records are unchanged.
+
+Spacecraft retrieval honors reviewed engines/cockpit/sensor roles and descriptions; reviewed labels override filename inference. Detail roles (propulsion_detail, hull_detail, cabling) are recorded for future additive assembly and must not be misrepresented as full engine replacements. Other workspaces can consume the shared semantic list; their UI filtering is not yet migrated. No batch classification or vision support yet. Test Rust and TS compilation, single classification, edit/save, restart persistence and spacecraft retrieval.

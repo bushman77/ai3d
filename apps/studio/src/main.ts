@@ -45,6 +45,22 @@ let assetSearch="",assetExpanded=new Set<string>(),assetEpoch=0;
 let assetTab:"kits"|"outputs"|"registered"="kits",assetCategory="All assets",assetPage=0,activeKit="",activeAsset="",assetInspectorCleanup:(()=>void)|null=null;
 type RegisteredAsset={id:string;name:string;category:string;kit_id:string;paths:string[];scope:string;revision:number;license_status:string};
 let registeredAssets:RegisteredAsset[]=[];
+type SemanticLabels={roles:string[];description:string};
+type SemanticRecord={kit_id:string;path:string;labels:SemanticLabels;evidence:string};
+let semanticRows:SemanticRecord[]=[],semanticDraft:{kit_id:string;path:string;labels:SemanticLabels}|null=null,semanticBusy=false,semanticError="";
+const semanticRoles=["architecture","station","interior","furniture","character","terrain","mechanical","engines","cockpit","sensor","propulsion_detail","hull_detail","cabling","lighting","other"];
+function semanticInspector(kit:AssetKit,asset:Asset){
+  if(!asset.preview)return "<p>No GLB/glTF classification source.</p>";
+  const record=semanticRows.find(r=>r.kit_id===kit.id&&r.path===asset.preview);const draft=semanticDraft?.kit_id===kit.id&&semanticDraft.path===asset.preview?semanticDraft.labels:record?.labels;
+  return '<section class="panel"><h3>Semantic classification</h3><p class="muted">Text metadata only · no geometry or vision verification. Select multiple roles; approval does not certify publishing rights.</p>'+(semanticError?'<p class="notice error">'+escape(semanticError)+'</p>':"")+'<button data-action="semantic-propose" '+(semanticBusy?"disabled":"")+'>'+(semanticBusy?"Classifying…":"Propose AI classification")+'</button><p>'+(record?"Saved classification":"Not classified")+'</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px">'+semanticRoles.map(r=>'<label><input type="checkbox" name="semantic-role" value="'+r+'" '+(draft?.roles.includes(r)?"checked":"")+'> '+r+'</label>').join("")+'</div><textarea id="semantic-description" rows="4" style="width:100%">'+escape(draft?.description||"")+'</textarea><button data-action="semantic-save" '+(semanticBusy?"disabled":"")+'>Approve and save classification</button></section>';
+}
+async function semanticAction(action:string){
+  const kit=selectedKit(),asset=selectedAsset(),repository=settings.repository;if(!kit||!asset?.preview||semanticBusy)return;const path=asset.preview;
+  const labels={roles:[...document.querySelectorAll<HTMLInputElement>(\'input[name="semantic-role"]:checked\')].map(v=>v.value),description:document.querySelector<HTMLTextAreaElement>("#semantic-description")?.value.trim()||""};
+  semanticBusy=true;semanticError="";semanticDraft={kit_id:kit.id,path,labels};render();
+  try{if(action==="semantic-propose"){const result=await invoke<SemanticLabels>("semantic_asset_propose",{repository,kitId:kit.id,path});if(settings.repository===repository)semanticDraft={kit_id:kit.id,path,labels:result};}
+  else{const result=await invoke<SemanticRecord>("semantic_asset_save",{repository,kitId:kit.id,path,labels});if(settings.repository===repository){semanticRows=[...semanticRows.filter(r=>r.kit_id!==kit.id||r.path!==path),result];semanticDraft=null;}}}catch(e){if(settings.repository===repository)semanticError=String(e);}finally{semanticBusy=false;render();}
+}
 function registeredAssetPanel(){
   const current=assetRepository===settings.repository?registeredAssets:[];
   return '<section class="panel"><div class="section-head"><h2>Registered assets ('+current.length+')</h2><button data-action="refresh-asset-kits">Refresh</button></div><p class="muted">Shared library · Explicit registrations reference existing source files. License review is required before publication.</p>'+
@@ -98,7 +114,7 @@ function assetLibraryPanel(){
   const kit=selectedKit(),asset=selectedAsset();
   const header='<div class="section-head"><h2>Imported asset kits</h2><div class="actions"><button class="primary" data-action="import-asset-zip" '+(busy||assetLoading?"disabled":"")+'>+ Import ZIP</button><button data-action="refresh-asset-kits" '+(assetLoading?"disabled":"")+'>Refresh kits</button></div></div><p class="path">'+escape(current?.path||settings.repository+"/assets/kits")+'</p>'+
     (assetLoading?'<p role="status">Reading or importing asset kits…</p>':"")+(assetError?'<p role="alert" class="notice error">'+escape(assetError)+'</p>':"")+(assetMessage?'<p role="status" class="notice">'+escape(assetMessage)+'</p>':"")+(current?.warnings||[]).map(w=>'<p class="muted">'+escape(w)+'</p>').join("");
-  if(kit&&asset)return '<section class="panel">'+header+'<div class="actions"><button data-action="back-asset-grid">← Back to '+escape(kit.name)+'</button></div><h2>'+escape(asset.name)+'</h2><div class="actions"><button class="primary" data-action="register-kit-asset" '+(assetLoading?"disabled":"")+'>Register shared asset</button></div><div class="asset-inspector"><div><div class="asset-inspector-viewport"></div><p class="asset-inspector-status muted" role="status">Loading model…</p></div><aside><h3>Model inspector</h3><p class="asset-inspector-stats muted">Geometry not loaded</p><p>Category: '+escape(asset.category)+' (inferred)</p><h3>Source formats</h3>'+asset.paths.map(p=>'<p class="path">'+escape(p)+'</p>').join("")+'<h3>Licensing</h3><p class="muted">Review source license before publishing.</p>'+kit.license_files.slice(0,50).map(p=>'<p class="path">'+escape(p)+'</p>').join("")+'</aside></div></section>';
+  if(kit&&asset)return '<section class="panel">'+header+'<div class="actions"><button data-action="back-asset-grid">← Back to '+escape(kit.name)+'</button></div><h2>'+escape(asset.name)+'</h2><div class="actions"><button class="primary" data-action="register-kit-asset" '+(assetLoading?"disabled":"")+'>Register shared asset</button></div><div class="asset-inspector"><div><div class="asset-inspector-viewport"></div><p class="asset-inspector-status muted" role="status">Loading model…</p></div><aside><h3>Model inspector</h3><p class="asset-inspector-stats muted">Geometry not loaded</p><p>Category: '+escape(asset.category)+' (inferred)</p><h3>Source formats</h3>'+asset.paths.map(p=>'<p class="path">'+escape(p)+'</p>').join("")+'<h3>Licensing</h3><p class="muted">Review source license before publishing.</p>'+kit.license_files.slice(0,50).map(p=>'<p class="path">'+escape(p)+'</p>').join("")+'</aside></div>'+semanticInspector(kit,asset)+'</section>';
   if(!kit){
     const query=assetSearch.toLowerCase();
     const matching=kits.filter(k=>k.name.toLowerCase().includes(query)||k.models.some(p=>p.toLowerCase().includes(query)));
@@ -113,7 +129,7 @@ function assetLibraryPanel(){
 async function refreshAssetLibrary(importZip=false){
   if(assetLoading)return;
   const repository=settings.repository,version=++assetEpoch;
-  if(assetRepository!==repository){registeredAssets=[];assetCatalog=null;assetExpanded.clear();assetSearch="";activeKit="";activeAsset="";assetPage=0;}
+  if(assetRepository!==repository){semanticRows=[];semanticDraft=null;semanticError="";registeredAssets=[];assetCatalog=null;assetExpanded.clear();assetSearch="";activeKit="";activeAsset="";assetPage=0;}
   assetRepository=repository;assetLoading=true;assetError="";assetMessage="";if(page==="Asset library")render();
   try{
     if(importZip){const kit=await invoke<AssetKit|null>("import_asset_zip",{repository});if(version===assetEpoch&&settings.repository===repository&&kit){assetMessage="Imported or already present: "+kit.name+" · "+kit.models.length+" model files.";assetExpanded.add(kit.id);activeKit=kit.id;activeAsset="";assetTab="kits";assetSearch="";assetCategory="All assets";assetPage=0;}}
@@ -121,6 +137,8 @@ async function refreshAssetLibrary(importZip=false){
     if(version===assetEpoch&&settings.repository===repository)assetCatalog=next;
     const rows=await invoke<RegisteredAsset[]>("list_registered_assets",{repository});
     if(version===assetEpoch&&settings.repository===repository)registeredAssets=rows;
+    const semantic=await invoke<SemanticRecord[]>("semantic_asset_list",{repository});
+    if(version===assetEpoch&&settings.repository===repository)semanticRows=semantic;
   }catch(e){if(version===assetEpoch)assetError=String(e);}
   finally{if(version===assetEpoch){assetLoading=false;if((page==="Asset library"||awarePages.includes(page))&&settings.repository===repository&&!selected&&!characterEditorOpen)render();}}
 }
@@ -573,6 +591,7 @@ app.addEventListener("click",async event=>{
   if(target.dataset.action==="import-asset-zip"){if(page==="Asset library"&&!busy)await refreshAssetLibrary(true);return;}
   if(target.dataset.action==="refresh-asset-kits"){if(page==="Asset library"||awarePages.includes(page))await refreshAssetLibrary();return;}
   if(target.dataset.action==="register-kit-asset"){if(page==="Asset library")await registerSelectedAsset();return;}
+  if(target.dataset.action==="semantic-propose"||target.dataset.action==="semantic-save"){void semanticAction(target.dataset.action);return;}
   if(target.dataset.contextKit&&target.dataset.contextModel){navigationVersion++;leaveEditor();characterEditorOpen=false;page="Asset library";assetTab="kits";activeKit=target.dataset.contextKit;activeAsset=target.dataset.contextModel;render();return;}
   if(target.dataset.registeredOpen){const row=registeredAssets.find(a=>a.id===target.dataset.registeredOpen);const kit=assetCatalog?.kits.find(k=>k.id===row?.kit_id);const asset=kit&&row?assetsFor(kit).find(a=>a.paths.length===row.paths.length&&a.paths.every(p=>row.paths.includes(p))):undefined;if(kit&&asset){assetTab="kits";activeKit=kit.id;activeAsset=asset.key;}else{assetError="Registered source is unavailable. Refresh or restore the source kit.";}render();return;}
   if(target.dataset.assetTab){assetTab=target.dataset.assetTab==="outputs"?"outputs":target.dataset.assetTab==="registered"?"registered":"kits";activeAsset="";render();return;}
