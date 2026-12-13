@@ -103,3 +103,6 @@ gestures/*.FBX
 # PM-001 local game-project registry and default metadata storage.
 /.ai3d-projects.json
 /projects/
+
+# AL-001 local asset registry metadata
+/assets/registry.json
