@@ -335,3 +335,15 @@ main.editor-main{padding:0;display:flex;flex-direction:column;overflow:hidden}
 .pm-editor{max-width:640px;margin-bottom:20px}.pm-editor form{display:grid;gap:12px}.pm-editor label{display:grid;gap:6px;color:var(--muted)}
 .pm-editor .actions{flex-wrap:wrap}.pm-unassigned{margin-top:24px}.pm-unassigned h2{margin:0}
 .pm-asset-card{display:flex;flex-direction:column;gap:7px;min-width:0}.pm-asset-card>.project-card{width:100%;flex:1}.pm-asset-card>button[data-pm-action]{overflow-wrap:anywhere}.pm-asset-card .panel{min-width:0;overflow-wrap:anywhere}
+
+/* AL-002A: compact selectable inventory cards. */
+.pm-select-shell {position:relative; min-width:0; align-self:start;}
+.pm-select-shell .project-card {width:100%;}
+.pm-select-shell.pm-selected > button {outline:2px solid #75b5ff; outline-offset:-2px; background:#2c425c;}
+.pm-selection-mark {display:none;position:absolute;left:8px;top:8px;background:#285b93;color:white;border-radius:50%;width:24px;height:24px;line-height:24px;text-align:center;pointer-events:none;z-index:1;}
+.pm-selected .pm-selection-mark {display:block;}
+.pm-card-options {position:absolute;right:6px;top:6px;z-index:2;}
+.pm-card-options[open] {z-index:5;}
+.pm-card-options summary {list-style:none;cursor:pointer;border:1px solid #53647a;background:#202b38;color:white;border-radius:5px;padding:2px 9px;font-size:18px;line-height:24px;}
+.pm-card-options summary::-webkit-details-marker {display:none;}
+.pm-card-options > .panel {position:absolute;right:0;min-width:165px;display:grid;gap:5px;padding:8px;background:#202b38;}
