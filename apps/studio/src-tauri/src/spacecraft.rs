@@ -9,6 +9,7 @@ pub struct Design {
     schema:String,id:String,project_id:String,name:String,runtime_id:String,role:String,
     crew:u32,length_m:f64,width_m:f64,engines:u32,prompt:String,
     #[serde(default)] tuning:Tuning,
+    #[serde(default)] components:Vec<super::asset_library::ShipComponent>,
 }
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +28,8 @@ fn directory(root:&Path,project:&str)->Result<PathBuf,String>{
 }
 fn validate(d:&Design,project:&str)->Result<(),String>{
     d.tuning.validate()?;
+    let mut slots=std::collections::HashSet::new();
+    if d.components.len()>3||d.components.iter().any(|p|!matches!(p.slot.as_str(),"engines"|"cockpit"|"sensor")||!slots.insert(p.slot.as_str())||p.path.len()>1024||p.kit_id.len()>128){return Err("Invalid or duplicate spacecraft component slot.".into());}
     if d.schema!="ai3d.spacecraft_design.v1"||d.project_id!=project||!super::project_manager::valid_id(&d.id)||!super::project_manager::valid_id(&d.runtime_id){return Err("Invalid spacecraft identity.".into());}
     if d.name.trim().is_empty()||d.name.chars().count()>100||d.role.trim().is_empty()||d.role.chars().count()>100||d.name.chars().any(char::is_control)||d.role.chars().any(char::is_control)||d.prompt.trim().is_empty()||d.prompt.len()>16000||!(1..=10000).contains(&d.crew)||!(1..=128).contains(&d.engines)||!d.length_m.is_finite()||!d.width_m.is_finite()||!(0.1..=100000.0).contains(&d.length_m)||!(0.1..=100000.0).contains(&d.width_m){return Err("Invalid spacecraft specification.".into());}
     Ok(())
@@ -88,7 +91,7 @@ pub async fn spacecraft_save(app:tauri::AppHandle,repository:String,project_id:S
 #[cfg(test)]
 mod tests{
     use super::*;
-    fn sample()->Design{Design{schema:"ai3d.spacecraft_design.v1".into(),id:"sunracer".into(),project_id:"spacenova".into(),name:"SunRacer".into(),runtime_id:"spacenova".into(),role:"Explorer".into(),crew:1,length_m:12.0,width_m:10.0,engines:2,prompt:"Design a blue scout.".into(),tuning:Tuning::default()}}
+    fn sample()->Design{Design{schema:"ai3d.spacecraft_design.v1".into(),id:"sunracer".into(),project_id:"spacenova".into(),name:"SunRacer".into(),runtime_id:"spacenova".into(),role:"Explorer".into(),crew:1,length_m:12.0,width_m:10.0,engines:2,prompt:"Design a blue scout.".into(),tuning:Tuning::default(),components:vec![]}}
     #[test] fn spacecraft_create_edit_and_reload(){
         let dir=tempfile::tempdir().unwrap();let d=sample();
         save(dir.path(),"spacenova",d.clone(),false).unwrap();
@@ -107,8 +110,10 @@ mod tests{
      tauri::async_runtime::spawn_blocking(move||{
          let _guard=LOCK.lock().map_err(|_|"Spacecraft lock unavailable.")?;
          if !super::project_manager::valid_id(&design_id){return Err("Invalid design ID.".into());}
-         let dir=directory(&root(app,&repository)?,&project_id)?;
-         read(&dir.join(format!("{design_id}.json")),&project_id)?;
+         let workspace=root(app,&repository)?;
+         let dir=directory(&workspace,&project_id)?;
+         let design=read(&dir.join(format!("{design_id}.json")),&project_id)?;
+         super::asset_library::validate_ship_components(&workspace,&design.components)?;
          if bytes.len()<20||bytes.len()>16*1024*1024||&bytes[..4]!=b"glTF"||u32::from_le_bytes(bytes[4..8].try_into().unwrap())!=2||u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize!=bytes.len(){return Err("Invalid or oversized GLB.".into());}
          let path=dir.join(format!("{design_id}.preview.glb"));
          match fs::symlink_metadata(&path){Ok(m) if !m.is_file()||m.file_type().is_symlink()=>return Err("Unsafe preview destination.".into()),Ok(_)=>(),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>(),Err(e)=>return Err(e.to_string())}

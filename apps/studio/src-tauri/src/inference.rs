@@ -371,7 +371,7 @@ mod tests{
 
 #[derive(Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ShipProposal { tuning:crate::spacecraft::Tuning, explanation:String }
+pub struct ShipProposal { tuning:crate::spacecraft::Tuning, explanation:String, #[serde(default)] components:Vec<crate::asset_library::ShipComponent> }
 fn parse_ship_proposal(content:&str)->Result<ShipProposal,String>{
     let trimmed=content.trim();
     let json=trimmed.strip_prefix("```json").and_then(|s|s.strip_suffix("```")).unwrap_or(trimmed).trim();
@@ -405,12 +405,17 @@ pub(crate) fn plan_ship(app:&tauri::AppHandle,root:&std::path::Path,design:Value
     let ollama=p.engine=="ollama";
     let list=api_json(&api_client(8)?,&format!("{base}{}",if ollama{"/api/tags"}else{"/v1/models"}),None)?;
     matching_row(&list,if ollama{"models"}else{"data"},if ollama{"name"}else{"id"},model)?;
-    let system="You tune a procedural spacecraft generator. Output only one JSON object with keys tuning and explanation. Tuning must have exactly hull_height (0.12–0.36), hull_width (0.35–0.85), wing_sweep (0.12–0.38), engine_length (0.15–0.36), cockpit_length (0.08–0.22), detail_count (integer 0–12), primary_color (#RRGGBB). All dimensions are relative factors, not metres. Preserve all other design attributes. Change only supported parameters. Do not claim to inspect images, attach assets or create new geometry types. Explanation must briefly describe actual changes.";
-    let messages=serde_json::json!([{"role":"system","content":system},{"role":"user","content":serde_json::json!({"saved_design":design,"refinement":instruction}).to_string()}]);
+    let candidates=super::asset_library::ship_candidates(root)?;
+    let system="You tune a procedural spacecraft generator. Output only one JSON object with keys tuning and explanation. Tuning must have exactly hull_height (0.12–0.36), hull_width (0.35–0.85), wing_sweep (0.12–0.38), engine_length (0.15–0.36), cockpit_length (0.08–0.22), detail_count (integer 0–12), primary_color (#RRGGBB). All dimensions are relative factors, not metres. Preserve all other design attributes. Change only supported parameters. You may also output components, an array of up to three objects with exactly kit_id, path, slot copied verbatim from supplied candidates. At most one per slot (engines replaces all engine bodies, cockpit replaces canopy, sensor adds dorsal detail). Preserve existing component selections unless requested to change them. If no suitable candidate, use an empty array or retain valid existing selections. Do not invent paths, claim to inspect images, or create new geometry types. Explanation must briefly describe actual changes.";
+    let messages=serde_json::json!([{"role":"system","content":system},{"role":"user","content":serde_json::json!({"saved_design":design,"refinement":instruction,"component_candidates":candidates}).to_string()}]);
     let (route,body)=if ollama{("/api/chat",serde_json::json!({"model":model,"messages":messages,"stream":false,"format":"json","options":{"num_predict":1024,"temperature":0.2}}))}else{("/v1/chat/completions",serde_json::json!({"model":model,"messages":messages,"stream":false,"max_tokens":2048,"temperature":0.2}))};
     let v=api_json(&api_client(180)?,&format!("{base}{route}"),Some(body))?;
     let content=if ollama{v["message"]["content"].as_str()}else{v["choices"][0]["message"]["content"].as_str()}.ok_or("No final text returned by model.")?;
-    parse_ship_proposal(content)
+    let proposal=parse_ship_proposal(content)?;
+    let mut slots=std::collections::HashSet::new();
+    if proposal.components.len()>3||proposal.components.iter().any(|p|!slots.insert(p.slot.as_str())){return Err("Duplicate or excessive component slots.".into());}
+    super::asset_library::validate_ship_components(root,&proposal.components)?;
+    Ok(proposal)
 }
 #[cfg(test)]
 mod ship_plan_tests{

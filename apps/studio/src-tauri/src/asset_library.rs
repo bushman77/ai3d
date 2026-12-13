@@ -352,3 +352,34 @@ pub async fn list_registered_assets(app:AppHandle,repository:String)->Result<Vec
 pub async fn register_kit_asset(app:AppHandle,repository:String,kit_id:String,paths:Vec<String>,name:String,category:String)->Result<RegisteredAsset,String>{
     tauri::async_runtime::spawn_blocking(move||register_model(&root(app,&repository)?,kit_id,paths,name,category)).await.map_err(|e|e.to_string())?
 }
+
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ShipComponent {pub kit_id:String,pub path:String,pub slot:String}
+#[derive(Clone,Debug,Serialize)]
+pub(crate) struct ShipCandidate {pub kit_id:String,pub path:String,pub slot:String,pub name:String,pub kit:String}
+pub(crate) fn ship_candidates(root:&Path)->Result<Vec<ShipCandidate>,String>{
+    let mut out=vec![];
+    for kit in catalog(root)?.kits {
+        for path in kit.models{
+            let name=path.rsplit('/').next().unwrap_or(&path);
+            let low=name.to_ascii_lowercase();
+            if !(low.ends_with(".glb")||low.ends_with(".gltf")){continue;}
+            let slot=if ["engine","thruster","propulsion","rocket","nozzle"].iter().any(|s|low.contains(s)){"engines"}
+                else if ["cockpit","canopy"].iter().any(|s|low.contains(s)){"cockpit"}
+                else if ["antenna","sensor","radar","scanner","dish"].iter().any(|s|low.contains(s)){"sensor"}
+                else{continue;};
+            out.push(ShipCandidate{kit_id:kit.id.clone(),path:path.clone(),slot:slot.into(),name:name.into(),kit:kit.name.clone()});
+        }
+    }
+    out.sort_by(|a,b|a.slot.cmp(&b.slot).then(a.name.cmp(&b.name)).then(a.kit_id.cmp(&b.kit_id)).then(a.path.cmp(&b.path)));
+    // Cap each role independently so plentiful engines cannot crowd out other roles.
+    let mut selected=vec![];
+    for slot in ["engines","cockpit","sensor"]{selected.extend(out.iter().filter(|v|v.slot==slot).take(12).cloned());}
+    Ok(selected)
+}
+pub(crate) fn validate_ship_components(root:&Path,parts:&[ShipComponent])->Result<(),String>{
+    let candidates=ship_candidates(root)?;
+    for part in parts{if !candidates.iter().any(|v|v.kit_id==part.kit_id&&v.path==part.path&&v.slot==part.slot){return Err("Component is not in the current supported spacecraft catalogue.".into());}}
+    Ok(())
+}

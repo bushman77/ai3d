@@ -57,7 +57,7 @@ function jsonOf(data:ArrayBuffer, path:string):any{
   return JSON.parse(new TextDecoder().decode(new Uint8Array(data,20,n)));
 }
 const mime=(p:string)=>(({png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",ktx2:"image/ktx2"} as Record<string,string>)[ext(p)]||"application/octet-stream");
-async function load(repository:string,kit:string,path:string){
+export async function loadKitModel(repository:string,kit:string,path:string){
   const data=await bytes(repository,kit,path),json=jsonOf(data,path);
   const urls=new Map<string,string>();
   const origin="https://kit.invalid/";
@@ -130,7 +130,7 @@ async function drain(){
     const placeholder=job.img.parentElement?.querySelector(".asset-placeholder");
     if(placeholder)placeholder.textContent="Rendering preview…";
     try{
-      const gltf=await load(job.repository,job.kit,job.path);object=gltf.scene;
+      const gltf=await loadKitModel(job.repository,job.kit,job.path);object=gltf.scene;
       if(job.epoch!==epoch)continue;
       thumbRenderer??=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
       const {scene,camera}=stage(thumbRenderer,object,240,180);
@@ -189,7 +189,7 @@ export function mountAssetInspector(host:HTMLElement,repository:string,kit:Kit,a
   const viewport=host.querySelector<HTMLElement>(".asset-inspector-viewport")!,status=host.querySelector<HTMLElement>(".asset-inspector-status")!,stats=host.querySelector<HTMLElement>(".asset-inspector-stats")!;
   if(!asset.preview){status.textContent="Interactive preview requires GLB or glTF. Other source formats remain available.";return ()=>{};}
   void (async()=>{try{
-    const result=await load(repository,kit.id,asset.preview!);if(closed){dispose(result.scene);return;}object=result.scene;
+    const result=await loadKitModel(repository,kit.id,asset.preview!);if(closed){dispose(result.scene);return;}object=result.scene;
     renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));
     const w=Math.max(viewport.clientWidth,1),h=Math.max(viewport.clientHeight,1);
     const {scene,camera,center,size}=stage(renderer,object,w,h);viewport.append(renderer.domElement);

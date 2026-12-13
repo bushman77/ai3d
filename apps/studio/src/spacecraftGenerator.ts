@@ -1,10 +1,13 @@
 // Original procedural geometry, independent of third-party kits.
 import * as THREE from "three";
+import {loadKitModel} from "./assetBrowser";
+import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {GLTFExporter} from "three/addons/exporters/GLTFExporter.js";
 export type Tuning={hull_height:number;hull_width:number;wing_sweep:number;engine_length:number;cockpit_length:number;detail_count:number;primary_color:string};
 export const defaultTuning:Tuning={hull_height:.20,hull_width:.56,wing_sweep:.26,engine_length:.25,cockpit_length:.145,detail_count:5,primary_color:"#345d83"};
-export type ShipSpec={length_m:number;width_m:number;engines:number;tuning?:Tuning};
+export type ShipComponent={kit_id:string;path:string;slot:"engines"|"cockpit"|"sensor"};
+export type ShipSpec={length_m:number;width_m:number;engines:number;tuning?:Tuning;components?:ShipComponent[]};
 export function buildShip(d:ShipSpec){
   if(!Number.isFinite(d.length_m)||!Number.isFinite(d.width_m)||d.length_m<0.1||d.width_m<0.1||!Number.isInteger(d.engines)||d.engines<1||d.engines>16)throw Error("Native scout generator supports 1–16 engines and positive dimensions.");
   const t=d.tuning??defaultTuning;
@@ -19,14 +22,14 @@ export function buildShip(d:ShipSpec){
   const profile=[[-.65,1],[.65,1],[1,.35],[1,-.35],[.65,-1],[-.65,-1],[-1,-.35],[-1,.35]];
   const vertices:number[]=[],indices:number[]=[];
   for(const [x,w,h] of rings)for(const [z,y] of profile)vertices.push(x*L,y*h*H/2,z*w*W*t.hull_width);
-  for(let k=0;k<rings.length-1;k++)for(let i=0;i<8;i++){const a=k*8+i,b=k*8+(i+1)%8,c=b+8,e=a+8;indices.push(a,e,b,b,e,c);}
-  for(let i=1;i<7;i++){indices.push(0,i,i+1);const a=(rings.length-1)*8;indices.push(a,a+i+1,a+i);}
+  for(let k=0;k<rings.length-1;k++)for(let i=0;i<8;i++){const a=k*8+i,b=k*8+(i+1)%8,c=b+8,e=a+8;indices.push(a,b,e,b,c,e);}
+  for(let i=1;i<7;i++){indices.push(0,i+1,i);const a=(rings.length-1)*8;indices.push(a,a+i,a+i+1);}
   const hull=new THREE.BufferGeometry();hull.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));hull.setIndex(indices);hull.computeVertexNormals();add("hull",hull,blue);
   // Extruded swept planform, mirrored across the centreline.
   for(const sign of [-1,1]){
     const shape=new THREE.Shape();shape.moveTo(.17*L,.19*W);shape.lineTo(-t.wing_sweep*L,.5*W);shape.lineTo(-.38*L,.47*W);shape.lineTo(-.29*L,.15*W);shape.closePath();
     const g=new THREE.ExtrudeGeometry(shape,{depth:H*.10,bevelEnabled:false});g.rotateX(Math.PI/2);if(sign<0)g.scale(1,1,-1);
-    if(sign<0){const p=g.getAttribute("position");const normal=g.getAttribute("normal");for(let i=0;i<p.count;i+=3){for(const a of [p,normal]){const x=a.getX(i+1),y=a.getY(i+1),z=a.getZ(i+1);a.setXYZ(i+1,a.getX(i+2),a.getY(i+2),a.getZ(i+2));a.setXYZ(i+2,x,y,z);}}g.computeVertexNormals();}
+    if(sign<0){const p=g.getAttribute("position");const normal=g.getAttribute("normal");for(let i=0;i<p.count;i+=3){for(const a of [p,normal]){const x=a.getX(i+1),y=a.getY(i+1),z=a.getZ(i+1);a.setXYZ(i+1,a.getX(i+2),a.getY(i+2),a.getZ(i+2));a.setXYZ(i+2,x,y,z);}const uv=g.getAttribute("uv");const ux=uv.getX(i+1),uy=uv.getY(i+1);uv.setXY(i+1,uv.getX(i+2),uv.getY(i+2));uv.setXY(i+2,ux,uy);}g.computeVertexNormals();}
     add(sign<0?"wing_port":"wing_starboard",g,silver,0,-H*.12,0);
     for(let i=0;i<t.detail_count;i++)add("vent_"+sign+"_"+i,new THREE.BoxGeometry(L*.024,H*.045,W*.095),dark,(-.15+i*.16/Math.max(1,t.detail_count-1))*L,H*.42,sign*W*.17);
   }
@@ -42,13 +45,34 @@ export function buildShip(d:ShipSpec){
   const cockpit=new THREE.Object3D();cockpit.name="socket_cockpit";cockpit.position.set(.18*L,H*.45,0);root.add(cockpit);
   return root;
 }
-export function disposeShip(root:THREE.Object3D){const materials=new Set<THREE.Material>();root.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material])materials.add(m);}});materials.forEach(m=>m.dispose());}
-export async function exportShip(d:ShipSpec){const root=buildShip(d);try{const data=await new GLTFExporter().parseAsync(root,{binary:true});if(!(data instanceof ArrayBuffer))throw Error("Expected binary GLB.");return new Uint8Array(data);}finally{disposeShip(root);}}
-export function mountShip(host:HTMLElement,d:ShipSpec){
-  const ship=buildShip(d),scene=new THREE.Scene();scene.background=new THREE.Color(0x151d28);scene.add(ship,new THREE.HemisphereLight(0xe8f2ff,0x536071,2.5));
+async function assembleShip(d:ShipSpec,repository:string){
+  const root=buildShip(d),L=d.length_m,W=d.width_m,H=Math.min(L,W)*(d.tuning??defaultTuning).hull_height;
+  try{for(const part of d.components??[]){
+    const loaded=await loadKitModel(repository,part.kit_id,part.path);const model=loaded.scene;
+    const wrapper=new THREE.Group();wrapper.add(model);root.add(wrapper);
+    const box=new THREE.Box3().setFromObject(model);const size=box.getSize(new THREE.Vector3()),center=box.getCenter(new THREE.Vector3());
+    const max=Math.max(size.x,size.y,size.z);if(!Number.isFinite(max)||max<=0)throw Error("Empty component: "+part.path);
+    // Normalize a uniformly scaled asset to its role envelope. Imported axes are retained; no inferred orientation.
+    model.position.sub(center);const target=part.slot==="engines"?Math.min(L*.28,W*.30/d.engines*2):part.slot==="cockpit"?Math.min(L*.32,W*.24):Math.min(L*.12,W*.15);
+    wrapper.scale.setScalar(target/max);
+    if(part.slot==="engines"){
+      for(let j=0;j<d.engines;j++){const instance=j===0?wrapper:wrapper.clone(true);instance.name="imported_engine_"+j;instance.position.set(-.35*L,0,d.engines===1?0:(j/(d.engines-1)-.5)*W*.58);root.add(instance);for(const name of ["engine_","nozzle_","exhaust_"]){const old=root.getObjectByName(name+j);if(old){old.removeFromParent();disposeShip(old);}}}
+    }else if(part.slot==="cockpit"){wrapper.name="imported_cockpit";wrapper.position.set(.18*L,H*.48,0);const old=root.getObjectByName("cockpit_canopy");if(old){old.removeFromParent();/* materials are unique to the canopy */disposeShip(old);}}
+    else{wrapper.name="imported_sensor";wrapper.position.set(-.10*L,H*.55,0);}
+  }return root;}catch(e){disposeShip(root);throw e;}
+}
+export function disposeShip(root:THREE.Object3D){const materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>(),geometries=new Set<THREE.BufferGeometry>();root.traverse(o=>{if(o instanceof THREE.Mesh){geometries.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material]){materials.add(m);for(const v of Object.values(m))if(v instanceof THREE.Texture)textures.add(v);}}});textures.forEach(t=>{t.dispose();const image=t.source.data;if(typeof ImageBitmap!=="undefined"&&image instanceof ImageBitmap)image.close();});geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());}
+export async function exportShip(d:ShipSpec,repository:string){const root=await assembleShip(d,repository);try{const data=await new GLTFExporter().parseAsync(root,{binary:true});if(!(data instanceof ArrayBuffer))throw Error("Expected binary GLB.");return new Uint8Array(data);}finally{disposeShip(root);}}
+export function mountShip(host:HTMLElement,d:ShipSpec,bytes:Uint8Array){
+  let closed=false,cleanup=()=>{};host.textContent="Loading exported spacecraft…";
+  void new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer,"").then(result=>{if(closed){disposeShip(result.scene);return;}host.textContent="";cleanup=mountScene(host,d,result.scene);}).catch(e=>{if(!closed)host.textContent=String(e);});return ()=>{closed=true;cleanup();};
+}
+function mountScene(host:HTMLElement,d:ShipSpec,ship:THREE.Object3D){
+  const scene=new THREE.Scene();scene.background=new THREE.Color(0x253140);scene.add(ship,new THREE.HemisphereLight(0xe8f2ff,0xaab5c4,3));
+  const fill=new THREE.DirectionalLight(0xcce2ff,3);fill.position.set(-4,3,-6);scene.add(fill);const lower=new THREE.DirectionalLight(0xffffff,1.8);lower.position.set(0,-5,3);scene.add(lower);
   const light=new THREE.DirectionalLight(0xffffff,3);light.position.set(4,8,5);scene.add(light);
   const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));host.append(renderer.domElement);
-  const size=Math.max(d.length_m,d.width_m),camera=new THREE.PerspectiveCamera(40,1,size*.001,size*100);camera.position.set(size*1.1,size*.8,size*1.1);
+  const size=Math.max(d.length_m,d.width_m),camera=new THREE.PerspectiveCamera(40,1,size*.001,size*100);camera.position.set(size*.85,size*.65,size*.85);
   const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;
   const resize=()=>{const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();};
   const observer=new ResizeObserver(resize);observer.observe(host);resize();renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera);});
