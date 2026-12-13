@@ -32,11 +32,13 @@ struct AssetView { relative: String, path: String, name: String, kind: String }
 #[derive(Serialize)]
 struct ProjectView { id: String, name: String, directory: String, assets: Vec<AssetView> }
 #[derive(Serialize)]
-pub struct Snapshot { active: Option<String>, projects: Vec<ProjectView> }
+pub struct Snapshot { active: Option<String>, projects: Vec<ProjectView>, archived: Vec<String> }
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    Archive { paths: Vec<String> },
+    Restore { paths: Vec<String> },
     Create { id: String, name: String, parent: Option<String> },
     Rename { id: String, name: String },
     Select { id: Option<String> },
@@ -144,8 +146,39 @@ fn manifests(registry: &Registry) -> Result<Vec<Manifest>, String> {
     }
     Ok(result)
 }
-fn snapshot(root: &Path, registry: &Registry, manifests: Vec<Manifest>) -> Snapshot {
-    Snapshot {
+fn archive_path(root: &Path) -> PathBuf { root.join(".ai3d-output-archive.json") }
+fn load_archive(root: &Path) -> Result<Vec<String>, String> {
+    let entries: Vec<String> = read_json(&archive_path(root))?.unwrap_or_default();
+    let mut unique = HashSet::new();
+    if entries.len() > 10000 || entries.iter().any(|v| !valid_relative(v) || !unique.insert(v)) {
+        return Err("Invalid output archive metadata.".into());
+    }
+    Ok(entries)
+}
+fn change_archive(root: &Path, docs: &[Manifest], paths: Vec<String>, archive: bool) -> Result<(), String> {
+    if paths.is_empty() || paths.len() > 10000 { return Err("Select between 1 and 10000 outputs.".into()); }
+    let mut entries = load_archive(root)?;
+    if archive {
+        for path in paths {
+            let asset = discovered_ref(root, &path)?;
+            if docs.iter().any(|m| m.assets.iter().any(|a| a.relative == asset.relative)) {
+                return Err(format!("Unassign {} before archiving.", asset.name));
+            }
+            if !entries.contains(&asset.relative) { entries.push(asset.relative); }
+        }
+    } else {
+        for path in paths {
+            let relative = entries.iter().find(|v| output_path(root, v).to_string_lossy().as_ref() == path.as_str()).cloned().ok_or("Output is not archived.")?;
+            entries.retain(|v| v != &relative);
+        }
+    }
+    if entries.len()>10000 {return Err("Archive limit reached.".into());}
+    entries.sort();
+    write_json(&archive_path(root), &entries)
+}
+fn snapshot(root: &Path, registry: &Registry, manifests: Vec<Manifest>) -> Result<Snapshot,String> {
+    Ok(Snapshot {
+        archived: load_archive(root)?.iter().map(|v| output_path(root,v).to_string_lossy().into_owned()).collect(),
         active: registry.active.clone(),
         projects: registry.projects.iter().zip(manifests).map(|(entry, m)| ProjectView {
             id: m.id, name: m.name, directory: super::display_path(&entry.directory),
@@ -154,7 +187,7 @@ fn snapshot(root: &Path, registry: &Registry, manifests: Vec<Manifest>) -> Snaps
                 relative: a.relative, name: a.name, kind: a.kind,
             }).collect(),
         }).collect(),
-    }
+    })
 }
 fn create_project(root: &Path, registry: &mut Registry, id: String, name: String, parent: Option<String>) -> Result<(), String> {
     if !valid_id(&id) { return Err("Use a stable lowercase project ID, beginning with a letter (letters, digits, hyphens only).".into()); }
@@ -215,6 +248,8 @@ fn apply(root: &Path, request: Request) -> Result<Snapshot, String> {
     let mut docs = manifests(&registry)?;
     let index = |id: &str, registry: &Registry| registry.projects.iter().position(|e| e.id == id).ok_or_else(|| "Project not found.".to_string());
     match request {
+        Request::Archive { paths } => change_archive(root, &docs, paths, true)?,
+        Request::Restore { paths } => change_archive(root, &docs, paths, false)?,
         Request::Create { id, name, parent } => create_project(root, &mut registry, id, name, parent)?,
         Request::Select { id } => {
             if let Some(id) = &id { index(id, &registry)?; }
@@ -229,6 +264,7 @@ fn apply(root: &Path, request: Request) -> Result<Snapshot, String> {
         Request::Assign { id, path } => {
             let i = index(&id, &registry)?;
             let asset = discovered_ref(root, &path)?;
+            if load_archive(root)?.contains(&asset.relative) { return Err("Restore this output before assigning it.".into()); }
             if docs.iter().enumerate().any(|(j, m)| j != i && m.assets.iter().any(|a| a.relative == asset.relative)) {
                 return Err("Output already belongs to another project. Unassign it there first.".into());
             }
@@ -248,7 +284,7 @@ fn apply(root: &Path, request: Request) -> Result<Snapshot, String> {
         },
     }
     let docs = manifests(&registry)?;
-    Ok(snapshot(root, &registry, docs))
+    snapshot(root, &registry, docs)
 }
 
 #[tauri::command]
@@ -258,7 +294,7 @@ pub async fn project_manager_snapshot(repository: String) -> Result<Snapshot, St
         let _guard = LOCK.lock().map_err(|_| "Project registry is busy.")?;
         let registry = load_registry(&root)?;
         let docs = manifests(&registry)?;
-        Ok(snapshot(&root, &registry, docs))
+        snapshot(&root, &registry, docs)
     }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
