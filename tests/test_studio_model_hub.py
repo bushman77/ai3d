@@ -7,6 +7,45 @@ from unittest.mock import patch
 from ai3d import studio_model_hub as hub
 
 class ModelHubTests(unittest.TestCase):
+    def test_search_works_with_legacy_and_current_hub_signatures(self):
+        calls = []
+        model = SimpleNamespace(id="owner/model", pipeline_tag="image-text-to-text", downloads=123)
+        class Legacy:
+            def list_models(self, *, search, limit, sort, direction, token):
+                calls.append((search, limit, sort, direction, token))
+                return iter([model])
+        class Current:
+            def list_models(self, *, search, limit, sort, token):
+                calls.append((search, limit, sort, None, token))
+                return iter([model])
+        for api in (Legacy(), Current()):
+            with patch.object(hub, "hub", return_value=(api, None)):
+                self.assertEqual(hub.search(" vision ")[0]["repo"], "owner/model")
+        self.assertEqual(calls, [("vision", 30, "downloads", -1, False),
+                                 ("vision", 30, "downloads", None, False)])
+
+    def test_pipeline_discovery_works_without_direction_parameter(self):
+        class Current:
+            def list_models(self, *, search, pipeline_tag, limit, sort, token):
+                if (search, pipeline_tag, limit, sort, token) != ("GGUF", "image-text-to-text", 6, "downloads", False):
+                    raise AssertionError("Discovery filters changed")
+                return iter([SimpleNamespace(id="owner/vision-GGUF")])
+            def model_info(self, repo, **kwargs):
+                return SimpleNamespace(sha="a"*40, siblings=[], pipeline_tag="image-text-to-text", gated=False)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(hub, "hub", return_value=(Current(), None)), patch.object(hub, "catalogue", return_value=[]), patch.object(hub, "memory_budget", return_value={}), patch.object(hub, "screen_weight", return_value="unknown"):
+            result = hub.discover_pipeline(Path(tmp), {"role":"vision", "hardware":{}, "performance":{}})
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["inspected"], 1)
+        self.assertEqual(result["candidates"][0]["repo"], "owner/vision-GGUF")
+
+    def test_search_does_not_swallow_unrelated_provider_errors(self):
+        class Broken:
+            def list_models(self, *, search, limit, sort, token):
+                raise TypeError("unrelated provider error")
+        with patch.object(hub, "hub", return_value=(Broken(), None)):
+            with self.assertRaisesRegex(TypeError, "unrelated provider error"):
+                hub.search("vision")
+
     def test_cross_platform_cache_roots_and_custom_directories(self):
         import os
         import struct

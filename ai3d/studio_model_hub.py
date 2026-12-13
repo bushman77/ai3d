@@ -4,6 +4,7 @@ No model code is imported or executed. The registry is local to the checkout,
 and assignments are preferences, not a change to the existing CLI pipeline.
 """
 import json
+from inspect import signature
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -145,12 +146,20 @@ def hub():
         raise RuntimeError("Install the Studio Model Hub environment using apps/studio/README.md.") from exc
     return HfApi(endpoint=ENDPOINT), hf_hub_download
 
+def list_popular_models(api, **filters):
+    """Use the installed SDK's supported signature, without version pinning."""
+    kwargs = dict(sort="downloads", token=False, **filters)
+    # Older SDKs accept direction=-1; newer SDKs removed it and sort descending.
+    if "direction" in signature(api.list_models).parameters:
+        kwargs["direction"] = -1
+    return api.list_models(**kwargs)
+
+
 def search(query):
     require(isinstance(query, str) and 0 < len(query.strip()) <= 200, "Enter a model search term")
     api, _ = hub()
     return [dict(repo=m.id, task=m.pipeline_tag or "", downloads=m.downloads or 0)
-            for m in api.list_models(search=query.strip(), limit=30, sort="downloads",
-                                     direction=-1, token=False)]
+            for m in list_popular_models(api, search=query.strip(), limit=30)]
 
 def inspect(repo):
     repo = repository(repo)
@@ -246,14 +255,14 @@ def discover_pipeline(root, req):
         recipes = []
     known = {r["repo"]: r for r in recipes}
     tag, term = DISCOVERY[role]
-    kwargs = dict(limit=6, sort="downloads", direction=-1, token=False)
+    kwargs = dict(limit=6)
     if tag: kwargs["pipeline_tag"] = tag
     if term: kwargs["search"] = term
     # Include existing recipe families even when publisher tags are absent.
     repos = list(known)
     errors = []
     try:
-        for model in api.list_models(**kwargs):
+        for model in list_popular_models(api, **kwargs):
             if model.id not in repos:
                 repos.append(model.id)
     except Exception as exc:
