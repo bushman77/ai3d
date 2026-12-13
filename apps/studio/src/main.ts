@@ -15,12 +15,15 @@ type Settings = { repository: string; last_project: string | null; performance: 
 type Project = { name: string; kind: string; detail: string; path: string; evidence: string; modified: number; has_preview:boolean; has_design:boolean; character_complete:boolean; viewer_available:boolean };
 type Runtime = { name: string; location: string | null; detail: string };
 type Inventory = { projects: Project[]; runtimes: Runtime[]; warnings: string[] };
-type Page = "Home" | "Projects" | "Characters" | "Architecture" | "Worlds" | "Asset library" | "Exports" | "Publishing Sources" | "Model Hub" | "Job manager" | "Settings";
+type Page = "Home" | "Projects" | "Characters" | "Architecture" | "Worlds" | "Spacecraft" | "Stations" | "Materials" | "Asset library" | "Exports" | "Publishing Sources" | "Model Hub" | "Job manager" | "Settings";
 const navigation: [Page,string][] = [
   ["Home","⌂"],["Projects","▤"],["Characters","♙"],["Architecture","▥"],["Worlds","◎"],
-  ["Asset library","▦"],["Exports","⇧"],["Publishing Sources","⇪"],["Model Hub","◈"],["Job manager","≡"],["Settings","⚒"]
+  ["Spacecraft","◇"],["Stations","⊙"],["Materials","▧"],["Asset library","▦"],["Exports","⇧"],["Publishing Sources","⇪"],["Model Hub","◈"],["Job manager","≡"],["Settings","⚒"]
 ];
 const descriptions: Record<string,string> = {
+  Spacecraft:"Shared hulls · propulsion · mechanical components",
+  Stations:"Shared station structures · equipment · interiors",
+  Materials:"Material-related model sources · material extraction pending",
   Characters:"Reference generation · multiview · shape · texture · rigging",
   Architecture:"Modular kits · building families · settlements · game packs",
   Worlds:"World libraries · terrain · facilities · spatial streaming",
@@ -60,6 +63,31 @@ async function registerSelectedAsset(){
 const assetCategories=["All assets","Architecture","Furniture","Spacecraft","Characters","Props & other"];
 const assetGroupsCache=new WeakMap<AssetKit,Asset[]>();
 function assetsFor(kit:AssetKit){let value=assetGroupsCache.get(kit);if(!value){value=groupAssets(kit);assetGroupsCache.set(kit,value);}return value;}
+const awarePages=["Characters","Architecture","Worlds","Spacecraft","Stations","Materials"];
+function assetMatchesWorkspace(a:Asset,workspace:string){
+  const n=a.name.toLowerCase();
+  const mechanical=/pipe|vent|clamp|computer|panel|plate|metal.?support|door|window|light|crate|rail|utility|platform|mechanical/.test(n);
+  switch(workspace){
+    case "Characters":return a.category==="Characters"||/armor|armour|clothing|helmet|skeleton|animation|accessory|astronaut/.test(n);
+    case "Architecture":return ["Architecture","Furniture"].includes(a.category)||mechanical||/station|airlock|dock|corridor/.test(n);
+    case "Worlds":return a.category==="Architecture"||/terrain|tree|pine|fir|rock|vegetation|building|settlement|ground|landscape/.test(n);
+    case "Spacecraft":return ["Spacecraft","Furniture"].includes(a.category)||mechanical||/spaceship|spacecraft|fighter|freighter|shuttle|engine|thruster|cockpit|hull|wing|greeble/.test(n);
+    case "Stations":return ["Architecture","Furniture"].includes(a.category)||mechanical||/station|airlock|dock|corridor/.test(n);
+    case "Materials":return /material|texture|decal|asphalt|concrete|corrugated|surface/.test(n);
+    default:return false;
+  }
+}
+function workspaceAssetPanel(){
+  if(!awarePages.includes(page))return "";
+  const ready=assetRepository===settings.repository&&assetCatalog!==null;
+  const rows=ready?assetCatalog!.kits.flatMap(kit=>assetsFor(kit).filter(a=>assetMatchesWorkspace(a,page)).map(asset=>({kit,asset}))):[];
+  const matches=rows.filter(({kit,asset})=>!search||[kit.name,asset.name,...asset.paths].join(" ").toLowerCase().includes(search.toLowerCase()));
+  return '<section class="panel"><div class="section-head"><h2>Relevant shared assets ('+rows.length+')</h2><div class="actions"><button data-page="Asset library">Import / manage assets</button><button data-action="refresh-asset-kits" '+(assetLoading?"disabled":"")+'>Refresh library</button></div></div><p class="muted">Imported once, visible across relevant workspaces. Associations are inferred from names and categories; inspect before use. No publishing approval implied.</p>'+
+    (assetError?'<p role="alert" class="notice error">'+escape(assetError)+'</p>':"")+
+    (!ready||assetLoading?'<p class="muted">Reading shared library…</p>':"")+
+    (matches.length?'<div class="asset-card-grid">'+matches.slice(0,48).map(({kit,asset})=>'<button class="asset-model-card" data-context-kit="'+escape(kit.id)+'" data-context-model="'+escape(asset.key)+'"><span class="asset-model-art"><span class="asset-placeholder">'+(asset.preview?"Preview pending":"No glTF preview")+'</span>'+(asset.preview?'<img hidden alt="" data-kit="'+escape(kit.id)+'" data-preview="'+escape(asset.preview)+'">':"")+'</span><strong>'+escape(asset.name)+'</strong><small>'+escape(kit.name)+'</small><small>'+escape(asset.category)+'</small></button>').join("")+'</div>':'<p class="muted">No relevant imported models match this view.</p>')+
+    (matches.length>48?'<p class="muted">Showing 48 of '+matches.length+' matches. Filter by name or use Asset Library for full browsing.</p>':"")+'</section>';
+}
 function assetTabs(){return '<div class="character-library-tabs" role="group" aria-label="Asset library view"><button data-asset-tab="kits" aria-pressed="'+(assetTab==="kits")+'">Imported assets</button><button data-asset-tab="registered" aria-pressed="'+(assetTab==="registered")+'">Registered assets</button><button data-asset-tab="outputs" aria-pressed="'+(assetTab==="outputs")+'">Pipeline outputs</button></div>';}
 function selectedKit(){return assetRepository===settings.repository?assetCatalog?.kits.find(k=>k.id===activeKit):undefined;}
 function selectedAsset(){const kit=selectedKit();return kit?assetsFor(kit).find(a=>a.key===activeAsset):undefined;}
@@ -93,7 +121,7 @@ async function refreshAssetLibrary(importZip=false){
     const rows=await invoke<RegisteredAsset[]>("list_registered_assets",{repository});
     if(version===assetEpoch&&settings.repository===repository)registeredAssets=rows;
   }catch(e){if(version===assetEpoch)assetError=String(e);}
-  finally{if(version===assetEpoch){assetLoading=false;if(page==="Asset library"&&settings.repository===repository)render();}}
+  finally{if(version===assetEpoch){assetLoading=false;if((page==="Asset library"||awarePages.includes(page))&&settings.repository===repository&&!selected&&!characterEditorOpen)render();}}
 }
 let planetZoneLevel=5;
 async function importPlanet(){
@@ -189,7 +217,7 @@ const webgl = (() => {
   } catch { return "WebGL2 unavailable"; }
 })();
 function leaveEditor(){unmountEditor?.();unmountEditor=null;selected=null;}
-function navigate(next: Page) { if(next==="Projects")projectManagerList(); navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Asset library")void refreshAssetLibrary(); if(next==="Publishing Sources")void openPublishingSources(()=>{if(page==="Publishing Sources")render();}); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
+function navigate(next: Page) { if(next==="Projects")projectManagerList(); navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Asset library"||awarePages.includes(next))void refreshAssetLibrary(); if(next==="Publishing Sources")void openPublishingSources(()=>{if(page==="Publishing Sources")render();}); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
 const previewFailures=new Map<string,string>();
 function art(p:Project){
   if(isDraft(p))return '<span class="project-art draft-art"><span aria-hidden="true">▤</span><small>Draft</small><span class="preview-state">Not generated</span></span>';
@@ -314,7 +342,7 @@ function content() {
     ${page==="Asset library"?assetTabs():""}
     <div class="actions"><input id="search" aria-label="Filter outputs" placeholder="Filter outputs…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button>${page==="Characters"?'<button class="primary" data-action="new-character">+ Create New</button><button data-action="image-generation-settings">Generation settings</button>'+ (characterDesign&&characterDirty&&characterRepository===settings.repository?'<button data-action="resume-character-design">Continue unsaved design</button>':""):""}</div>
     ${page==="Characters"?characterTabs():page==="Worlds"?'<div class="actions"><button class="primary" data-action="import-planet" '+(busy?"disabled":"")+'>+ Import World</button><label>Zone level <select id="planet-zone-level" '+(busy?"disabled":"")+'>'+[5,6,7,8,9,10].map(l=>'<option value="'+l+'" '+(l===planetZoneLevel?"selected":"")+'>L'+l+' · '+(6*4**l).toLocaleString()+' zones</option>').join("")+'</select></label><button data-action="archive-worlds" '+(busy||!rows.length?"disabled":"")+'>Delete displayed worlds (recoverable)</button><button data-action="show-world-archive" '+(busy?"disabled":"")+'>World archive</button></div><p class="muted">Deleted worlds move into a local archive. Shared inputs and reports are kept; disk space is not freed until permanent deletion.</p>':""}
-    <p class="muted">${rows.length} matching ${page==="Characters"?(characterFilter==="drafts"?(rows.length===1?"draft":"drafts"):(rows.length===1?"character":"characters")):"output"+(rows.length===1?"":"s")}</p>${cards(rows,emptyMessage)}${page==="Worlds"?worldArchivePanel():""}`;
+    <p class="muted">${rows.length} matching ${page==="Characters"?(characterFilter==="drafts"?(rows.length===1?"draft":"drafts"):(rows.length===1?"character":"characters")):"output"+(rows.length===1?"":"s")}</p>${cards(rows,emptyMessage)}${workspaceAssetPanel()}${page==="Worlds"?worldArchivePanel():""}`;
 }
 function render() {
   // The editor owns its viewport lifecycle. Do not tear it down because
@@ -324,7 +352,7 @@ function render() {
   app.innerHTML = `<div class="shell"><aside class="sidebar">
     <div class="brand"><span class="brand-mark">◇</span><div><strong>AI3D Studio</strong><small>DEVELOPMENT BUILD · 0.1</small></div></div>
     <div class="nav-label">WORKSPACES</div>
-    <nav>${navigation.map(([name,icon],i)=>`${i===8?'<div class="nav-label system">SYSTEM</div>':""}<button data-page="${name}" class="${page===name?"active":""}" ${page===name?'aria-current="page"':""}><span class="nav-icon">${icon}</span>${label(name)}</button>`).join("")}</nav>
+    <nav>${navigation.map(([name,icon],i)=>`${name==="Model Hub"?'<div class="nav-label system">SYSTEM</div>':""}<button data-page="${name}" class="${page===name?"active":""}" ${page===name?'aria-current="page"':""}><span class="nav-icon">${icon}</span>${label(name)}</button>`).join("")}</nav>
     <div class="sidebar-bottom"><small>Active project</small><strong class="pm-active-name">${escape(activeProject(settings.repository)?.name||"None selected")}</strong><small>Local workspace</small><span class="path">${escape(settings.repository||"No checkout selected")}</span></div>
     </aside><div class="main"><header><span>Workspace <span class="muted">/</span> ${escape(activeProject(settings.repository)?.name||"No active project")} <span class="muted">/</span> ${escape(label(page))}${selected?` / ${escape(selected.name)}`:""}</span><span class="muted">${busy?"Scanning…":"Local mode"}</span></header>
     <main class="${selected?"editor-main":""}">${selected?"":error?`<div role="alert" class="notice error">${escape(error)} <button data-page="Settings">Settings</button></div>`:""}
@@ -338,7 +366,7 @@ function render() {
     return;
   }
   hydratePreviews();
-  if(page==="Asset library"&&assetTab==="kits"){const kit=selectedKit(),asset=selectedAsset(),host=app.querySelector<HTMLElement>(".asset-inspector");if(kit&&asset&&host)assetInspectorCleanup=mountAssetInspector(host,settings.repository,kit,asset);else hydrateAssetThumbnails(app,settings.repository);}
+  if(page==="Asset library"&&assetTab==="kits"){const kit=selectedKit(),asset=selectedAsset(),host=app.querySelector<HTMLElement>(".asset-inspector");if(kit&&asset&&host)assetInspectorCleanup=mountAssetInspector(host,settings.repository,kit,asset);else hydrateAssetThumbnails(app,settings.repository);}else if(awarePages.includes(page))hydrateAssetThumbnails(app,settings.repository);
   const kitInput=document.querySelector<HTMLInputElement>("#asset-kit-search");
   if(kitInput)kitInput.oninput=()=>{const pos=kitInput.selectionStart;assetSearch=kitInput.value;assetPage=0;render();const next=document.querySelector<HTMLInputElement>("#asset-kit-search");next?.focus();next?.setSelectionRange(pos,pos);};
   const input = document.querySelector<HTMLInputElement>("#search");
@@ -537,8 +565,9 @@ app.addEventListener("click",async event=>{
   if(target.dataset.pmAction&&page==="Projects"&&!selected){if(!busy)await projectManagerClick(target,settings.repository,app,()=>{if(page==="Projects"&&!selected)render();});return;}
   if(target.dataset.publishAction&&page==="Publishing Sources"){await publishingAction(target,()=>{if(page==="Publishing Sources")render();});return;}
   if(target.dataset.action==="import-asset-zip"){if(page==="Asset library"&&!busy)await refreshAssetLibrary(true);return;}
-  if(target.dataset.action==="refresh-asset-kits"){if(page==="Asset library")await refreshAssetLibrary();return;}
+  if(target.dataset.action==="refresh-asset-kits"){if(page==="Asset library"||awarePages.includes(page))await refreshAssetLibrary();return;}
   if(target.dataset.action==="register-kit-asset"){if(page==="Asset library")await registerSelectedAsset();return;}
+  if(target.dataset.contextKit&&target.dataset.contextModel){navigationVersion++;leaveEditor();characterEditorOpen=false;page="Asset library";assetTab="kits";activeKit=target.dataset.contextKit;activeAsset=target.dataset.contextModel;render();return;}
   if(target.dataset.registeredOpen){const row=registeredAssets.find(a=>a.id===target.dataset.registeredOpen);const kit=assetCatalog?.kits.find(k=>k.id===row?.kit_id);const asset=kit&&row?assetsFor(kit).find(a=>a.paths.length===row.paths.length&&a.paths.every(p=>row.paths.includes(p))):undefined;if(kit&&asset){assetTab="kits";activeKit=kit.id;activeAsset=asset.key;}else{assetError="Registered source is unavailable. Refresh or restore the source kit.";}render();return;}
   if(target.dataset.assetTab){assetTab=target.dataset.assetTab==="outputs"?"outputs":target.dataset.assetTab==="registered"?"registered":"kits";activeAsset="";render();return;}
   if(target.dataset.assetOpenKit){activeKit=target.dataset.assetOpenKit;activeAsset="";assetCategory="All assets";assetPage=0;render();return;}
