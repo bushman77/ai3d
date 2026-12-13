@@ -10,7 +10,7 @@ test("seven independent disclosure popovers start closed and have matching trigg
   assert.equal((markup.match(/class="planet-menu-trigger"/g)||[]).length,7);
 });
 test("one copy of each operational control is retained",()=>{
-  const controls=["planet-open","planet-back","planet-view","planet-sites","planet-settlement","planet-perspective","planet-wire","planet-fit","planet-focus-settlement","planet-retry","planet-layer-terrain","planet-layer-buildings","planet-layer-trees","planet-register-draft","planet-face","planet-x","planet-y","planet-lat","planet-lon","planet-go","planet-locate","planet-warning-link","planet-draft-status","planet-status-full","planet-region-warnings","planet-export-format","planet-export-scope","planet-export-save"];
+  const controls=["planet-open","planet-back","planet-view","planet-sites","planet-settlement","planet-perspective","planet-wire","planet-fit","planet-focus-settlement","planet-retry","planet-layer-terrain","planet-layer-buildings","planet-layer-trees","planet-register-draft","planet-face","planet-x","planet-y","planet-lat","planet-lon","planet-go","planet-locate","planet-warning-link","planet-draft-status","planet-status-full","planet-region-warnings","planet-export-format","planet-export-scope","planet-export-save","planet-source-status","planet-source-import"];
   const classes=[...markup.matchAll(/class="([^"]+)"/g)].flatMap(m=>m[1].split(/\s+/));
   for(const name of controls)assert.equal(classes.filter(c=>c===name).length,1,name);
 });
