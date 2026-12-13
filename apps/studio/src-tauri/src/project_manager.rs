@@ -43,6 +43,7 @@ pub enum Request {
     Rename { id: String, name: String },
     Select { id: Option<String> },
     Assign { id: String, path: String },
+    AssignMany { id: String, paths: Vec<String> },
     Unassign { id: String, relative: String },
 }
 
@@ -261,6 +262,22 @@ fn apply(root: &Path, request: Request) -> Result<Snapshot, String> {
             docs[i].name = clean_name(&name)?;
             write_json(&registry.projects[i].directory.join("project.json"), &docs[i])?;
         },
+        Request::AssignMany { id, paths } => {
+            let i = index(&id, &registry)?;
+            if paths.is_empty() || paths.len()>MAX_ASSETS {return Err("Select a valid number of outputs.".into());}
+            let archived=load_archive(root)?;
+            let mut additions=Vec::new();
+            let mut seen=HashSet::new();
+            for path in paths {
+                let asset=discovered_ref(root,&path)?;
+                if archived.contains(&asset.relative) {return Err("Restore archived outputs before assigning.".into());}
+                if docs.iter().enumerate().any(|(j,m)|j!=i&&m.assets.iter().any(|a|a.relative==asset.relative)){return Err("An output belongs to another project.".into());}
+                if !docs[i].assets.iter().any(|a|a.relative==asset.relative)&&seen.insert(asset.relative.clone()){additions.push(asset);}
+            }
+            if docs[i].assets.len()+additions.len()>MAX_ASSETS{return Err("Project asset limit reached.".into());}
+            docs[i].assets.extend(additions);
+            write_json(&registry.projects[i].directory.join("project.json"),&docs[i])?;
+        },
         Request::Assign { id, path } => {
             let i = index(&id, &registry)?;
             let asset = discovered_ref(root, &path)?;
@@ -304,6 +321,7 @@ pub async fn project_manager_update(repository: String, request: Request) -> Res
         let _guard = LOCK.lock().map_err(|_| "Project registry is busy.")?;
         let action = match &request {
             Request::Assign { id, path } => format!("assign id={id} path={path}"),
+            Request::AssignMany { id, paths } => format!("assign_many id={id} count={}",paths.len()),
             Request::Archive { paths } => format!("archive count={}", paths.len()),
             Request::Restore { paths } => format!("restore count={}", paths.len()),
             Request::Create { .. } => "create".into(),
