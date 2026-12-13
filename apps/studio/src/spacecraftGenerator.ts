@@ -49,13 +49,55 @@ export function buildShip(d:ShipSpec){
 export function uniqueComponents(parts:ShipComponent[]):ShipComponent[]{
   const seen=new Set<string>();return parts.filter(p=>{const key=JSON.stringify([p.kit_id,p.path,p.slot,p.placement?[p.placement.anchor,p.placement.offset,p.placement.rotation_deg,p.placement.size_fraction,p.placement.mirror]:null]);if(seen.has(key))return false;seen.add(key);return true;});
 }
+// Spacecraft attachments are static. Bake the loaded pose before any cloning,
+// so cloned meshes cannot reference joints outside the exported hierarchy.
+export function bakeStaticSkins(source:THREE.Object3D):number{
+  source.updateMatrixWorld(true);
+  const skins:THREE.SkinnedMesh[]=[];
+  source.traverse(o=>{if(o instanceof THREE.SkinnedMesh)skins.push(o);});
+  const oldGeometries=new Set<THREE.BufferGeometry>(),skeletons=new Set<THREE.Skeleton>();
+  for(const mesh of skins){
+    const parent=mesh.parent;
+    if(!parent)throw Error("Cannot bake a skinned component without a parent.");
+    const input=mesh.geometry.getAttribute("position");
+    if(!input||!mesh.skeleton)throw Error("Skinned component is missing geometry or skeleton.");
+    if(mesh.skeleton.bones.some(b=>!b))throw Error("Imported component has unresolved bones.");
+    mesh.skeleton.update();
+    const geometry=mesh.geometry.clone();
+    const vertices=new Float32Array(input.count*3),v=new THREE.Vector3();
+    for(let j=0;j<input.count;j++){
+      mesh.getVertexPosition(j,v);
+      if(!Number.isFinite(v.x)||!Number.isFinite(v.y)||!Number.isFinite(v.z)){geometry.dispose();throw Error("Invalid baked skin vertex in "+mesh.name);}
+      v.toArray(vertices,j*3);
+    }
+    geometry.setAttribute("position",new THREE.BufferAttribute(vertices,3));
+    geometry.deleteAttribute("skinIndex");geometry.deleteAttribute("skinWeight");
+    geometry.deleteAttribute("tangent");
+    geometry.morphAttributes={};
+    geometry.morphTargetsRelative=false;
+    geometry.computeVertexNormals();geometry.computeBoundingBox();geometry.computeBoundingSphere();
+    const replacement=new THREE.Mesh(geometry,mesh.material);
+    THREE.Object3D.prototype.copy.call(replacement,mesh,false);
+    replacement.name=mesh.name;
+    // Keep local transforms and children (including any visible bone-mounted meshes).
+    for(const child of [...mesh.children])replacement.add(child);
+    parent.add(replacement);parent.remove(mesh);
+    oldGeometries.add(mesh.geometry);skeletons.add(mesh.skeleton);
+  }
+  const remaining=new Set<THREE.BufferGeometry>();
+  source.traverse(o=>{if(o instanceof THREE.Mesh)remaining.add(o.geometry);});
+  oldGeometries.forEach(g=>{if(!remaining.has(g))g.dispose();});
+  skeletons.forEach(s=>s.dispose());
+  source.updateMatrixWorld(true);
+  return skins.length;
+}
 async function assembleShip(d:ShipSpec,repository:string){
   const root=buildShip(d),L=d.length_m,W=d.width_m,H=Math.min(L,W)*(d.tuning??defaultTuning).hull_height;
   const sources=new Map<string,THREE.Object3D>();
   try{for(const part of uniqueComponents(d.components??[])){
     const key=JSON.stringify([part.kit_id,part.path]);
     let source=sources.get(key);
-    if(!source){source=(await loadKitModel(repository,part.kit_id,part.path)).scene;sources.set(key,source);}
+    if(!source){source=(await loadKitModel(repository,part.kit_id,part.path)).scene;try{bakeStaticSkins(source);}catch(e){disposeShip(source);throw Error("Static component conversion failed for "+part.path+": "+String(e));}sources.set(key,source);}
     const model=source.clone(true);
     const wrapper=new THREE.Group();wrapper.add(model);root.add(wrapper);
     const box=new THREE.Box3().setFromObject(model);const size=box.getSize(new THREE.Vector3()),center=box.getCenter(new THREE.Vector3());
@@ -97,7 +139,14 @@ export async function exportShip(d:ShipSpec,repository:string){
     for(const maxTextureSize of [1024,512]){
       const data=await new GLTFExporter().parseAsync(root,{binary:true,maxTextureSize});
       if(!(data instanceof ArrayBuffer))throw Error("Expected binary GLB.");
-      if(data.byteLength<=limit)return new Uint8Array(data);
+      if(data.byteLength<=limit){
+        // Never replace the saved preview with an export that our own loader cannot read.
+        let loaded;
+        try{loaded=await new GLTFLoader().parseAsync(data,"");}
+        catch(e){throw Error("Generated GLB failed re-import validation: "+String(e));}
+        disposeShip(loaded.scene);
+        return new Uint8Array(data);
+      }
       if(maxTextureSize===512)throw Error("Preview GLB is "+(data.byteLength/1048576).toFixed(2)+" MiB even with 512 px textures; limit is 16 MiB. Remove a component or simplify its mesh.");
     }
     throw Error("Preview export failed.");
