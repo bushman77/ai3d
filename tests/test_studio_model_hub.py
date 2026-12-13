@@ -289,9 +289,16 @@ class ModelHubTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root/"config").mkdir()
-            (root/"config/default.json").write_text(Path("config/default.json").read_text())
+            # The shipped config can refer to ~/models, where a developer
+            # may have an actual reusable Qwen VLM pair. Keep this empty
+            # catalogue fixture independent of installed host weights.
+            config = json.loads(Path("config/default.json").read_text(encoding="utf-8"))
+            for key in ("qwen_model_dir", "qwen_edit_model_dir", "hunyuan_models"):
+                config["paths"][key] = str(root / "fixture-models" / key)
+            (root/"config/default.json").write_text(json.dumps(config), encoding="utf-8")
             data = hub.inventory(root)
             self.assertEqual(len(data["catalogue"]), 5)
+            self.assertFalse(any(f["present"] for recipe in data["catalogue"] for f in recipe["files"]))
             self.assertFalse(hub.registry_path(root).exists())
 
     def test_pipeline_location_override_shared_and_persistent(self):

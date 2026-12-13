@@ -190,6 +190,7 @@ def build_local(expected=None):
         env.pop("CARGO_BUILD_TARGET",None)
         run(npm,"ci" if locked["npm"] else "install",cwd=studio,env=env)
         run(npm,"run","build",cwd=studio,env=env)
+        run(npm,"run","test:spatial",cwd=studio,env=env)
         test_args=["cargo","test","--manifest-path",str(cargo/"Cargo.toml")]
         if locked["cargo"]:test_args.append("--locked")
         run(*test_args,cwd=studio,env=env)
@@ -278,6 +279,7 @@ def tests():
     tracked_lock=git("ls-files","apps/studio/package-lock.json").strip()
     run(npm,"ci" if tracked_lock else "install","--no-audit","--no-fund",cwd=studio)
     run(npm,"run","build",cwd=studio)
+    run(npm,"run","test:spatial",cwd=studio)
     run("cargo","test","--manifest-path",str(studio/"src-tauri/Cargo.toml"))
 
 COMMANDS={
