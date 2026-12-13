@@ -24,6 +24,9 @@ let providers:ProviderSnapshot|null=null,providerBusy=false,providerError="",pro
 const capabilityCache=new Map<string,Capability>();
 const detectionErrors=new Map<string,string>();
 const modelTests=new Map<string,ModelTest>();
+type ManagedTest={role:string;model:string;success:boolean;evidence:string;response:string;elapsed_ms:number;runtime:string};
+const managedTests=new Map<string,ManagedTest>();
+const managedKey=(role:string,id:string)=>JSON.stringify([role,id]);
 const capKey=(provider:string,endpoint:string,model:string)=>JSON.stringify([provider,endpoint,model]);
 const providerRoles=roles.filter(([r])=>r==="reasoning"||r==="vision"||r==="embedding");
 function providerKey(e:Provider,model:string){return capKey(e.id,e.endpoint,model);}
@@ -75,7 +78,7 @@ async function refreshProviders(redraw:()=>void){
   finally{if(epoch===providerEpoch){providerBusy=false;redraw();}}
 }
 export function openModelHub(repository:string,redraw:()=>void){
-  if(root!==repository){if(busy)return;localScan=null;localRegistrationPath="";pipelineDiscovery.clear();showExcluded.clear();openedSetup.clear();candidateContext=null;root=repository;data=null;results=[];current=null;loaded=false;error="";notice="";providers=null;providerBusy=false;providerEpoch++;capabilityCache.clear();detectionErrors.clear();modelTests.clear();}
+  if(root!==repository){if(busy)return;localScan=null;localRegistrationPath="";pipelineDiscovery.clear();showExcluded.clear();openedSetup.clear();candidateContext=null;root=repository;data=null;results=[];current=null;loaded=false;error="";notice="";providers=null;providerBusy=false;providerEpoch++;capabilityCache.clear();detectionErrors.clear();modelTests.clear();managedTests.clear();}
   void refreshProviders(redraw);
   if(!loaded&&!busy)void operation("Checking local models…",refresh,redraw);
 }
@@ -92,6 +95,15 @@ function recipeDefaultButton(r:Recipe){
   return '<div class="actions">'+(selected?'<span class="'+(recipeSelectable(r)?'found':'muted')+'">Default '+esc(roleName(r.role))+(recipeSelectable(r)?'':' · Files missing or unverified')+'</span>':'<button type="button" data-hub="set-recipe-default" data-id="'+esc(r.id)+'"'+(busy||!recipeSelectable(r)?" disabled":"")+'>Set as default</button>')+
     (!recipeSelectable(r)?'<small class="muted">'+(r.files.length?'Locate all required files first.':'Runtime-managed weights are not yet verified.')+'</small>':'')+'</div>';
 }
+function managedTestControl(role:Role,m:Model|undefined){
+  if((role!=="reasoning"&&role!=="vision")||!m||m.source!=="local"||!/\.gguf$/i.test(m.path||""))return "";
+  const result=managedTests.get(managedKey(role,m.id));
+  const missing=m.file?.present===false||(role==="vision"&&!m.projector);
+  return '<div><button type="button" data-hub="test-managed" data-type="'+role+'" data-id="'+esc(m.id)+'"'+(busy||missing?' disabled':'')+'>Test '+esc(roleName(role))+'</button>'+
+    (missing?'<small class="muted">Weights or matching projector required.</small>':'<small class="muted">Starts local runtime on demand; no running server required.</small>')+
+    (result?'<small class="'+(result.success?'found':'capability-error')+'">'+(result.success?'Passed':'Failed')+' · '+esc(result.evidence)+' · '+(result.elapsed_ms/1000).toFixed(1)+' s</small>'+
+      (result.response?'<small>Response: '+esc(result.response)+'</small>':'')+'<small>'+esc(result.runtime)+'</small>':'')+'</div>';
+}
 function defaultSummary(){
   return '<section class="panel"><div class="section-head"><h3>Studio default models</h3><button data-hub="tab" data-tab="assignments">Manage defaults</button></div>'+
     roles.map(([r,l])=>{
@@ -99,8 +111,8 @@ function defaultSummary(){
       const m=data?.models.find(m=>m.id===id&&modelRoles(m).includes(r));
       const recipe=data?.catalogue.find(x=>recipeId(x)===id&&x.role===r);
       const missing=m?.file?.present===false||(recipe&&!recipeSelectable(recipe));
-      return '<div class="hub-row"><div><strong>'+esc(l)+(r==="reasoning"?' · Primary assistant':'')+'</strong><small>'+esc(m?.name||recipe?.name||(id?"Saved selection unavailable":"Not assigned"))+'</small>'+(m?'<span class="path">'+esc(m.path||m.endpoint||"")+'</span>':recipe?'<small>'+esc(recipe.backend)+'</small>':"")+'</div><span class="'+((m||recipe)&&!missing?"found":"muted")+'">'+(missing?"Files missing / unverified":m||recipe?"Selected":id?"Unavailable":"Unassigned")+'</span></div>';
-    }).join("")+'<p class="muted">Defaults are saved in this workspace. Selecting a model or recipe does not start inference. File presence is not runtime compatibility; execution is not connected to these defaults yet.</p></section>';
+      return '<div class="hub-row"><div><strong>'+esc(l)+(r==="reasoning"?' · Primary assistant':'')+'</strong><small>'+esc(m?.name||recipe?.name||(id?"Saved selection unavailable":"Not assigned"))+'</small>'+(m?'<span class="path">'+esc(m.path||m.endpoint||"")+'</span>':recipe?'<small>'+esc(recipe.backend)+'</small>':"")+'</div><span class="'+((m||recipe)&&!missing?"found":"muted")+'">'+(missing?"Files missing / unverified":m||recipe?"Selected":id?"Unavailable":"Unassigned")+'</span>'+managedTestControl(r,m)+'</div>';
+    }).join("")+'<p class="muted">Defaults are saved in this workspace. Reasoning and vision use managed local inference when requested. Tests start an assigned local GGUF model on demand, run a real challenge, and release any server owned by Studio. File presence alone is not runtime compatibility.</p></section>';
 }
 function modelRow(m:Model,category?:Role){
   return '<div class="hub-row"><div><strong>'+esc(m.name)+'</strong><small>'+esc(modelRoles(m).map(roleName).join(" · ")||"Unclassified")+' · '+esc(m.source)+(m.file?' · '+(m.file.present?'File found':'File missing'):'')+'</small><span class="path">'+esc(m.path||m.endpoint||"")+'</span>'+(m.model?'<small>'+esc(m.model)+'</small>':'')+(m.revision?'<small>Revision '+esc(m.revision.slice(0,12))+'</small>':'')+(m.classification?'<small>'+esc(m.classification.evidence)+'</small>':'')+
@@ -169,7 +181,7 @@ function providerModels(){
   const blocked=Boolean(busy)||providerBusy;
   const buttonDisabled=blocked?' disabled':'';
   return '<div class="section-head"><h2>Local AI providers and runtimes</h2><div class="actions"><button data-hub="refresh-providers"'+buttonDisabled+'>Detect providers</button><button data-hub="detect-all-capabilities"'+buttonDisabled+'>Detect all capabilities</button></div></div>'+
-    '<p class="muted">Capability detection reads provider metadata without starting inference. Test model sends a small fixed prompt or embedding request and may load a large model. Cached observations are dated, not live measurements. Pipeline model files remain separate.</p>'+
+    '<p class="muted">Capability detection reads provider metadata without starting inference. An offline llama.cpp server is normal when idle. Use Default models to test assigned local weights on demand. Test model sends a small fixed prompt or embedding request and may load a large model. Cached observations are dated, not live measurements. Pipeline model files remain separate.</p>'+
     (providerBusy?'<p role="status">Checking local inference servers and image runtime…</p>':'')+
     (providerError?'<p role="alert" class="notice error">'+esc(providerError)+'</p>':'')+
     (!engines.length&&!providerBusy?'<p>No responding local provider detected. Start your existing server and choose Detect providers, or configure its port in Settings.</p>':'')+
@@ -350,6 +362,16 @@ async function inspectRepo(repo:string){candidateContext=null;tab="browse";curre
 export async function handleHubClick(target:HTMLElement,redraw:()=>void){
   const action=target.dataset.hub;
   if(action==="tab"){tab=target.dataset.tab as Tab;redraw();if(tab==="providers"&&!providers)void refreshProviders(redraw);return;}
+  if(action==="test-managed"){
+    const role=target.dataset.type as Role,id=target.dataset.id||"";
+    if(busy||data?.assignments[role]!==id)return;
+    await operation("Testing "+roleName(role)+" · loading local weights and running inference…",async()=>{
+      const key=managedKey(role,id);managedTests.delete(key);
+      const result=await invoke<ManagedTest>("test_managed_model",{repository:root,role,expectedId:id});
+      managedTests.set(key,result);notice=result.success?"Managed inference test passed.":"Managed inference test failed.";
+    },redraw);
+    return;
+  }
   if(action==="set-recipe-default"){
     const r=data?.catalogue.find(r=>r.id===target.dataset.id);
     if(!r||!recipeSelectable(r)||busy)return;

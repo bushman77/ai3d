@@ -628,3 +628,80 @@ mod vision_review_tests{
         assert!(validate_review_image("invalid!").is_err());
     }
 }
+
+#[derive(Serialize)]
+pub struct ManagedTest {
+    role:String, model:String, success:bool, evidence:String,
+    response:String, elapsed_ms:u64, runtime:String,
+}
+fn test_color_image(blue:bool)->Result<String,String>{
+    use base64::Engine;
+    let rgb=if blue{image::Rgb([20u8,40,235])}else{image::Rgb([235u8,20,30])};
+    let img=image::RgbImage::from_pixel(384,384,rgb);
+    let mut bytes=Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes,90)
+        .encode_image(&img).map_err(|e|e.to_string())?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+fn exact_test_reply(text:&str,expected:&str)->bool{
+    text.trim().trim_matches(|c:char|c.is_ascii_punctuation()||c.is_whitespace()).eq_ignore_ascii_case(expected)
+}
+#[tauri::command]
+pub async fn test_managed_model(app:tauri::AppHandle,repository:String,role:String,expected_id:String)->Result<ManagedTest,String>{
+    if !matches!(role.as_str(),"reasoning"|"vision"){return Err("Managed tests support Reasoning and Vision.".into());}
+    tauri::async_runtime::spawn_blocking(move||{
+        let _lock=TEST_LOCK.try_lock().map_err(|_|"Another Studio inference request is running.")?;
+        let root=checked_root(&load_settings(app.clone())?.repository)?;
+        if checked_root(&repository)?!=root{return Err("Workspace changed.".into());}
+        let _resource=super::inference_queue::reserve_reasoning(&app,&root)?;
+        let p=read(&app)?;
+        if p.engine!="llama"{return Err("Select llama.cpp as the preferred inference provider in Settings.".into());}
+        let file=fs::File::open(root.join("outputs/.studio/model_hub.json")).map_err(|_|"Register a local model in Model Hub.")?;
+        let mut bytes=Vec::new();file.take(MAX_METADATA as u64+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+        if bytes.len()>MAX_METADATA{return Err("Model registry too large.".into());}
+        let registry:Value=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
+        if registry["schema"]!="ai3d.model-hub.v1"{return Err("Unsupported model registry.".into());}
+        let id=registry["assignments"][&role].as_str().ok_or("Assign the model before testing.")?;
+        if id!=expected_id{return Err("Default model changed. Refresh Model Hub.".into());}
+        let entry=matching_row(&registry,"models","id",id)?;
+        if entry["source"]!="local"{return Err("Choose a local GGUF profile for a managed test; server profiles require an existing server.".into());}
+        let path=entry["path"].as_str().ok_or("Missing weights path.")?;
+        let projector=if role=="vision"{Some(entry["projector"].as_str().filter(|s|!s.is_empty()).ok_or("Configure matching vision projector first.")?)}else{None};
+        let start=std::time::Instant::now();
+        let (model,lease)=super::inference_runtime::acquire_with_projector(&app,&root,p.llama_port,path,projector)?;
+        let owned=lease.is_some();
+        let base=endpoint(&p,"llama")?;
+        let result=(||->Result<(String,bool,String),String>{
+            // Test actual image input with a generated color challenge, not a text-only prompt.
+            let (body,expected)=if role=="vision"{
+                let blue=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()%2==0;
+                (vision_body(&model,"What is the dominant color of this image? Respond with exactly RED or BLUE.",&test_color_image(blue)?,false),if blue{"BLUE"}else{"RED"})
+            }else{
+                (serde_json::json!({"model":&model,"stream":false,"max_tokens":128,"temperature":0,"messages":[{"role":"user","content":"What is 7 plus 5? Respond with only the number."}]}),"12")
+            };
+            let v=api_json(&api_client(180)?,&format!("{base}/v1/chat/completions"),Some(body))?;
+            let content=v["choices"][0]["message"]["content"].as_str().ok_or("No final answer returned.")?;
+            let success=exact_test_reply(content,expected);
+            let response=content.chars().take(1000).collect::<String>();
+            Ok((response,success,format!("Expected {expected}. {}",if success{"Correct final response received."}else{"Response did not match the expected answer."})))
+        })();
+        drop(lease);
+        let (response,success,evidence)=match result{Ok(v)=>v,Err(e)=>(String::new(),false,e)};
+        Ok(ManagedTest{role,model,success,evidence,response,elapsed_ms:start.elapsed().as_millis().min(u64::MAX as u128) as u64,
+            runtime:if owned{"Studio-owned server released".into()}else{"Existing external server left running".into()}})
+    }).await.map_err(|e|e.to_string())?
+}
+#[cfg(test)]
+mod managed_test_tests{
+    use super::*;
+    #[test] fn challenge_image_is_valid_and_color_is_checked(){
+        use base64::Engine;
+        let bytes=base64::engine::general_purpose::STANDARD.decode(test_color_image(true).unwrap()).unwrap();
+        let img=image::load_from_memory(&bytes).unwrap().to_rgb8();
+        let p=img.get_pixel(0,0);
+        assert!(p[2]>200&&p[0]<50);
+        assert!(exact_test_reply(" Blue. ","BLUE"));
+        assert!(!exact_test_reply("RED","BLUE"));
+        assert!(!exact_test_reply("","12"));
+    }
+}
