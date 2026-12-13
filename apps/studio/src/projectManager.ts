@@ -10,6 +10,7 @@ type Request =
   | {action:"rename";id:string;name:string}
   | {action:"select";id:string|null}
   | {action:"assign";id:string;path:string}
+  | {action:"assign_many";id:string;paths:string[]}
   | {action:"unassign";id:string;relative:string};
 
 const esc=(v:unknown)=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
@@ -54,6 +55,11 @@ async function update(repository:string,request:Request,render:()=>void){
     console.info("[PM-TRACE] response",next);
     if(ticket!==epoch||scope!==repository)return;
     data=next;
+    if(request.action==="assign_many"){
+      const project=next.projects.find(p=>p.id===request.id);
+      if(!project||!request.paths.every(path=>project.assets.some(a=>a.path===path))){error="Assignment response did not contain all selected assets.";return;}
+      checked.clear();feedback="Assigned "+request.paths.length+" asset(s) to "+project.name+".";view="project";
+    }
     if(request.action==="assign"){
       const assigned=next.projects.find(p=>p.id===request.id)?.assets.find(a=>a.path===request.path);
       if(!assigned){error="Assignment returned without the requested asset. Refresh the project and retry.";return;}
@@ -77,7 +83,8 @@ export async function projectManagerClick(target:HTMLElement,repository:string,r
   if(action==="list"){view="list";form=null;render();return;}
   if(action==="show-active"&&active){view="project";form=null;render();return;}
   if(action==="unassigned"||action==="archived"){view="unassigned";archiveView=action==="archived";checked.clear();form=null;render();return;}
-  if(action==="toggle-output"&&target.dataset.pmPath){const p=target.dataset.pmPath;if(checked.has(p))checked.delete(p);else checked.add(p);render();return;}
+  if(action==="toggle-output"&&target.dataset.pmPath){const p=target.dataset.pmPath;if(checked.has(p))checked.delete(p);else checked.add(p);target.setAttribute("aria-pressed",String(checked.has(p)));target.closest(".pm-asset-card")?.classList.toggle("pm-selected",checked.has(p));for(const b of root.querySelectorAll<HTMLButtonElement>("[data-pm-bulk]")){b.disabled=!checked.size;b.textContent=(b.dataset.pmBulk??"")+" ("+checked.size+")";}return;}
+  if(action==="assign-selected"){if(active&&checked.size)await update(repository,{action:"assign_many",id:active.id,paths:[...checked]},render);return;}
   if(action==="clear-selection"){checked.clear();render();return;}
   if(action==="archive-selected"||action==="restore-selected"||action==="archive-one"||action==="restore-one"){
     const paths=target.dataset.pmPath?[target.dataset.pmPath]:[...checked];
@@ -145,12 +152,12 @@ export function renderProjectManager(repository:string,outputs:Output[]|null,ass
   const unassigned=outputs?.filter(o=>!assigned.has(o.path)&&!archived.has(o.path))??[];
   const archivedRows=[...archived].map(path=>outputs?.find(o=>o.path===path)??{path,name:path,kind:"Unavailable",detail:"Source not discovered"});
   const visible=archiveView?archivedRows:unassigned;
-  const byPath=new Map(outputs?.map(o=>[o.path,o])??[]);
-  const status=(feedback?'<p role="status" class="notice">'+esc(feedback)+'</p>':"")+(error?'<p role="alert" class="notice error">'+esc(error)+'</p>':"")+(pending?'<p role="status" class="muted">Saving or reading project metadata…</p>':"");
-  if(view==="unassigned"){
-    return '<div class="section-head"><h1>'+(archiveView?"Archived outputs":"Unassigned assets")+'</h1>'+button("list","← All projects")+'</div><p class="lead">Existing outputs stay in their original locations. Assign references to the active project.</p>'+
-      '<div class="actions">'+button("unassigned","Active ("+unassigned.length+")")+button("archived","Archived ("+archived.size+")")+button(archiveView?"restore-selected":"archive-selected",(archiveView?"Restore":"Archive")+" selected ("+checked.size+")")+button("clear-selection","Clear selection")+'</div><div class="actions">'+(active?'<strong>Assign to '+esc(active.name)+'</strong>'+button("show-active","Back to active project"):'<p class="muted">Create or open a project before assigning assets.</p>')+'<button data-action="scan">Refresh outputs</button></div>'+status+
-      (outputs===null?'<div class="empty">Output inventory unavailable. Refresh to inspect assets.</div>':visible.length?'<div class="project-grid">'+visible.map(o=>'<div class="pm-asset-card">'+(assetCard(o.path)||'<div class="panel"><strong>'+esc(o.name)+'</strong><p>Source unavailable</p></div>')+'<div class="actions">'+button("toggle-output",checked.has(o.path)?"✓ Selected":"Select",'data-pm-path="'+esc(o.path)+'"')+button(archiveView?"restore-one":"archive-one",archiveView?"Restore":"Archive",'data-pm-path="'+esc(o.path)+'"')+'</div>'+(!archiveView&&active?button("assign","Assign to "+active.name,'data-pm-path="'+esc(o.path)+'"'):"")+'</div>').join("")+'</div>':'<div class="empty">No matching outputs.</div>');
+  const visiblePaths=new Set(visible.map(o=>{
+        const selected=checked.has(o.path);
+        const preview=assetCard(o.path);
+        const card=preview?preview.replace(/<button class="project-card([^"]*)" data-project="[^"]*">/, '<button type="button" class="project-card$1 pm-select-card" data-pm-action="toggle-output" data-pm-path="'+esc(o.path)+'" aria-pressed="'+selected+'" '+(pending?"disabled":"")+'>'):button("toggle-output",o.name,'data-pm-path="'+esc(o.path)+'" aria-pressed="'+selected+'"');
+        return '<div class="pm-asset-card pm-select-shell'+(selected?' pm-selected':'')+'">'+card+'<span class="pm-selection-mark" aria-hidden="true">✓</span><details class="pm-card-options"><summary aria-label="Asset actions">⋮</summary><div class="panel">'+(byPath.has(o.path)?'<button type="button" data-project="'+esc(o.path)+'">Inspect asset</button>':"")+button(archiveView?"restore-one":"archive-one",archiveView?"Restore":"Archive",'data-pm-path="'+esc(o.path)+'"')+(!archiveView&&active?button("assign","Assign to "+active.name,'data-pm-path="'+esc(o.path)+'"'):"")+'</div></details></div>';
+      }).join("")+'</div>':'<div class="empty">No matching outputs.</div>');
   }
   if(view==="project"&&active){
     const groups=["Characters","Architecture","Worlds","Exports"];
