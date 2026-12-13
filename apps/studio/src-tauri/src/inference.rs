@@ -162,12 +162,12 @@ fn valid_model(model:&str)->Result<(),String>{
     if model.is_empty()||model.len()>512||model.chars().any(char::is_control){return Err("Invalid model identifier".into());}
     Ok(())
 }
-fn api_client(seconds:u64)->Result<reqwest::blocking::Client,String>{
+pub(crate) fn api_client(seconds:u64)->Result<reqwest::blocking::Client,String>{
     reqwest::blocking::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(3)).timeout(Duration::from_secs(seconds))
         .build().map_err(|e|e.to_string())
 }
-fn api_json(client:&reqwest::blocking::Client,url:&str,body:Option<Value>)->Result<Value,String>{
+pub(crate) fn api_json(client:&reqwest::blocking::Client,url:&str,body:Option<Value>)->Result<Value,String>{
     let response=match body{
         Some(v)=>client.post(url).header("Content-Type","application/json").body(v.to_string()).send(),
         None=>client.get(url).send(),
@@ -382,6 +382,7 @@ fn parse_ship_proposal(content:&str)->Result<ShipProposal,String>{
 }
 pub(crate) fn plan_ship(app:&tauri::AppHandle,root:&std::path::Path,design:Value,instruction:&str)->Result<ShipProposal,String>{
     let _lock=TEST_LOCK.try_lock().map_err(|_|"Another Studio inference request is running.")?;
+    let _resource=super::inference_queue::reserve_reasoning(app,root)?;
     let p=read(app)?;
     let base=endpoint(&p,&p.engine).map_err(|_|"Configure a preferred local inference provider in Settings.")?;
     let registry=fs::File::open(root.join("outputs/.studio/model_hub.json")).map_err(|_|"Register a local server model and set it as the default Reasoning / LLM in Model Hub.")?;
@@ -392,8 +393,14 @@ pub(crate) fn plan_ship(app:&tauri::AppHandle,root:&std::path::Path,design:Value
     let id=registry["assignments"]["reasoning"].as_str().ok_or("Set a default Reasoning / LLM model in Model Hub.")?;
     let entry=matching_row(&registry,"models","id",id)?;
     let expected=format!("{base}/v1");
-    if entry["source"]!="server"||entry["endpoint"].as_str()!=Some(expected.as_str()){return Err("The default reasoning model must be registered on the preferred local provider endpoint. No automatic substitution.".into());}
-    let model=entry["model"].as_str().ok_or("Missing model ID.")?;valid_model(model)?;
+    let (model,_lease)=if entry["source"]=="local"{
+        if p.engine!="llama"{return Err("Local GGUF reasoning requires llama.cpp as preferred provider.".into());}
+        super::inference_runtime::acquire(app,root,p.llama_port,entry["path"].as_str().ok_or("Missing assigned weights path.")?)?
+    }else{
+        if entry["source"]!="server"||entry["endpoint"].as_str()!=Some(expected.as_str()){return Err("Default reasoning model must match the preferred local provider.".into());}
+        (entry["model"].as_str().ok_or("Missing model ID.")?.to_owned(),None)
+    };
+    let model=model.as_str();valid_model(model)?;
     if model.ends_with(":cloud")||model.ends_with("-cloud"){return Err("Cloud-tagged models are excluded.".into());}
     let ollama=p.engine=="ollama";
     let list=api_json(&api_client(8)?,&format!("{base}{}",if ollama{"/api/tags"}else{"/v1/models"}),None)?;
