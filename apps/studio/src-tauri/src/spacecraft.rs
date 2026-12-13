@@ -91,3 +91,20 @@ mod tests{
         assert!(save(dir.path(),"other",d,false).is_err());
     }
 }
+
+ // SC-002D: store a locally generated GLB beside its saved specification.
+ #[tauri::command]
+ pub async fn spacecraft_store_preview(app:tauri::AppHandle,repository:String,project_id:String,design_id:String,bytes:Vec<u8>)->Result<String,String>{
+     tauri::async_runtime::spawn_blocking(move||{
+         let _guard=LOCK.lock().map_err(|_|"Spacecraft lock unavailable.")?;
+         if !super::project_manager::valid_id(&design_id){return Err("Invalid design ID.".into());}
+         let dir=directory(&root(app,&repository)?,&project_id)?;
+         read(&dir.join(format!("{design_id}.json")),&project_id)?;
+         if bytes.len()<20||bytes.len()>16*1024*1024||&bytes[..4]!=b"glTF"||u32::from_le_bytes(bytes[4..8].try_into().unwrap())!=2||u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize!=bytes.len(){return Err("Invalid or oversized GLB.".into());}
+         let path=dir.join(format!("{design_id}.preview.glb"));
+         match fs::symlink_metadata(&path){Ok(m) if !m.is_file()||m.file_type().is_symlink()=>return Err("Unsafe preview destination.".into()),Ok(_)=>(),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>(),Err(e)=>return Err(e.to_string())}
+         let mut temp=tempfile::NamedTempFile::new_in(&dir).map_err(|e|e.to_string())?;
+         temp.write_all(&bytes).map_err(|e|e.to_string())?;temp.as_file().sync_all().map_err(|e|e.to_string())?;temp.persist(&path).map_err(|e|e.to_string())?;
+         Ok(super::display_path(&path))
+     }).await.map_err(|e|e.to_string())?
+ }
