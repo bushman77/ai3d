@@ -621,7 +621,28 @@ mod auto_semantic_tests{
 pub struct GeometryStats{
     pub dimensions:[f64;3],pub bounds_min:[f64;3],pub bounds_max:[f64;3],
     pub triangles:u64,pub meshes:u32,pub materials:u32,pub textures:u32,
-    pub pbr_materials:u32,pub transparent_materials:u32,pub skinned_meshes:u32
+    pub pbr_materials:u32,pub transparent_materials:u32,pub skinned_meshes:u32,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub orientation:Option<OrientationAnalysis>
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OrientationAnalysis{
+    pub axis_order:[u8;3],pub shape:String,pub thin_axis:Option<u8>,
+    pub support_area:[f64;2],pub mounting_up:Option<[i8;3]>,pub confidence:String,pub reason:String
+}
+impl OrientationAnalysis{
+    fn validate(&self)->Result<(),String>{
+        let mut axes=self.axis_order;axes.sort();
+        if axes!=[0,1,2]||!matches!(self.shape.as_str(),"flat"|"elongated"|"compact")||self.thin_axis.is_some_and(|n|n>2)||self.support_area.iter().any(|n|!n.is_finite()||*n<0.0)||!matches!(self.confidence.as_str(),"heuristic"|"ambiguous"|"not_analyzed")||!matches!(self.reason.as_str(),"dominant_planar_base"|"no_unique_base"|"not_flat"|"rigged_or_morphed"|"triangle_limit"){return Err("Invalid orientation metadata.".into());}
+        if (self.shape=="flat")!=self.thin_axis.is_some()||self.thin_axis.is_some_and(|n|n!=self.axis_order[0]){return Err("Inconsistent thin axis.".into());}
+        match self.mounting_up{
+            Some(v) if self.confidence=="heuristic"&&self.reason=="dominant_planar_base"&&v.iter().all(|n|(-1..=1).contains(n))&&v.iter().filter(|n|**n!=0).count()==1&&self.thin_axis.is_some_and(|n|v[n as usize]!=0)=>{},
+            None if self.confidence!="heuristic"&&self.reason!="dominant_planar_base"=>{},
+            _=>return Err("Invalid mounting axis.".into())
+        }
+        Ok(())
+    }
 }
 impl GeometryStats{
     fn validate(&self)->Result<(),String>{
@@ -631,6 +652,7 @@ impl GeometryStats{
             if !lo.is_finite()||!hi.is_finite()||!d.is_finite()||lo.abs()>1e12||hi.abs()>1e12||hi<lo||d<0.0||((hi-lo)-d).abs()>1e-7*(1.0+d){return Err("Invalid geometry bounds.".into());}
         }
         if self.dimensions.iter().all(|d|*d==0.0){return Err("Empty geometry bounds.".into());}
+        if let Some(o)=&self.orientation{o.validate()?;}
         Ok(())
     }
 }
@@ -682,7 +704,7 @@ pub async fn asset_geometry_save(app:AppHandle,repository:String,kit_id:String,p
 mod geometry_index_tests{
     use super::*;
     #[test] fn accepts_flat_mesh_and_rejects_inconsistent_bounds(){
-        let mut s=GeometryStats{dimensions:[2.,0.,3.],bounds_min:[-1.,0.,-1.],bounds_max:[1.,0.,2.],triangles:2,meshes:1,materials:1,textures:0,pbr_materials:1,transparent_materials:0,skinned_meshes:0};
+        let mut s=GeometryStats{dimensions:[2.,0.,3.],bounds_min:[-1.,0.,-1.],bounds_max:[1.,0.,2.],triangles:2,meshes:1,materials:1,textures:0,pbr_materials:1,transparent_materials:0,skinned_meshes:0,orientation:None};
         assert!(s.validate().is_ok());s.dimensions[0]=3.;assert!(s.validate().is_err());
         s.dimensions[0]=2.;s.pbr_materials=2;assert!(s.validate().is_err());
     }

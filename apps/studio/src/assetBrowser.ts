@@ -1,5 +1,6 @@
 import {invoke} from "@tauri-apps/api/core";
 import * as THREE from "three";
+import {analyzeOrientation,type OrientationAnalysis} from "./assetOrientation";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 
@@ -96,7 +97,7 @@ function dispose(object:THREE.Object3D){
   textures.forEach(t=>{t.dispose();const image=t.source.data;if(typeof ImageBitmap!=="undefined"&&image instanceof ImageBitmap)image.close();});
   materials.forEach(m=>m.dispose());geometries.forEach(g=>g.dispose());
 }
-export type GeometryStats={dimensions:[number,number,number];bounds_min:[number,number,number];bounds_max:[number,number,number];triangles:number;meshes:number;materials:number;textures:number;pbr_materials:number;transparent_materials:number;skinned_meshes:number};
+export type GeometryStats={dimensions:[number,number,number];bounds_min:[number,number,number];bounds_max:[number,number,number];triangles:number;meshes:number;materials:number;textures:number;pbr_materials:number;transparent_materials:number;skinned_meshes:number;orientation?:OrientationAnalysis|null};
 export function measureGeometry(object:THREE.Object3D):GeometryStats{
   object.updateMatrixWorld(true);
   const bounds=new THREE.Box3().setFromObject(object);
@@ -111,7 +112,7 @@ export function measureGeometry(object:THREE.Object3D):GeometryStats{
     for(const mat of Array.isArray(m.material)?m.material:[m.material]){materials.add(mat);for(const value of Object.values(mat))if(value instanceof THREE.Texture)textures.add(value);}
   });
   if(!meshes||!triangles||![...size.toArray(),...bounds.min.toArray(),...bounds.max.toArray()].every(Number.isFinite))throw Error("No valid triangle geometry");
-  return {dimensions:size.toArray(),bounds_min:bounds.min.toArray(),bounds_max:bounds.max.toArray(),triangles,meshes,materials:materials.size,textures:textures.size,pbr_materials:[...materials].filter(m=>m instanceof THREE.MeshStandardMaterial).length,transparent_materials:[...materials].filter(m=>m.transparent||m.alphaTest>0).length,skinned_meshes};
+  return {dimensions:size.toArray(),bounds_min:bounds.min.toArray(),bounds_max:bounds.max.toArray(),triangles,meshes,materials:materials.size,textures:textures.size,pbr_materials:[...materials].filter(m=>m instanceof THREE.MeshStandardMaterial).length,transparent_materials:[...materials].filter(m=>m.transparent||m.alphaTest>0).length,skinned_meshes,orientation:analyzeOrientation(object)};
 }
 export async function inspectKitGeometry(repository:string,kit:string,path:string):Promise<GeometryStats>{
   const result=await loadKitModel(repository,kit,path);
@@ -217,6 +218,7 @@ export function mountAssetInspector(host:HTMLElement,repository:string,kit:Kit,a
     controls=new OrbitControls(camera,renderer.domElement);controls.target.copy(center);controls.enableDamping=true;controls.update();
     const measured=measureGeometry(object);
     stats.textContent="Dimensions (source units): "+measured.dimensions.map(n=>n.toFixed(3)).join(" × ")+" · "+measured.triangles.toLocaleString()+" triangles · "+measured.meshes+" meshes · "+measured.materials+" materials · "+measured.textures+" textures"+(measured.skinned_meshes?" · "+measured.skinned_meshes+" skinned meshes":"");
+    if(measured.orientation){const o=measured.orientation;stats.textContent+=" · "+o.shape+" · mount "+(o.mounting_up?o.mounting_up.map((n,j)=>n?((n>0?"+":"-")+"XYZ"[j]):"").join("")+" (heuristic)":"unresolved; source axes retained");}
     status.textContent="Drag to orbit · scroll to zoom · right-drag to pan";
     resize=new ResizeObserver(()=>{if(!renderer)return;const w=Math.max(viewport.clientWidth,1),h=Math.max(viewport.clientHeight,1);camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false);});resize.observe(viewport);
     const tick=()=>{if(closed||!renderer)return;controls?.update();renderer.render(scene,camera);frame=requestAnimationFrame(tick);};tick();

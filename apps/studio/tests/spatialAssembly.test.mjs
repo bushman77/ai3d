@@ -34,3 +34,34 @@ test("reflected attachment retains surface support",()=>{
   alignToSurface(part,hit,new THREE.Quaternion());
   near(minimumProjection(part,hit.point,hit.normal),0);
 });
+
+const orientationSource=await readFile(new URL("../src/assetOrientation.ts",import.meta.url),"utf8");
+const orientationJs=ts.transpileModule(orientationSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/from ["']three["']/g,"from "+JSON.stringify(import.meta.resolve("three")));
+const {analyzeOrientation,mountingCorrection}=await import("data:text/javascript;base64,"+Buffer.from(orientationJs).toString("base64"));
+test("thin symmetric plate remains ambiguous rather than inventing a base",()=>{
+  const o=analyzeOrientation(box(.2,3,3));
+  assert.equal(o.shape,"flat");assert.equal(o.thin_axis,0);assert.equal(o.mounting_up,null);
+  assert.equal(mountingCorrection(o,[0,0,0]).mode,"source_axes");
+});
+test("dominant base of a sideways tapered plate gives a signed mounting axis",()=>{
+  const part=new THREE.Mesh(new THREE.CylinderGeometry(.5,1,.2,32),new THREE.MeshBasicMaterial());
+  part.rotation.z=-Math.PI/2;
+  const o=analyzeOrientation(part);
+  assert.equal(o.confidence,"heuristic");assert.deepEqual(o.mounting_up,[1,0,0]);
+  const {correction,mode}=mountingCorrection(o,[0,0,0]);assert.equal(mode,"heuristic_base");
+  near(new THREE.Vector3(1,0,0).applyQuaternion(correction).y,1);
+  const hit=findTopSurface(box(5,1,5),0,0);
+  // Parent wrapper mirrors the generator's normalized imported model structure.
+  const wrapper=new THREE.Group();wrapper.add(part);
+  alignToSurface(wrapper,hit,correction);near(minimumProjection(wrapper,hit.point,hit.normal),0);
+});
+test("existing explicit rotations bypass heuristic correction",()=>{
+  const part=new THREE.Mesh(new THREE.CylinderGeometry(.5,1,.2,32),new THREE.MeshBasicMaterial());part.rotation.z=-Math.PI/2;
+  const {correction,mode}=mountingCorrection(analyzeOrientation(part),[0,30,0]);
+  assert.equal(mode,"explicit_rotation");near(correction.w,1);
+});
+test("compact shapes and zero thickness surfaces do not invent a signed mounting axis",()=>{
+  assert.equal(analyzeOrientation(box(1,1,1)).mounting_up,null);
+  const plane=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.MeshBasicMaterial());
+  assert.equal(analyzeOrientation(plane).mounting_up,null);
+});

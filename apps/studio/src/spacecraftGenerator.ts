@@ -1,6 +1,7 @@
 // Original procedural geometry, independent of third-party kits.
 import * as THREE from "three";
 import {loadKitModel} from "./assetBrowser";
+import {analyzeOrientation,mountingCorrection,type OrientationAnalysis} from "./assetOrientation";
 import {findTopSurface,alignToSurface,type SurfacePlacementReport} from "./spatialAssembly";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
@@ -95,14 +96,15 @@ export function bakeStaticSkins(source:THREE.Object3D):number{
 async function assembleShip(d:ShipSpec,repository:string){
   const root=buildShip(d),L=d.length_m,W=d.width_m,H=Math.min(L,W)*(d.tuning??defaultTuning).hull_height;
   const sources=new Map<string,THREE.Object3D>();
-  const reports:(SurfacePlacementReport&{component:string;anchor:string})[]=[];
+  const orientations=new Map<string,OrientationAnalysis>();
+  const reports:(SurfacePlacementReport&{component:string;anchor:string;orientation_mode:string;candidate_mounting_up:[number,number,number]|null})[]=[];
   // Resolve replacement hosts first, independent of the order of the saved instructions.
   const parts=uniqueComponents(d.components??[]).sort((a,b)=>Number(Boolean(a.placement))-Number(Boolean(b.placement)));
   const hostByName=(name:string)=>root.children.find(o=>o.name===name);
   try{for(const part of parts){
     const key=JSON.stringify([part.kit_id,part.path]);
     let source=sources.get(key);
-    if(!source){source=(await loadKitModel(repository,part.kit_id,part.path)).scene;try{bakeStaticSkins(source);}catch(e){disposeShip(source);throw Error("Static component conversion failed for "+part.path+": "+String(e));}sources.set(key,source);}
+    if(!source){source=(await loadKitModel(repository,part.kit_id,part.path)).scene;try{orientations.set(key,analyzeOrientation(source));bakeStaticSkins(source);}catch(e){disposeShip(source);throw Error("Static component conversion failed for "+part.path+": "+String(e));}sources.set(key,source);}
     const model=source.clone(true);
     const wrapper=new THREE.Group();wrapper.add(model);root.add(wrapper);
     const box=new THREE.Box3().setFromObject(model);const size=box.getSize(new THREE.Vector3()),center=box.getCenter(new THREE.Vector3());
@@ -114,7 +116,9 @@ async function assembleShip(d:ShipSpec,repository:string){
       const t=part.placement, tuning=d.tuning??defaultTuning;
       const mounts:{host:string;x:number;z:number}[]=t.anchor==="engine_top"?Array.from({length:d.engines},(_,j)=>({host:hostByName("imported_engine_"+j)?"imported_engine_"+j:"engine_"+j,x:(-.475+tuning.engine_length/2)*L,z:d.engines===1?0:(j/(d.engines-1)-.5)*W*.58})):t.anchor==="wing_top"?[{host:"wing_starboard",x:-.23*L,z:.33*W}]:[{host:"hull",x:-.08*L,z:0}];
       const scale=Math.min(L,W)*t.size_fraction/max;
-      const rotation=new THREE.Quaternion().setFromEuler(new THREE.Euler(...t.rotation_deg.map(v=>THREE.MathUtils.degToRad(v)) as [number,number,number]));
+      const analysis=orientations.get(key)!;
+      const {correction,mode}=mountingCorrection(analysis,t.rotation_deg);
+      const rotation=new THREE.Quaternion().setFromEuler(new THREE.Euler(...t.rotation_deg.map(v=>THREE.MathUtils.degToRad(v)) as [number,number,number])).multiply(correction);
       // Clone a pristine wrapper before placement so later instances cannot inherit its transform.
       const template=wrapper.clone(true);
       let n=0;
@@ -128,7 +132,7 @@ async function assembleShip(d:ShipSpec,repository:string){
         try{
           const hit=findTopSurface(host,x,z);
           const report=alignToSurface(instance,hit,q,t.offset[1]*H);
-          reports.push({...report,component:part.path,anchor:t.anchor});
+          reports.push({...report,component:part.path,anchor:t.anchor,orientation_mode:mode,candidate_mounting_up:analysis.mounting_up});
           root.add(instance);
         }catch(e){throw Error("Cannot attach "+part.path+" to "+hostName+": "+String(e));}
       };

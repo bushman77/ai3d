@@ -131,24 +131,25 @@ type GeometryRecord={kit_id:string;path:string;stats:GeometryStats};
 type GeometryJob={repository:string;tasks:SemanticTask[];next:number;saved:number;running:boolean;cancel:boolean;error:string;failed:{task:SemanticTask;error:string}[]};
 let geometryRows:GeometryRecord[]=[],geometryJob:GeometryJob|null=null;
 function indexed(t:SemanticTask){return geometryRows.some(r=>r.kit_id===t.kitId&&r.path===t.path);}
+function orientationIndexed(t:SemanticTask){return geometryRows.some(r=>r.kit_id===t.kitId&&r.path===t.path&&r.stats.orientation!=null);}
 function geometryPanel(kit?:AssetKit){
-  const tasks=semanticTasks(kit?[kit]:(assetCatalog?.kits??[])),count=tasks.filter(indexed).length;
+  const tasks=semanticTasks(kit?[kit]:(assetCatalog?.kits??[])),count=tasks.filter(indexed).length,oriented=tasks.filter(orientationIndexed).length;
   const j=geometryJob?.repository===settings.repository?geometryJob:null;
   const disabled=assetLoading||semanticBusy||Boolean(semanticBatch?.running)||Boolean(j?.running);
-  let html='<section class="panel"><h3>Geometry index</h3><p>'+count+' / '+tasks.length+' previewable assets measured and saved.</p><p class="muted">Loaded-scene bounds in source units, triangle and mesh counts, materials, textures and skinning. No LLM inference or thumbnail rendering required.</p><button data-action="'+(kit?"geometry-kit":"geometry-all")+'" '+(disabled||count===tasks.length?"disabled":"")+'>'+(kit?"Index remaining kit geometry":"Index all asset geometry")+'</button>';
+  let html='<section class="panel"><h3>Geometry index</h3><p>'+count+' / '+tasks.length+' previewable assets measured and saved.</p><p>'+oriented+' / '+tasks.length+' orientation analyses saved (including ambiguous results).</p><p class="muted">Loaded-scene bounds in source units, triangle and mesh counts, materials, textures and skinning. No LLM inference or thumbnail rendering required.</p><button data-action="'+(kit?"geometry-kit":"geometry-all")+'" '+(disabled||oriented===tasks.length?"disabled":"")+'>'+(kit?"Index remaining kit geometry and orientation":"Index geometry and orientation")+'</button>';
   if(j){
     html+='<progress style="width:100%" value="'+j.next+'" max="'+Math.max(1,j.tasks.length)+'"></progress><p role="status">'+j.next+' / '+j.tasks.length+' processed · '+j.saved+' saved · '+j.failed.length+' failed · '+(j.running?"Running":j.next===j.tasks.length?"Complete":"Paused")+'</p>';
     if(j.error)html+='<p class="notice error">'+escape(j.error)+'</p>';
     if(j.running)html+='<button data-action="geometry-pause" '+(j.cancel?"disabled":"")+'>Pause after current asset</button>';
     if(j.failed.length)html+='<details><summary>Failed measurements ('+j.failed.length+')</summary>'+j.failed.map(f=>'<p>'+escape(f.task.path)+' · '+escape(f.error)+'</p>').join("")+'</details>';
   }
-  return html+'<p class="muted">Saved measurements survive restart. Start again to index only missing assets, including failed ones. Classifications and source files are unchanged.</p></section>';
+  return html+'<p class="muted">Saved measurements survive restart. Start again to upgrade legacy measurements or retry missing assets. Ambiguous axes retain source orientation. Classifications and source files are unchanged.</p></section>';
 }
 async function geometryAction(action:string){
   if(action==="geometry-pause"){if(geometryJob)geometryJob.cancel=true;render();return;}
   if(geometryJob?.running||semanticBatch?.running||semanticBusy||assetLoading)return;
   const kit=selectedKit();if(action==="geometry-kit"&&!kit)return;
-  const tasks=semanticTasks(action==="geometry-kit"&&kit?[kit]:(assetCatalog?.kits??[])).filter(t=>!indexed(t));
+  const tasks=semanticTasks(action==="geometry-kit"&&kit?[kit]:(assetCatalog?.kits??[])).filter(t=>!orientationIndexed(t));
   const j:GeometryJob={repository:settings.repository,tasks,next:0,saved:0,running:true,cancel:false,error:"",failed:[]};geometryJob=j;render();
   try{
     while(j.next<j.tasks.length&&!j.cancel&&geometryJob===j&&settings.repository===j.repository){
