@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
-import {activeProject,projectCount,projectManagerList,refreshProjectManager,renderProjectManager,projectManagerClick,projectManagerSubmit} from "./projectManager";
+import {activeProject,projectCount,projectManagerList,refreshProjectManager,renderProjectManager,projectManagerClick,projectManagerSubmit,outputArchived} from "./projectManager";
 import {renderPublishingSources,openPublishingSources,publishingAction,recordPublishingDraft,savePublishingSource} from "./publishingSources";
 import {pipelinePanel,turnaroundReview,jobsPanel,jobFor,jobLocked,jobLaunchAvailable,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView, queueAction } from "./characterJobs";
 import {mountProjectEditor} from "./projectEditor";
@@ -307,7 +307,7 @@ function content() {
   if (page==="Job manager") return '<div id="jobs-panel">'+jobsPanel()+'</div>';
   if(page==="Asset library"&&assetTab==="registered")return `<h1>Asset Library</h1>${assetTabs()}${registeredAssetPanel()}`;
   if(page==="Asset library"&&assetTab==="kits")return `<h1>Asset Library</h1>${assetTabs()}${assetLibraryPanel()}`;
-  const rows = projects().filter(p=>(page==="Asset library"||(page==="Characters"?characterMatches(p,characterFilter):p.kind===page))
+  const rows = projects().filter(p=>!outputArchived(settings.repository,p.path)).filter(p=>(page==="Asset library"||(page==="Characters"?characterMatches(p,characterFilter):p.kind===page))
     && (!search||[p.name,p.detail,p.path].join(" ").toLowerCase().includes(search.toLowerCase())));
   const emptyMessage=page==="Characters"&&characterFilter==="drafts"?(search?"No saved drafts match this filter.":"No saved character drafts in this workspace. Click Create New, enter a name and positive prompt, then Save draft."):undefined;
   return `<h1>${escape(label(page))}</h1><p class="lead">${escape(descriptions[page]||"Browse recognized local pipeline outputs.")}</p><p class="muted">Workspace-wide outputs · project assignment is managed in Projects.</p>
