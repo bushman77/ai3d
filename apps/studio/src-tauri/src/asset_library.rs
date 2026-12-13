@@ -274,3 +274,81 @@ mod tests{
         for path in ["C:/a","/absolute","a/../b","a\\b","a/CON.txt","a/evil:stream"]{assert!(safe_name(path).is_err());}
     }
 }
+
+
+// AL-001: explicit, metadata-only registration of existing kit models.
+const REGISTRY_LIMIT: u64 = 16 * 1024 * 1024;
+static REGISTRY_LOCK: Mutex<()> = Mutex::new(());
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegisteredAsset {
+    id: String, name: String, category: String, kit_id: String,
+    paths: Vec<String>, scope: String, revision: u32, license_status: String,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssetRegistry { schema: String, assets: Vec<RegisteredAsset> }
+fn registry_file(root: &Path) -> Result<PathBuf,String> {
+    library(root)?;
+    Ok(root.join("assets").join("registry.json"))
+}
+fn read_registry(path: &Path) -> Result<AssetRegistry,String> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind()==io::ErrorKind::NotFound => return Ok(AssetRegistry{schema:"ai3d.asset_registry.v1".into(),assets:vec![]}),
+        Ok(m) if m.is_file() && !m.file_type().is_symlink() && m.len()<=REGISTRY_LIMIT => {},
+        Ok(_) => return Err("Unsafe or oversized asset registry.".into()),
+        Err(e) => return Err(e.to_string()),
+    }
+    let data:AssetRegistry=serde_json::from_reader(fs::File::open(path).map_err(|e|e.to_string())?).map_err(|e|format!("Asset registry: {e}"))?;
+    if data.schema!="ai3d.asset_registry.v1" || data.assets.len()>20_000 {return Err("Unsupported asset registry.".into());}
+    Ok(data)
+}
+fn save_registry(path:&Path,data:&AssetRegistry)->Result<(),String>{
+    let bytes=serde_json::to_vec_pretty(data).map_err(|e|e.to_string())?;
+    if bytes.len() as u64>REGISTRY_LIMIT{return Err("Asset registry size limit reached.".into());}
+    let mut tmp=tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing registry parent")?).map_err(|e|e.to_string())?;
+    tmp.write_all(&bytes).map_err(|e|e.to_string())?;
+    tmp.as_file().sync_all().map_err(|e|e.to_string())?;
+    tmp.persist(path).map_err(|e|e.to_string())?;
+    Ok(())
+}
+fn register_model(root:&Path,kit_id:String,mut paths:Vec<String>,name:String,category:String)->Result<RegisteredAsset,String>{
+    let _guard=REGISTRY_LOCK.lock().map_err(|_|"Asset registry lock unavailable.")?;
+    if name.trim().is_empty() || name.len()>256 || name.chars().any(char::is_control) ||
+        !matches!(category.as_str(),"Architecture"|"Furniture"|"Spacecraft"|"Characters"|"Props & other") ||
+        paths.is_empty() || paths.len()>32 {return Err("Invalid model registration.".into());}
+    let kits=catalog(root)?;
+    let kit=kits.kits.iter().find(|k|k.id==kit_id).ok_or("Unknown source kit.")?;
+    paths.sort();paths.dedup();
+    let base=library(root)?.join(&kit_id).join("content");
+    let canonical=base.canonicalize().map_err(|e|e.to_string())?;
+    if canonical!=base{return Err("Unsafe kit content directory.".into());}
+    for p in &paths {
+        if !kit.models.contains(p){return Err("Model is not in the source kit manifest.".into());}
+        let file=base.join(safe_name(p)?);
+        if file.canonicalize().map_err(|e|e.to_string())?!=file || !file.is_file(){return Err("Source model missing or unsafe.".into());}
+    }
+    let key=serde_json::to_vec(&(&kit_id,&paths)).map_err(|e|e.to_string())?;
+    let id=format!("asset-{:x}",Sha256::digest(key));
+    let file=registry_file(root)?;
+    let mut registry=read_registry(&file)?;
+    if let Some(a)=registry.assets.iter().find(|a|a.id==id){return Ok(a.clone());}
+    if registry.assets.len()>=20_000{return Err("Asset registry limit reached.".into());}
+    // Do not register overlapping source variants under different identities.
+    if registry.assets.iter().any(|a|a.kit_id==kit_id && a.paths.iter().any(|p|paths.contains(p))){
+        return Err("A source model already belongs to another registered asset.".into());
+    }
+    let asset=RegisteredAsset{id,name:name.trim().into(),category,kit_id,paths,scope:"shared".into(),revision:1,license_status:"review_required".into()};
+    registry.assets.push(asset.clone());save_registry(&file,&registry)?;Ok(asset)
+}
+#[tauri::command]
+pub async fn list_registered_assets(app:AppHandle,repository:String)->Result<Vec<RegisteredAsset>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let _guard=REGISTRY_LOCK.lock().map_err(|_|"Asset registry lock unavailable.")?;
+        Ok(read_registry(&registry_file(&root(app,&repository)?)?)?.assets)
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn register_kit_asset(app:AppHandle,repository:String,kit_id:String,paths:Vec<String>,name:String,category:String)->Result<RegisteredAsset,String>{
+    tauri::async_runtime::spawn_blocking(move||register_model(&root(app,&repository)?,kit_id,paths,name,category)).await.map_err(|e|e.to_string())?
+}
