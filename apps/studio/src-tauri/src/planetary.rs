@@ -7,6 +7,7 @@ use tauri_plugin_dialog::DialogExt;
 use super::{checked_root, display_path, load_settings};
 
 pub mod zone_registry;
+pub mod regional_sources;
 pub mod scene_export;
 mod eqg_compile;
 
@@ -447,7 +448,11 @@ fn decoded_hash(value:&str,hash:&str,cap:usize)->Result<Vec<u8>,String>{
     }
     Ok(bytes)
 }
+#[cfg(test)]
 fn regional_dem(game:&Path,js:&Path)->Result<serde_json::Value,String>{
+    regional_dem_from(js,&game.join("apps/core/priv/terrain"))
+}
+fn regional_dem_from(js:&Path,core_dir:&Path)->Result<serde_json::Value,String>{
     let text=source_text(js,"earth_dem_data.mjs",1024*1024)?;
     let payload=generated_export(&text,"DEM_BASE64")?;
     let hash=generated_export(&text,"DEM_SHA256")?;
@@ -459,7 +464,7 @@ fn regional_dem(game:&Path,js:&Path)->Result<serde_json::Value,String>{
     let attribution=credit.as_str().filter(|v|!v.is_empty()).ok_or("Missing DEM attribution.")?;
     let bytes=decoded_hash(encoded,digest,323*323*2)?;
     if bytes.len()!=323*323*2{return Err("Incorrect regional DEM dimensions.".into());}
-    let core=source_text(&game.join("apps/core/priv/terrain"),"earth_arrival.b64",1024*1024)?;
+    let core=source_text(core_dir,"earth_arrival.b64",1024*1024)?;
     if B64.decode(core.trim()).map_err(|e|e.to_string())?!=bytes{return Err("SpaceNova server and client regional DEM differ.".into());}
     Ok(serde_json::json!({"base64":encoded,"sha256":digest,"datum_m":h,"attribution":attribution}))
 }
@@ -537,11 +542,10 @@ fn regional_trees(js:&Path)->Result<serde_json::Value,String>{
     }
     Ok(serde_json::Value::Object(result))
 }
-fn regional_snapshot(game:&Path,package:&Path)->Result<serde_json::Value,String>{
+fn regional_snapshot(js:&Path,core:&Path,package:&Path)->Result<serde_json::Value,String>{
     let site=gateway_site(package)?;
     let package=package.canonicalize().map_err(|e|e.to_string())?;
-    let js=game.join("apps/sunracer_web/assets/js/game");
-    let dem=regional_dem(game,&js)?;
+    let dem=regional_dem_from(js,core)?;
     let manifest=gateway_manifest(&package)?;
     if manifest["digest"].as_str()!=Some(site.digest.as_str()){return Err("Settlement package changed during inspection.".into());}
     let mut names=std::collections::BTreeSet::new();
@@ -574,9 +578,17 @@ fn regional_snapshot(game:&Path,package:&Path)->Result<serde_json::Value,String>
 #[tauri::command]
 pub async fn planetary_regional_scene(app:AppHandle,project:String,revision:String,source:String)->Result<serde_json::Value,String>{
     tauri::async_runtime::spawn_blocking(move||{
-        open_project(app.clone(),&project,&revision)?;
+        let (terrain,index,_)=open_project(app.clone(),&project,&revision)?;
+        if let Some(managed)=regional_sources::managed_dir(&terrain,&index)?{
+            let pack=regional_sources::original_pack(&terrain)?;
+            if Path::new(&source).canonicalize().map_err(|e|e.to_string())?!=pack.canonicalize().map_err(|e|e.to_string())?{
+                return Err("Managed regional sources require the original AI3D game pack. Reopen Earth to restore its source selection.".into());
+            }
+            return regional_snapshot(&managed,&managed,&pack);
+        }
+        // Transitional read-only preview until the user imports the regional source set.
         let game=app.path().home_dir().map_err(|e|e.to_string())?.join("SunRacer");
-        regional_snapshot(&game,Path::new(&source))
+        regional_snapshot(&game.join("apps/sunracer_web/assets/js/game"),&game.join("apps/core/priv/terrain"),Path::new(&source))
     }).await.map_err(|e|e.to_string())?
 }
 
