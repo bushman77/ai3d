@@ -219,6 +219,16 @@ fn modality_metadata(c:&mut ModelCapability,row:&Value){
     if !c.capabilities.is_empty(){c.evidence="Provider-reported modalities; text output alone does not establish generation support. Inference not tested.".into();}
     c.residency=short_string(&row["status"]["value"]);
 }
+fn llama_legacy_capabilities(c:&mut ModelCapability,row:&Value){
+    let caps=strings(&row["capabilities"]);
+    for (cap,role) in [("completion","reasoning"),("multimodal","vision"),("vision","vision")]{
+        if caps.iter().any(|s|s==cap)&&!c.roles.iter().any(|s|s==role){c.roles.push(role.into());}
+    }
+    if !caps.is_empty(){
+        c.capabilities.extend(caps);c.capabilities.sort();c.capabilities.dedup();
+        c.evidence="llama.cpp provider-reported capabilities; inference not tested.".into();
+    }
+}
 fn inspect_model(client:&reqwest::blocking::Client,p:&Preference,provider:&str,model:&str)->Result<ModelCapability,String>{
     valid_model(model)?;
     let base=endpoint(p,provider)?;
@@ -244,6 +254,17 @@ fn inspect_model(client:&reqwest::blocking::Client,p:&Preference,provider:&str,m
         }else{api_json(client,&format!("{base}/v1/models"),None)?};
         let row=matching_row(&list,"data","id",model)?;
         modality_metadata(&mut result,row);
+        if provider=="llama"{
+            let legacy=if list["models"].is_array(){Some(list.clone())}
+                else{api_json(client,&format!("{base}/v1/models"),None).ok()};
+            if let Some(v)=legacy{
+                if let Some(rows)=v["models"].as_array(){
+                    if let Some(row)=rows.iter().find(|r|r["name"].as_str()==Some(model)||r["model"].as_str()==Some(model)){
+                        llama_legacy_capabilities(&mut result,row);
+                    }
+                }
+            }
+        }
     }
     Ok(result)
 }
@@ -344,6 +365,11 @@ mod tests{
         assert_eq!(c.roles,vec!["reasoning","vision"]);
         assert_eq!(c.quantization.as_deref(),Some("Q4_K_M"));
         assert!(c.capabilities.contains(&"thinking".to_owned()));
+    }
+    #[test] fn legacy_llama_capability_metadata(){
+        let mut c=blank("llama","http://127.0.0.1:8080","model");
+        llama_legacy_capabilities(&mut c,&serde_json::json!({"capabilities":["completion","multimodal"]}));
+        assert_eq!(c.roles,vec!["reasoning","vision"]);
     }
     #[test] fn llama_text_default_is_not_proof_of_completion(){
         let mut c=blank("llama","http://127.0.0.1:8080","model");

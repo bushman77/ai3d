@@ -32,8 +32,21 @@ export async function loadSpacecraft(repository:string,project:string,render:()=
   finally{if(ticket===epoch){pending=false;render();}}
 }
 const button=(action:string,label:string)=>'<button type="button" data-sc-action="'+action+'" '+(pending?"disabled":"")+'>'+label+'</button>';
+// Escape model output before adding only the supported Markdown presentation.
+function formatVisualReview(value:string){
+  const inline=(line:string)=>esc(line).replace(/\*\*([^*\n]+)\*\*/g,"<strong>$1</strong>");
+  return value.split(/\r?\n/).map(line=>{
+    const heading=line.match(/^#{1,6}\s+(.+)$/);
+    if(heading)return '<h4 style="margin:12px 0 4px">'+inline(heading[1])+'</h4>';
+    const numbered=line.match(/^(\d+)\.\s+(.+)$/);
+    if(numbered)return '<div style="padding:3px 0 3px 12px">'+esc(numbered[1])+'. '+inline(numbered[2])+'</div>';
+    const bullet=line.match(/^[-*]\s+(.+)$/);
+    if(bullet)return '<div style="padding:3px 0 3px 12px">• '+inline(bullet[1])+'</div>';
+    return line.trim()?'<p style="margin:4px 0">'+inline(line)+'</p>':'';
+  }).join("");
+}
 function visualReviewPanel(){
-  return '<section class="panel"><h3>AI visual inspection</h3><p class="muted">Render four clean views of the exported model and send them to the assigned Vision / VLM through the preferred loopback provider. Confirm your provider runs locally. No automatic design changes.</p>'+button("visual-review","Inspect with vision model")+(visualReview?'<p><strong>'+esc(visualReview.model)+' · '+esc(visualReview.provider)+'</strong></p><div style="white-space:pre-wrap">'+esc(visualReview.review)+'</div>'+(previewDirty?'<p class="muted">Save viewport edits before using this review as a refinement request.</p>':button("review-refine","Use review as refinement request")):"")+'</section>';
+  return '<section class="panel"><h3>AI visual inspection</h3><p class="muted">Render four clean views of the exported model and send them to the assigned Vision / VLM through the preferred loopback provider. Confirm your provider runs locally. No automatic design changes.</p>'+button("visual-review","Inspect with vision model")+(visualReview?'<p><strong>'+esc(visualReview.model)+' · '+esc(visualReview.provider)+'</strong></p><div>'+formatVisualReview(visualReview.review)+'</div>'+(previewDirty?'<p class="muted">Save viewport edits before using this review as a refinement request.</p>':button("review-refine","Use review as refinement request")):"")+'</section>';
 }
 function performancePanel(){
   const r=performanceReport;if(!r)return "";

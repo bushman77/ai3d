@@ -7,6 +7,28 @@ from unittest.mock import patch
 from ai3d import studio_model_hub as hub
 
 class ModelHubTests(unittest.TestCase):
+    def test_reuse_pipeline_vlm_is_idempotent_and_preserves_reasoning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            weight = root / "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf"
+            projector = root / "Qwen2.5-VL-7B-Instruct-mmproj-BF16.gguf"
+            weight.write_bytes(b"weights")
+            projector.write_bytes(b"projector")
+            data = {"schema":"ai3d.model-hub.v1", "models":[
+                {"id":"server", "source":"server", "endpoint":"http://127.0.0.1:8080/v1", "model":str(weight)},
+                {"id":"reason", "source":"local"}], "assignments":{"vision":"server","reasoning":"reason"}}
+            recipes = [{"files":[{"component":"image-encoder","path":str(weight),"present":True},
+                                 {"component":"edit-projector","path":str(projector),"present":True}]}]
+            def classify(path):
+                return {"architecture":"qwen2vl","roles":["vision"]} if path == weight else {"architecture":"clip","roles":[]}
+            with patch.object(hub,"gguf_classification",side_effect=classify):
+                hub.reuse_pipeline_vision(root,data,recipes)
+                hub.reuse_pipeline_vision(root,data,recipes)
+            self.assertEqual(len(data["models"]),3)
+            self.assertEqual(data["assignments"]["reasoning"],"reason")
+            self.assertEqual(data["assignments"]["vision"],data["models"][-1]["id"])
+            self.assertEqual(hub.read_registry(root)["models"][-1]["projector"],str(projector))
+
     def test_search_works_with_legacy_and_current_hub_signatures(self):
         calls = []
         model = SimpleNamespace(id="owner/model", pipeline_tag="image-text-to-text", downloads=123)

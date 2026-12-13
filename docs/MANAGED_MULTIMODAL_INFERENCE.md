@@ -1,0 +1,9 @@
+# Managed reasoning and vision switching
+
+Model Hub inventory recognizes the known Qwen2.5-VL-7B configured image encoder and corresponding edit projector, checks GGUF metadata, and registers a reusable local vision profile without copying files. A matching existing loopback server vision assignment migrates to that profile; other defaults remain unchanged. Unassigned vision remains unassigned. The projector match is a configured-pair heuristic, not a general compatibility proof.
+
+llama.cpp capability discovery reads the matching legacy models-array completion and multimodal flags. Managed GGUF tasks share the existing resource gate and release only the process they started. Stop any manually launched server occupying the configured port before switching roles. External servers are never killed. This is sequential per-request switching, not simultaneous residency or a persistent model pool.
+
+The launch policy uses a fresh native hardware snapshot, available dedicated VRAM and the saved VRAM budget. Combined model/projector file sizes plus estimated headroom determine full offload eligibility. The manually validated Qwen pair uses 16 layers if the budget is at least 5500 MiB and the weight sizes are within the tested range. Supported llama.cpp builds can auto-fit other models, with extra margin for the projector. Older builds fall back conservatively to CPU when needed and require the CPU projector flag for vision. CPU offload disabled means oversized loads are rejected. This is an estimate, not a hard VRAM or system RAM cap; runtime/backend differences can still cause allocation failures. Vision uses 4096 context, reasoning 8192. Visual review presentation escapes model text and supports headings, bold and simple lists.
+
+Tests cover registration idempotence, default preservation, reported multimodal capabilities and offload policy. Verify managed vision and reasoning in sequence on the target hardware with the external server stopped.
