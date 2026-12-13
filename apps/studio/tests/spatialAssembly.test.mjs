@@ -98,3 +98,27 @@ test("attachment pairs are checked once",()=>{
   const r=inspectInterference([],[{object:a,host:"",source:"a",clearance:0},{object:b,host:"",source:"b",clearance:0}]);
   assert.equal(r.checked_pairs,1);assert.equal(r.bounds_candidates,1);
 });
+
+const budgetSource=await readFile(new URL("../src/assemblyBudget.ts",import.meta.url),"utf8");
+const budgetJs=ts.transpileModule(budgetSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/from ["']three["']/g,"from "+JSON.stringify(import.meta.resolve("three")));
+const {measureAssemblyCost,evaluateBudget,enforceBudget,defaultBudget}=await import("data:text/javascript;base64,"+Buffer.from(budgetJs).toString("base64"));
+test("assembly counts replicated triangles but shared materials and textures once",()=>{
+  const mesh=box(1,1,1),root=new THREE.Group();
+  const tex=new THREE.Texture({width:256,height:256});tex.generateMipmaps=false;mesh.material.map=tex;
+  root.add(mesh,mesh.clone(),mesh.clone());
+  const cost=measureAssemblyCost(root);assert.equal(cost.triangles,36);assert.equal(cost.meshes,3);assert.equal(cost.materials,1);assert.equal(cost.textures,1);near(cost.texture_mib,.25);
+});
+test("instanced meshes contribute per-instance triangles",()=>{
+  const root=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial(),5);
+  assert.equal(measureAssemblyCost(root).triangles,60);
+});
+test("strict budgets reject overages; warn mode preserves preview",()=>{
+  const cost=measureAssemblyCost(box(1,1,1));
+  assert.doesNotThrow(()=>enforceBudget(evaluateBudget(cost,{...defaultBudget,triangles:1})));
+  assert.throws(()=>enforceBudget(evaluateBudget(cost,{...defaultBudget,triangles:1,mode:"strict"})),/strict performance budget/);
+});
+test("unknown texture dimensions prevent strict verification",()=>{
+  const mesh=box(1,1,1);mesh.material.map=new THREE.Texture();
+  const cost=measureAssemblyCost(mesh);assert.equal(cost.unknown_textures,1);
+  assert.throws(()=>enforceBudget(evaluateBudget(cost,{...defaultBudget,mode:"strict"})),/unknown/);
+});

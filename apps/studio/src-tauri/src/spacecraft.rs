@@ -10,7 +10,15 @@ pub struct Design {
     crew:u32,length_m:f64,width_m:f64,engines:u32,prompt:String,
     #[serde(default)] tuning:Tuning,
     #[serde(default)] components:Vec<super::asset_library::ShipComponent>,
+    #[serde(default)] budget:GeometryBudget,
 }
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GeometryBudget{pub triangles:u64,pub materials:u32,pub textures:u32,pub texture_mib:u32,pub mode:String}
+impl Default for GeometryBudget{fn default()->Self{Self{triangles:30000,materials:24,textures:16,texture_mib:128,mode:"warn".into()}}}
+impl GeometryBudget{pub(crate) fn validate(&self)->Result<(),String>{
+    if !(1..=10_000_000).contains(&self.triangles)||!(1..=4096).contains(&self.materials)||!(1..=4096).contains(&self.textures)||!(1..=32768).contains(&self.texture_mib)||!matches!(self.mode.as_str(),"warn"|"strict"){return Err("Invalid geometry performance budget.".into());}Ok(())
+}}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tuning { pub hull_height:f64,pub hull_width:f64,pub wing_sweep:f64,pub engine_length:f64,pub cockpit_length:f64,pub detail_count:u32,pub primary_color:String }
@@ -27,7 +35,7 @@ fn directory(root:&Path,project:&str)->Result<PathBuf,String>{
     Ok(dir)
 }
 fn validate(d:&Design,project:&str)->Result<(),String>{
-    d.tuning.validate()?;
+    d.tuning.validate()?;d.budget.validate()?;
     super::asset_library::validate_component_layout(&d.components)?;
     if d.schema!="ai3d.spacecraft_design.v1"||d.project_id!=project||!super::project_manager::valid_id(&d.id)||!super::project_manager::valid_id(&d.runtime_id){return Err("Invalid spacecraft identity.".into());}
     if d.name.trim().is_empty()||d.name.chars().count()>100||d.role.trim().is_empty()||d.role.chars().count()>100||d.name.chars().any(char::is_control)||d.role.chars().any(char::is_control)||d.prompt.trim().is_empty()||d.prompt.len()>16000||!(1..=10000).contains(&d.crew)||!(1..=128).contains(&d.engines)||!d.length_m.is_finite()||!d.width_m.is_finite()||!(0.1..=100000.0).contains(&d.length_m)||!(0.1..=100000.0).contains(&d.width_m){return Err("Invalid spacecraft specification.".into());}
@@ -92,7 +100,8 @@ pub async fn spacecraft_save(app:tauri::AppHandle,repository:String,project_id:S
 #[cfg(test)]
 mod tests{
     use super::*;
-    fn sample()->Design{Design{schema:"ai3d.spacecraft_design.v1".into(),id:"sunracer".into(),project_id:"spacenova".into(),name:"SunRacer".into(),runtime_id:"spacenova".into(),role:"Explorer".into(),crew:1,length_m:12.0,width_m:10.0,engines:2,prompt:"Design a blue scout.".into(),tuning:Tuning::default(),components:vec![]}}
+    fn sample()->Design{Design{schema:"ai3d.spacecraft_design.v1".into(),id:"sunracer".into(),project_id:"spacenova".into(),name:"SunRacer".into(),runtime_id:"spacenova".into(),role:"Explorer".into(),crew:1,length_m:12.0,width_m:10.0,engines:2,prompt:"Design a blue scout.".into(),tuning:Tuning::default(),components:vec![],budget:GeometryBudget::default()}}
+    #[test] fn legacy_design_defaults_budget(){let mut value=serde_json::to_value(sample()).unwrap();value.as_object_mut().unwrap().remove("budget");let d:Design=serde_json::from_value(value).unwrap();assert_eq!(d.budget.triangles,30000);assert_eq!(d.budget.mode,"warn");}
     #[test] fn spacecraft_create_edit_and_reload(){
         let dir=tempfile::tempdir().unwrap();let d=sample();
         save(dir.path(),"spacenova",d.clone(),false).unwrap();

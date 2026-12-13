@@ -665,7 +665,7 @@ struct GeometryIndex{schema:String,records:Vec<GeometryRecord>}
 static GEOMETRY_LOCK:Mutex<()>=Mutex::new(());
 const GEOMETRY_LIMIT:u64=32*1024*1024;
 fn geometry_path(root:&Path)->Result<PathBuf,String>{library(root)?;Ok(root.join("assets/geometry_index.json"))}
-fn read_geometry(root:&Path)->Result<Vec<GeometryRecord>,String>{
+pub(crate) fn read_geometry(root:&Path)->Result<Vec<GeometryRecord>,String>{
     let path=geometry_path(root)?;
     match fs::symlink_metadata(&path){
         Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(vec![]),

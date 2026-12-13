@@ -1,6 +1,7 @@
 // Original procedural geometry, independent of third-party kits.
 import * as THREE from "three";
 import {loadKitModel} from "./assetBrowser";
+import {defaultBudget,measureAssemblyCost,evaluateBudget,enforceBudget,type GeometryBudget,type BudgetReport} from "./assemblyBudget";
 import {inspectInterference,type MountIntent,type CollisionReport} from "./spatialCollision";
 import {analyzeOrientation,mountingCorrection,type OrientationAnalysis} from "./assetOrientation";
 import {findTopSurface,alignToSurface,type SurfacePlacementReport} from "./spatialAssembly";
@@ -11,7 +12,7 @@ export type Tuning={hull_height:number;hull_width:number;wing_sweep:number;engin
 export const defaultTuning:Tuning={hull_height:.20,hull_width:.56,wing_sweep:.26,engine_length:.25,cockpit_length:.145,detail_count:5,primary_color:"#345d83"};
 export type ShipPlacement={anchor:"engine_top"|"hull_top"|"wing_top";offset:[number,number,number];rotation_deg:[number,number,number];size_fraction:number;mirror:boolean};
 export type ShipComponent={kit_id:string;path:string;slot:"engines"|"cockpit"|"sensor"|"propulsion_detail"|"hull_detail"|"cabling";placement?:ShipPlacement};
-export type ShipSpec={length_m:number;width_m:number;engines:number;tuning?:Tuning;components?:ShipComponent[]};
+export type ShipSpec={length_m:number;width_m:number;engines:number;tuning?:Tuning;components?:ShipComponent[];budget?:GeometryBudget};
 export function buildShip(d:ShipSpec){
   if(!Number.isFinite(d.length_m)||!Number.isFinite(d.width_m)||d.length_m<0.1||d.width_m<0.1||!Number.isInteger(d.engines)||d.engines<1||d.engines>16)throw Error("Native scout generator supports 1–16 engines and positive dimensions.");
   const t=d.tuning??defaultTuning;
@@ -153,12 +154,15 @@ async function assembleShip(d:ShipSpec,repository:string){
   // Inspect imported replacements as well as additive details, but do not test native-to-native intentional joins.
   for(const child of root.children){if(child.name.startsWith("imported_"))mountsForDiagnostics.push({object:child,host:"",clearance:0,source:child.name});}
   const structures=root.children.filter(o=>!detailObjects.has(o)&&(o instanceof THREE.Mesh||o instanceof THREE.Group));
+  const budgetReport=evaluateBudget(measureAssemblyCost(root),d.budget??defaultBudget);
+  enforceBudget(budgetReport);
+  root.userData.performanceBudget=budgetReport;
   root.userData.surfaceAttachments=reports;
   root.userData.collisionDiagnostics=inspectInterference(structures,mountsForDiagnostics,Math.max(1e-6,Math.min(L,W)*1e-6));
   return root;}catch(e){disposeShip(root);throw e;}
 }
 export function disposeShip(root:THREE.Object3D){const materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>(),geometries=new Set<THREE.BufferGeometry>();root.traverse(o=>{if(o instanceof THREE.Mesh){geometries.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material]){materials.add(m);for(const v of Object.values(m))if(v instanceof THREE.Texture)textures.add(v);}}});textures.forEach(t=>{t.dispose();const image=t.source.data;if(typeof ImageBitmap!=="undefined"&&image instanceof ImageBitmap)image.close();});geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());}
-export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:number,diagnostics:CollisionReport)=>void){
+export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:number,diagnostics:CollisionReport,budget:BudgetReport)=>void){
   const root=await assembleShip(d,repository);
   try{
     const limit=16*1024*1024;
@@ -171,7 +175,7 @@ export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:n
         try{loaded=await new GLTFLoader().parseAsync(data,"");}
         catch(e){throw Error("Generated GLB failed re-import validation: "+String(e));}
         disposeShip(loaded.scene);
-        onPlaced?.((root.userData.surfaceAttachments as SurfacePlacementReport[]).length,root.userData.collisionDiagnostics as CollisionReport);
+        onPlaced?.((root.userData.surfaceAttachments as SurfacePlacementReport[]).length,root.userData.collisionDiagnostics as CollisionReport,root.userData.performanceBudget as BudgetReport);
         return new Uint8Array(data);
       }
       if(maxTextureSize===512)throw Error("Preview GLB is "+(data.byteLength/1048576).toFixed(2)+" MiB even with 512 px textures; limit is 16 MiB. Remove a component or simplify its mesh.");
