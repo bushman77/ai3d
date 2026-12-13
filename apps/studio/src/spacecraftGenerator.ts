@@ -273,3 +273,34 @@ function attachEditor(host:HTMLElement,ship:THREE.Object3D,scene:THREE.Scene,cam
   select(edit.selected);
   return ()=>{canvas.removeEventListener("pointerdown",down,true);canvas.removeEventListener("pointerup",up);gizmo.detach();scene.remove(gizmo.getHelper(),proxy);gizmo.dispose();toolbar.remove();host.style.position=previousPosition;};
 }
+
+// GA-006: standardized, clean inspection images of the actual exported GLB.
+export async function captureShipReview(bytes:Uint8Array):Promise<string>{
+  const {scene:ship}=await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer,"");
+  let renderer:THREE.WebGLRenderer|undefined;
+  try{
+    const scene=new THREE.Scene();scene.background=new THREE.Color(0x263343);
+    scene.add(ship,new THREE.HemisphereLight(0xe8f2ff,0xaab5c4,3));
+    for(const [x,y,z,intensity] of [[4,8,5,3],[-4,3,-6,3],[0,-5,3,1.8]]){const light=new THREE.DirectionalLight(0xffffff,intensity);light.position.set(x,y,z);scene.add(light);}
+    const bounds=new THREE.Box3().setFromObject(ship),sphere=bounds.getBoundingSphere(new THREE.Sphere());
+    if(!Number.isFinite(sphere.radius)||sphere.radius<=0)throw Error("Cannot frame empty spacecraft geometry.");
+    renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+    renderer.setPixelRatio(1);renderer.setSize(512,360,false);
+    const sheet=document.createElement("canvas");sheet.width=1024;sheet.height=768;
+    const ctx=sheet.getContext("2d");if(!ctx)throw Error("Canvas unavailable for visual review.");
+    ctx.fillStyle="#17212d";ctx.fillRect(0,0,1024,768);
+    const span=sphere.radius*1.12,aspect=512/360;
+    const camera=new THREE.OrthographicCamera(-span*aspect,span*aspect,span,-span,sphere.radius*.01,sphere.radius*10);
+    const views=[{name:"Front three-quarter (+X)",dir:[1,.7,1]},{name:"Rear three-quarter (-X)",dir:[-1,.7,-1]},{name:"Top (+Y)",dir:[0,1,0]},{name:"Side (+Z)",dir:[0,0,1]}];
+    for(let n=0;n<views.length;n++){
+      const v=views[n],x=(n%2)*512,y=Math.floor(n/2)*384;
+      camera.up.set(0,1,0);if(n===2)camera.up.set(1,0,0);
+      camera.position.copy(sphere.center).addScaledVector(new THREE.Vector3(...v.dir).normalize(),sphere.radius*3);
+      camera.lookAt(sphere.center);renderer.render(scene,camera);
+      ctx.drawImage(renderer.domElement,x,y+24);ctx.fillStyle="#e5edf8";ctx.font="15px sans-serif";ctx.fillText(v.name,x+10,y+17);
+    }
+    const data=sheet.toDataURL("image/jpeg",.86);
+    if(!data.startsWith("data:image/jpeg;base64,"))throw Error("JPEG encoding failed.");
+    return data.slice("data:image/jpeg;base64,".length);
+  }finally{renderer?.dispose();renderer?.forceContextLoss();disposeShip(ship);}
+}

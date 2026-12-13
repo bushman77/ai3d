@@ -20,6 +20,15 @@ fn model_id(list:&Value,weight:&Path)->Result<String,String>{
     Err("Port is serving a different model or an unverifiable alias; no external server will be stopped.".into())
 }
 pub(crate) fn acquire(app:&tauri::AppHandle,root:&Path,port:u16,weight:&str)->Result<(String,Option<Lease>),String>{
+    acquire_with_projector(app,root,port,weight,None)
+}
+pub(crate) fn acquire_with_projector(app:&tauri::AppHandle,root:&Path,port:u16,weight:&str,projector:Option<&str>)->Result<(String,Option<Lease>),String>{
+    let projector=projector.map(|value|{
+        let p=PathBuf::from(value);
+        if !p.is_absolute()||!p.extension().and_then(|v|v.to_str()).is_some_and(|v|v.eq_ignore_ascii_case("gguf")){return Err("Vision projector must be an absolute GGUF path.".to_owned());}
+        let p=p.canonicalize().map_err(|e|format!("Vision projector: {e}"))?;
+        if !p.is_file(){return Err("Vision projector unavailable.".into());}Ok(p)
+    }).transpose()?;
     let source=PathBuf::from(weight);
     if !source.is_absolute()||!source.extension().and_then(|v|v.to_str()).is_some_and(|v|v.eq_ignore_ascii_case("gguf")){return Err("Default local model must be an absolute GGUF path.".into());}
     let weight=source.canonicalize().map_err(|e|format!("Model file: {e}"))?;
@@ -42,7 +51,9 @@ pub(crate) fn acquire(app:&tauri::AppHandle,root:&Path,port:u16,weight:&str)->Re
     let stderr=log.try_clone().map_err(|e|e.to_string())?;
     let mut slot=OWNED.lock().map_err(|_|"Runtime ownership lock unavailable.")?;
     if EXITING.load(Ordering::SeqCst)||slot.is_some(){return Err("Managed runtime unavailable.".into());}
-    let child=Command::new(exe).arg("--model").arg(&source).args(["--host","127.0.0.1","--port",&port.to_string(),"--ctx-size","8192","--n-gpu-layers","99","--parallel","1"]).stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(stderr)).spawn().map_err(|e|format!("Could not launch llama-server: {e}"))?;
+    let mut command=Command::new(exe);command.arg("--model").arg(&source);
+    if let Some(p)=&projector{command.arg("--mmproj").arg(p);}
+    let child=command.args(["--host","127.0.0.1","--port",&port.to_string(),"--ctx-size","8192","--n-gpu-layers","99","--parallel","1"]).stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(stderr)).spawn().map_err(|e|format!("Could not launch llama-server: {e}"))?;
     *slot=Some(child);drop(slot);
     let lease=Lease;
     let start=Instant::now();
