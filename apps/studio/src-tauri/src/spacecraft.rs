@@ -85,7 +85,9 @@ pub async fn spacecraft_list(app:tauri::AppHandle,repository:String,project_id:S
 pub async fn spacecraft_save(app:tauri::AppHandle,repository:String,project_id:String,design:Design,update:bool)->Result<Design,String>{
     tauri::async_runtime::spawn_blocking(move||{
         let _guard=LOCK.lock().map_err(|_|"Spacecraft lock unavailable.")?;
-        save(&directory(&root(app,&repository)?,&project_id)?,&project_id,design,update)
+        let workspace=root(app,&repository)?;
+        super::asset_library::validate_ship_components(&workspace,&design.components)?;
+        save(&directory(&workspace,&project_id)?,&project_id,design,update)
     }).await.map_err(|e|e.to_string())?
 }
 #[cfg(test)]

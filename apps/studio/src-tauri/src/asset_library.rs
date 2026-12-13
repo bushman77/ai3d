@@ -379,6 +379,7 @@ pub(crate) fn ship_candidates(root:&Path)->Result<Vec<ShipCandidate>,String>{
     Ok(selected)
 }
 pub(crate) fn validate_ship_components(root:&Path,parts:&[ShipComponent])->Result<(),String>{
+    if parts.is_empty(){return Ok(());}
     let candidates=ship_candidates(root)?;
     for part in parts{if !candidates.iter().any(|v|v.kit_id==part.kit_id&&v.path==part.path&&v.slot==part.slot){return Err("Component is not in the current supported spacecraft catalogue.".into());}}
     Ok(())
