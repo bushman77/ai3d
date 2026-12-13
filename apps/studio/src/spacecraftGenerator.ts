@@ -1,6 +1,7 @@
 // Original procedural geometry, independent of third-party kits.
 import * as THREE from "three";
 import {loadKitModel} from "./assetBrowser";
+import {findTopSurface,alignToSurface,type SurfacePlacementReport} from "./spatialAssembly";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {GLTFExporter} from "three/addons/exporters/GLTFExporter.js";
@@ -94,7 +95,11 @@ export function bakeStaticSkins(source:THREE.Object3D):number{
 async function assembleShip(d:ShipSpec,repository:string){
   const root=buildShip(d),L=d.length_m,W=d.width_m,H=Math.min(L,W)*(d.tuning??defaultTuning).hull_height;
   const sources=new Map<string,THREE.Object3D>();
-  try{for(const part of uniqueComponents(d.components??[])){
+  const reports:(SurfacePlacementReport&{component:string;anchor:string})[]=[];
+  // Resolve replacement hosts first, independent of the order of the saved instructions.
+  const parts=uniqueComponents(d.components??[]).sort((a,b)=>Number(Boolean(a.placement))-Number(Boolean(b.placement)));
+  const hostByName=(name:string)=>root.children.find(o=>o.name===name);
+  try{for(const part of parts){
     const key=JSON.stringify([part.kit_id,part.path]);
     let source=sources.get(key);
     if(!source){source=(await loadKitModel(repository,part.kit_id,part.path)).scene;try{bakeStaticSkins(source);}catch(e){disposeShip(source);throw Error("Static component conversion failed for "+part.path+": "+String(e));}sources.set(key,source);}
@@ -107,32 +112,39 @@ async function assembleShip(d:ShipSpec,repository:string){
     wrapper.scale.setScalar(target/max);
     if(part.placement){
       const t=part.placement, tuning=d.tuning??defaultTuning;
-      const radius=Math.min(H*.36,W*.23/d.engines);
-      const anchors:THREE.Vector3[]=t.anchor==="engine_top"?Array.from({length:d.engines},(_,j)=>new THREE.Vector3((-.475+tuning.engine_length/2)*L,radius,d.engines===1?0:(j/(d.engines-1)-.5)*W*.58)):t.anchor==="wing_top"?[new THREE.Vector3(-.23*L,-H*.12,.33*W)]:[new THREE.Vector3(-.08*L,H*.46,0)];
-      wrapper.scale.setScalar(Math.min(L,W)*t.size_fraction/max);
-      wrapper.rotation.set(...t.rotation_deg.map(v=>THREE.MathUtils.degToRad(v)) as [number,number,number]);
-      for(let j=0;j<anchors.length;j++){
-        const instance=j===0?wrapper:wrapper.clone(true);
-        instance.name="detail_"+part.slot+"_"+root.children.length+"_"+j;
-        instance.position.copy(anchors[j]).add(new THREE.Vector3(t.offset[0]*L,t.offset[1]*H,t.offset[2]*W));
-        // Lift the rotated bounds to contact the nominal mount surface; offsets allow intentional overlap.
-        instance.updateMatrixWorld(true);
-        const bounds=new THREE.Box3().setFromObject(instance);
-        instance.position.y+=instance.position.y-bounds.min.y;
-        root.add(instance);
-        if(t.mirror&&Math.abs(instance.position.z)>1e-5){
-          const reflected=new THREE.Group();reflected.name=instance.name+"_mirror";reflected.scale.z=-1;
-          reflected.add(instance.clone(true));root.add(reflected);
-        }
+      const mounts:{host:string;x:number;z:number}[]=t.anchor==="engine_top"?Array.from({length:d.engines},(_,j)=>({host:hostByName("imported_engine_"+j)?"imported_engine_"+j:"engine_"+j,x:(-.475+tuning.engine_length/2)*L,z:d.engines===1?0:(j/(d.engines-1)-.5)*W*.58})):t.anchor==="wing_top"?[{host:"wing_starboard",x:-.23*L,z:.33*W}]:[{host:"hull",x:-.08*L,z:0}];
+      const scale=Math.min(L,W)*t.size_fraction/max;
+      const rotation=new THREE.Quaternion().setFromEuler(new THREE.Euler(...t.rotation_deg.map(v=>THREE.MathUtils.degToRad(v)) as [number,number,number]));
+      // Clone a pristine wrapper before placement so later instances cannot inherit its transform.
+      const template=wrapper.clone(true);
+      let n=0;
+      const mount=(hostName:string,x:number,z:number,mirrored:boolean)=>{
+        const instance=n++===0?wrapper:template.clone(true);
+        instance.name="detail_"+part.slot+"_"+root.children.length+"_"+n;
+        instance.scale.set(scale,scale,mirrored?-scale:scale);
+        const host=hostByName(hostName);
+        if(!host)throw Error("Missing attachment host "+hostName);
+        const q=mirrored?new THREE.Quaternion(-rotation.x,-rotation.y,rotation.z,rotation.w):rotation;
+        try{
+          const hit=findTopSurface(host,x,z);
+          const report=alignToSurface(instance,hit,q,t.offset[1]*H);
+          reports.push({...report,component:part.path,anchor:t.anchor});
+          root.add(instance);
+        }catch(e){throw Error("Cannot attach "+part.path+" to "+hostName+": "+String(e));}
+      };
+      for(const anchor of mounts){
+        const x=anchor.x+t.offset[0]*L,z=anchor.z+t.offset[2]*W;
+        mount(anchor.host,x,z,false);
+        if(t.mirror&&Math.abs(z)>1e-5)mount(anchor.host==="wing_starboard"?"wing_port":anchor.host,x,-z,true);
       }
     }else if(part.slot==="engines"){
       for(let j=0;j<d.engines;j++){const instance=j===0?wrapper:wrapper.clone(true);instance.name="imported_engine_"+j;instance.position.set(-.35*L,0,d.engines===1?0:(j/(d.engines-1)-.5)*W*.58);root.add(instance);for(const name of ["engine_","nozzle_","exhaust_"]){const old=root.getObjectByName(name+j);if(old){old.removeFromParent();disposeShip(old);}}}
     }else if(part.slot==="cockpit"){wrapper.name="imported_cockpit";wrapper.position.set(.18*L,H*.48,0);const old=root.getObjectByName("cockpit_canopy");if(old){old.removeFromParent();/* materials are unique to the canopy */disposeShip(old);}}
     else{wrapper.name="imported_sensor";wrapper.position.set(-.10*L,H*.55,0);}
-  }return root;}catch(e){disposeShip(root);throw e;}
+  }root.userData.surfaceAttachments=reports;return root;}catch(e){disposeShip(root);throw e;}
 }
 export function disposeShip(root:THREE.Object3D){const materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>(),geometries=new Set<THREE.BufferGeometry>();root.traverse(o=>{if(o instanceof THREE.Mesh){geometries.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material]){materials.add(m);for(const v of Object.values(m))if(v instanceof THREE.Texture)textures.add(v);}}});textures.forEach(t=>{t.dispose();const image=t.source.data;if(typeof ImageBitmap!=="undefined"&&image instanceof ImageBitmap)image.close();});geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());}
-export async function exportShip(d:ShipSpec,repository:string){
+export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:number)=>void){
   const root=await assembleShip(d,repository);
   try{
     const limit=16*1024*1024;
@@ -145,6 +157,7 @@ export async function exportShip(d:ShipSpec,repository:string){
         try{loaded=await new GLTFLoader().parseAsync(data,"");}
         catch(e){throw Error("Generated GLB failed re-import validation: "+String(e));}
         disposeShip(loaded.scene);
+        onPlaced?.((root.userData.surfaceAttachments as SurfacePlacementReport[]).length);
         return new Uint8Array(data);
       }
       if(maxTextureSize===512)throw Error("Preview GLB is "+(data.byteLength/1048576).toFixed(2)+" MiB even with 512 px textures; limit is 16 MiB. Remove a component or simplify its mesh.");
