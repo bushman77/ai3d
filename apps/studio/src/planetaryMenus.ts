@@ -43,7 +43,7 @@ export function planetaryEditorMarkup(){
       '<h3>Geographic navigation</h3>'+field("Face",'<select class="planet-face"></select>')+
       '<div class="planet-coordinate-pair">'+field("Column",'<input class="planet-x" type="number" min="0" value="0">')+field("Row",'<input class="planet-y" type="number" min="0" value="0">')+'</div>'+
       '<div class="planet-coordinate-pair">'+field("Latitude",'<input class="planet-lat" type="number" min="-90" max="90" step="any">')+field("Longitude",'<input class="planet-lon" type="number" min="-180" max="180" step="any">')+'</div>'+
-      '<button class="planet-go">Go to coordinates</button><div class="planet-menu-divider"></div><h3>Local content</h3><button class="planet-locate">Locate settlement assets</button>')+
+      '<button class="planet-go">Go to coordinates</button><div class="planet-menu-divider"></div><h3>Local content</h3><button class="planet-locate">Locate settlement assets</button><div class="planet-menu-divider"></div><h3>Regional source ownership</h3><p class="planet-source-status planet-menu-help" role="status">Checking regional sources…</p><button class="planet-source-import" disabled>Import regional sources into AI3D</button><p class="planet-menu-help">Copies and verifies the existing regional data without changing SpaceNova. Reopen the settlement after import.</p>')+
     menu("info","Info",
       '<h3>Scene information</h3><p class="planet-status-full muted">Validating imported globe preview…</p><p class="planet-zone"></p><p class="planet-content muted" role="status"></p><p class="planet-info muted"></p>'+
       '<p class="planet-region-warnings muted" hidden></p><div class="planet-menu-divider"></div>'+
