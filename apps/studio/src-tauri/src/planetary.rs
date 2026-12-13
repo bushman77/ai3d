@@ -413,7 +413,7 @@ pub async fn planetary_gateway_site(app:AppHandle,project:String,revision:String
         let staged=app.path().home_dir().ok().map(|p|p.join("SunRacer/clients/tauri/dist/ui/settlement-assets"));
         let default=if original.is_dir(){Some(original)}else{staged};
         let source=if browse{
-            let mut dialog=app.dialog().file().set_title("Locate Continental Gateway settlement-assets directory");
+            let mut dialog=app.dialog().file().set_title("Locate Continental Gateway original game pack or staged assets");
             if let Some(p)=default.as_ref().filter(|p|p.is_dir()){dialog=dialog.set_directory(p);}
             let Some(folder)=dialog.blocking_pick_folder()else{return Ok(None);};
             folder.into_path().map_err(|e|e.to_string())?
@@ -645,6 +645,31 @@ mod tests{
         assert!(zone_detail(&dir,&index,&m,"invalid",0,0).is_err());
         assert_eq!(globe_detail(&dir,&m,0).unwrap().faces.len(),6);
         assert!(globe_detail(&dir,&m,1).is_err());
+    }
+    #[test]
+    fn planetary_original_gateway_pack_is_detected_without_staging(){
+        let t=tempfile::tempdir().unwrap();let dir=t.path().canonicalize().unwrap();
+        let kinds=[("terminal","shuttle_terminal"),("freight","freight_depot"),("inspection","inspection_office"),("power","power_station"),("habitation","habitation_module"),("research","research_facility")];
+        let mut payload=br#"{"asset":{"version":"2.0"}}"#.to_vec();while payload.len()%4!=0{payload.push(b' ');}
+        let mut glb=b"glTF".to_vec();glb.extend_from_slice(&2u32.to_le_bytes());glb.extend_from_slice(&((20+payload.len()) as u32).to_le_bytes());
+        glb.extend_from_slice(&(payload.len() as u32).to_le_bytes());glb.extend_from_slice(b"JSON");glb.extend(payload);
+        let stats=json!({"bytes":glb.len(),"sha256":format!("{:x}",Sha256::digest(&glb))});
+        let mut assets=serde_json::Map::new();let mut buildings=vec![];
+        for (id,kind) in kinds{
+            let folder=dir.join("buildings").join(kind);fs::create_dir_all(&folder).unwrap();fs::write(folder.join("near.glb"),&glb).unwrap();
+            assets.insert(kind.into(),json!({"near":format!("buildings/{kind}/near.glb"),"near_stats":stats}));
+            buildings.push(json!({"id":id,"building":kind,"position":[0,0,0],"yaw_deg":0,"bounds_xy":[-5,-5,5,5]}));
+        }
+        fs::write(dir.join("infrastructure.glb"),&glb).unwrap();
+        let doc=json!({"schema":"ai3d.settlement.game_pack.v1","buildings":buildings,"assets":assets,"infrastructure":{"file":"infrastructure.glb","stats":stats}});
+        let raw=serde_json::to_vec(&doc).unwrap();fs::write(dir.join("pack.json"),&raw).unwrap();
+        let site=gateway_site(&dir).unwrap();assert_eq!(site.building_count,6);
+        assert_eq!(site.digest,format!("{:x}",Sha256::digest(&raw))[..16]);
+        let manifest=gateway_manifest(&dir).unwrap();
+        assert_eq!(gateway_model(&dir,&manifest,"research_facility.glb").unwrap(),glb);
+        assert!(!dir.join("manifest.json").exists());
+        fs::write(dir.join("buildings/research_facility/near.glb"),b"corrupt").unwrap();
+        assert!(gateway_site(&dir).is_err());
     }
     #[test]
     fn planetary_gateway_site_requires_manifest_and_model_headers(){
