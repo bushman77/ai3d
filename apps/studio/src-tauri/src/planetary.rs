@@ -316,11 +316,63 @@ pub struct ContentSite {
     source:String, digest:String,
 }
 
+// Adapt the original AI3D game pack to the existing in-memory preview
+// contract. No staging, file copying or modification of licensed resources.
+fn gateway_manifest(dir:&Path)->Result<serde_json::Value,String>{
+    let pack=dir.join("pack.json");
+    match fs::symlink_metadata(&pack){
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{
+            return serde_json::from_slice(&read_bounded(&dir.join("manifest.json"),1024*1024)?).map_err(|e|format!("Gateway manifest: {e}"));
+        }
+        Err(e)=>return Err(e.to_string()),Ok(_)=>{}
+    }
+    let raw=read_bounded(&pack,1024*1024)?;
+    let doc:serde_json::Value=serde_json::from_slice(&raw).map_err(|e|format!("Gateway game pack: {e}"))?;
+    if doc["schema"]!="ai3d.settlement.game_pack.v1"||doc["infrastructure"]["file"]!="infrastructure.glb"{
+        return Err("Unsupported AI3D game pack.".into());
+    }
+    let buildings=doc["buildings"].as_array().filter(|v|v.len()==6).ok_or("Expected six Gateway buildings.")?;
+    let mut assets=serde_json::Map::new();
+    for b in buildings{
+        let kind=b["building"].as_str().filter(|s|!s.is_empty()&&s.len()<=100&&s.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'_')).ok_or("Invalid building type.")?;
+        let a=&doc["assets"][kind];
+        let expected=format!("buildings/{kind}/near.glb");
+        if a["near"].as_str()!=Some(expected.as_str()){return Err("Invalid near model path.".into());}
+        assets.insert(kind.into(),serde_json::json!({"file":format!("{kind}.glb"),"near":expected,"stats":a["near_stats"]}));
+    }
+    Ok(serde_json::json!({"digest":format!("{:x}",Sha256::digest(&raw))[..16].to_string(),"buildings":buildings,
+        "assets":assets,"infrastructure":"infrastructure.glb","infrastructure_stats":doc["infrastructure"]["stats"],"original_pack":true}))
+}
+fn gateway_model(dir:&Path,doc:&serde_json::Value,name:&str)->Result<Vec<u8>,String>{
+    let stem=name.strip_suffix(".glb").ok_or("Expected a GLB model.")?;
+    if stem.is_empty()||stem.len()>100||!stem.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'_'){
+        return Err("Unsafe model filename.".into());
+    }
+    let original=doc["original_pack"]==true;
+    let (path,stats)=if original&&stem!="infrastructure"{
+        let folder=dir.join("buildings");real_directory(&folder)?;
+        let folder=folder.join(stem);real_directory(&folder)?;
+        (folder.join("near.glb"),&doc["assets"][stem]["stats"])
+    }else{(dir.join(name),&doc["infrastructure_stats"])};
+    let bytes=read_bounded(&path,32*1024*1024)?;
+    if original{
+        let hash=stats["sha256"].as_str().ok_or("Missing original asset checksum.")?;
+        if stats["bytes"].as_u64()!=Some(bytes.len() as u64)||hash.len()!=64||
+           !format!("{:x}",Sha256::digest(&bytes)).eq_ignore_ascii_case(hash){
+            return Err(format!("Original asset checksum or length mismatch: {name}"));
+        }
+        verify_glb(&bytes)?;
+    }
+    if bytes.len()<20||&bytes[..4]!=b"glTF"||read_u32(&bytes,4)!=2||read_u32(&bytes,8) as usize!=bytes.len(){
+        return Err(format!("Invalid GLB header: {name}"));
+    }
+    Ok(bytes)
+}
+
 fn gateway_site(dir:&Path)->Result<ContentSite,String>{
     let dir=dir.canonicalize().map_err(|e|e.to_string())?;
     real_directory(&dir)?;
-    let raw=read_bounded(&dir.join("manifest.json"),1024*1024)?;
-    let doc:serde_json::Value=serde_json::from_slice(&raw).map_err(|e|format!("Gateway manifest: {e}"))?;
+    let doc=gateway_manifest(&dir)?;
     let digest=doc["digest"].as_str().filter(|s|s.len()==16&&s.bytes().all(|b|b.is_ascii_hexdigit())).ok_or("Invalid gateway layout digest.")?;
     let buildings=doc["buildings"].as_array().filter(|v|v.len()==6).ok_or("Expected six Gateway buildings.")?;
     let expected=[("terminal","shuttle_terminal"),("freight","freight_depot"),("inspection","inspection_office"),("power","power_station"),("habitation","habitation_module"),("research","research_facility")];
@@ -341,23 +393,10 @@ fn gateway_site(dir:&Path)->Result<ContentSite,String>{
         let file=doc["assets"][kind]["file"].as_str().ok_or("Missing building model.")?;
         files.insert(file);
     }
+    let mut total=0usize;
     for name in files{
-        let stem=name.strip_suffix(".glb").ok_or("Expected a GLB model.")?;
-        if stem.is_empty()||stem.len()>100||!stem.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'_'){
-            return Err("Unsafe model filename.".into());
-        }
-        let path=dir.join(name);
-        let m=fs::symlink_metadata(&path).map_err(|e|format!("{name}: {e}"))?;
-        if !m.is_file()||m.file_type().is_symlink()||m.len()<20||m.len()>128*1024*1024{return Err(format!("Invalid model file: {name}"));}
-        #[cfg(windows)] {
-            use std::os::windows::fs::MetadataExt;
-            if m.file_attributes()&0x400!=0{return Err("Linked model file is not supported.".into());}
-        }
-        let mut header=[0;12];fs::File::open(&path).map_err(|e|e.to_string())?.read_exact(&mut header).map_err(|e|e.to_string())?;
-        if &header[..4]!=b"glTF"||u32::from_le_bytes(header[4..8].try_into().unwrap())!=2||
-           u32::from_le_bytes(header[8..12].try_into().unwrap()) as u64!=m.len(){
-            return Err(format!("Invalid GLB header: {name}"));
-        }
+        let bytes=gateway_model(&dir,&doc,name)?;
+        total+=bytes.len();if total>64*1024*1024{return Err("Regional model budget exceeded.".into());}
     }
     // The canonical SpaceNova development arrival anchor, not a coordinate
     // inferred from GLB assets. Buildings are within its +/-70m footprint.
@@ -368,8 +407,11 @@ fn gateway_site(dir:&Path)->Result<ContentSite,String>{
 #[tauri::command]
 pub async fn planetary_gateway_site(app:AppHandle,project:String,revision:String,browse:bool)->Result<Option<ContentSite>,String>{
     tauri::async_runtime::spawn_blocking(move||{
-        open_project(app.clone(),&project,&revision)?;
-        let default=app.path().home_dir().ok().map(|p|p.join("SunRacer/clients/tauri/dist/ui/settlement-assets"));
+        let (terrain,_,_)=open_project(app.clone(),&project,&revision)?;
+        let root=terrain.ancestors().nth(4).ok_or("Missing workspace root.")?;
+        let original=root.join("outputs/architecture/game_packs/continental_gateway_game_v1");
+        let staged=app.path().home_dir().ok().map(|p|p.join("SunRacer/clients/tauri/dist/ui/settlement-assets"));
+        let default=if original.is_dir(){Some(original)}else{staged};
         let source=if browse{
             let mut dialog=app.dialog().file().set_title("Locate Continental Gateway settlement-assets directory");
             if let Some(p)=default.as_ref().filter(|p|p.is_dir()){dialog=dialog.set_directory(p);}
@@ -500,7 +542,7 @@ fn regional_snapshot(game:&Path,package:&Path)->Result<serde_json::Value,String>
     let package=package.canonicalize().map_err(|e|e.to_string())?;
     let js=game.join("apps/sunracer_web/assets/js/game");
     let dem=regional_dem(game,&js)?;
-    let manifest:serde_json::Value=serde_json::from_slice(&read_bounded(&package.join("manifest.json"),1024*1024)?).map_err(|e|e.to_string())?;
+    let manifest=gateway_manifest(&package)?;
     if manifest["digest"].as_str()!=Some(site.digest.as_str()){return Err("Settlement package changed during inspection.".into());}
     let mut names=std::collections::BTreeSet::new();
     names.insert(manifest["infrastructure"].as_str().ok_or("Missing infrastructure.")?);
@@ -514,7 +556,7 @@ fn regional_snapshot(game:&Path,package:&Path)->Result<serde_json::Value,String>
         if stem.is_empty()||stem.len()>100||!stem.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'_'){
             return Err("Unsafe model filename.".into());
         }
-        let bytes=read_bounded(&package.join(name),32*1024*1024)?;
+        let bytes=gateway_model(&package,&manifest,name)?;
         total+=bytes.len();if total>64*1024*1024{return Err("Regional model budget exceeded.".into());}
         verify_glb(&bytes)?;
         models.insert(name.into(),serde_json::Value::String(B64.encode(bytes)));
