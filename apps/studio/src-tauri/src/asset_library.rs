@@ -406,7 +406,8 @@ pub(crate) fn ship_candidates(root:&Path,instruction:&str)->Result<Vec<ShipCandi
     let mut selected=vec![];
     for slot in ["engines","cockpit","sensor","propulsion_detail","hull_detail","cabling"]{
         let mut items:Vec<_>=all.iter().filter(|v|v.slot==slot).collect();
-        items.sort_by_key(|v|{let name=v.name.to_ascii_lowercase();let desc=v.description.to_ascii_lowercase();std::cmp::Reverse(words.iter().map(|w|if name.contains(w){3}else if desc.contains(w){1}else{0}).sum::<u32>())});
+        let lower=instruction.to_ascii_lowercase();
+        items.sort_by_key(|v|{let name=v.name.to_ascii_lowercase();let stem=name.rsplit_once('.').map(|(s,_)|s).unwrap_or(&name);let desc=v.description.to_ascii_lowercase();std::cmp::Reverse((!stem.is_empty()&&lower.contains(stem),words.iter().map(|w|if name.contains(w){3}else if desc.contains(w){1}else{0}).sum::<u32>()))});
         selected.extend(items.into_iter().take(4).map(|v|{let mut v=v.clone();v.description=v.description.chars().take(140).collect();v}));
     }
     Ok(selected)

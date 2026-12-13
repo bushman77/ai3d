@@ -125,11 +125,11 @@ mod tests{
  }
 
 #[tauri::command]
-pub async fn spacecraft_ai_plan(app:tauri::AppHandle,repository:String,project_id:String,design_id:String,instruction:String)->Result<super::inference::ShipProposal,String>{
+pub async fn spacecraft_ai_plan(app:tauri::AppHandle,repository:String,project_id:String,design_id:String,instruction:String,additive_only:Option<bool>)->Result<super::inference::ShipProposal,String>{
     tauri::async_runtime::spawn_blocking(move||{
         if !super::project_manager::valid_id(&design_id)||instruction.trim().is_empty()||instruction.len()>4000{return Err("Enter a valid design and refinement request (up to 4000 bytes).".into());}
         let workspace=root(app.clone(),&repository)?;
         let design={let _guard=LOCK.lock().map_err(|_|"Spacecraft lock unavailable.")?;read(&directory(&workspace,&project_id)?.join(format!("{design_id}.json")),&project_id)?};
-        super::inference::plan_ship(&app,&workspace,serde_json::to_value(design).map_err(|e|e.to_string())?,&instruction)
+        super::inference::plan_ship(&app,&workspace,serde_json::to_value(design).map_err(|e|e.to_string())?,&instruction,additive_only.unwrap_or(false))
     }).await.map_err(|e|e.to_string())?
 }
