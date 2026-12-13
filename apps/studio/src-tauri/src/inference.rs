@@ -458,6 +458,29 @@ fn resolve_parts(plan:Vec<PlannedPart>, candidates:&[crate::asset_library::ShipC
         Ok(crate::asset_library::ShipComponent{kit_id:c.kit_id.clone(),path:c.path.clone(),slot:c.slot.clone(),placement:p.placement})
     }).collect()
 }
+// Canonicalize only AI-proposed transforms, never saved/manual placements.
+fn normalize_additive_placement(slot:&str,placement:&mut Option<crate::asset_library::ShipPlacement>)->Result<bool,String>{
+    use crate::asset_library::ShipPlacement;
+    let default_anchor=if slot=="propulsion_detail"{"engine_top"}else{"hull_top"};
+    let original=placement.clone();
+    let p=placement.get_or_insert_with(||ShipPlacement{anchor:default_anchor.into(),offset:[0.0;3],rotation_deg:[0.0;3],size_fraction:0.08,mirror:false});
+    if p.offset.iter().chain(p.rotation_deg.iter()).any(|v|!v.is_finite())||!p.size_fraction.is_finite(){
+        return Err("Non-finite AI placement values.".into());
+    }
+    // An offset relative to a different host is not transferable.
+    if !matches!(p.anchor.as_str(),"engine_top"|"hull_top"|"wing_top")||(slot=="propulsion_detail"&&p.anchor!="engine_top"){
+        p.anchor=default_anchor.into();p.offset=[0.0;3];p.rotation_deg=[0.0;3];p.mirror=false;
+    }
+    // Invalid offsets return to the host's nominal mount point rather than
+    // clamping to an edge that might miss the actual mesh.
+    if p.offset.iter().any(|v|!(-0.15..=0.15).contains(v)){p.offset=[0.0;3];}
+    for angle in &mut p.rotation_deg{
+        if !(-180.0..=180.0).contains(angle){*angle=(*angle+180.0).rem_euclid(360.0)-180.0;}
+    }
+    p.size_fraction=p.size_fraction.clamp(0.025,0.18);
+    if p.anchor=="engine_top"{p.mirror=false;}
+    Ok(*placement!=original)
+}
 // Replacement transforms are fixed by the generator. Ignore redundant
 // placement fields on those slots, but never choose between conflicting assets.
 fn normalize_proposed_parts(raw:Vec<crate::asset_library::ShipComponent>)->Result<(Vec<crate::asset_library::ShipComponent>,usize),String>{
@@ -466,6 +489,7 @@ fn normalize_proposed_parts(raw:Vec<crate::asset_library::ShipComponent>)->Resul
     for mut part in raw{
         let replacement=matches!(part.slot.as_str(),"engines"|"cockpit"|"sensor");
         if replacement&&part.placement.take().is_some(){adjusted+=1;}
+        if matches!(part.slot.as_str(),"propulsion_detail"|"hull_detail"|"cabling")&&normalize_additive_placement(&part.slot,&mut part.placement)?{adjusted+=1;}
         if selected.contains(&part){adjusted+=1;continue;}
         if replacement&&selected.iter().any(|p|p.slot==part.slot){
             return Err(format!("Conflicting replacement candidates for slot {}. Select at most one asset for this slot.",part.slot));
@@ -550,7 +574,7 @@ pub(crate) fn plan_ship(app:&tauri::AppHandle,root:&std::path::Path,design:Value
     let changed_tuning=serde_json::to_value(&tuning).map_err(|e|e.to_string())?!=design["tuning"];
     let added=components.iter().filter(|p|!existing.contains(p)).count();
     let removed=existing.iter().filter(|p|!components.contains(p)).count();
-    let explanation=format!("Validated plan: {} component entries ({} added or modified, {} removed or modified). Procedural tuning {}. {} candidate entries supplied.{}{}{}",components.len(),added,removed,if changed_tuning{"changed"}else{"unchanged"},candidates.len(),if components.is_empty(){" No imported meshes will be attached."}else{""},if retried{" Corrected after one validation retry."}else{""},if adjusted>0{format!(" Normalized {adjusted} redundant replacement placements or duplicate entries.")}else{String::new()});
+    let explanation=format!("Validated plan: {} component entries ({} added or modified, {} removed or modified). Procedural tuning {}. {} candidate entries supplied.{}{}{}",components.len(),added,removed,if changed_tuning{"changed"}else{"unchanged"},candidates.len(),if components.is_empty(){" No imported meshes will be attached."}else{""},if retried{" Corrected after one validation retry."}else{""},if adjusted>0{format!(" Normalized {adjusted} redundant or out-of-range AI placement instructions or duplicate entries. Review the resulting transforms before applying.")}else{String::new()});
     let candidates=candidates.iter().map(|c|format!("{} — {}",c.name,c.slot)).collect();
     Ok(ShipProposal{tuning,components,explanation,candidates})
 }
@@ -566,6 +590,22 @@ mod ship_plan_tests{
         assert_eq!(parts.len(),2);assert!(parts[0].placement.is_none());assert_eq!(parts[1],additive);assert_eq!(adjusted,3);
         let mut other=replacement.clone();other.path="different.glb".into();
         assert!(normalize_proposed_parts(vec![replacement,other]).is_err());
+    }
+    #[test] fn additive_normalization_respects_host_and_numeric_bounds(){
+        use crate::asset_library::{ShipComponent,ShipPlacement,validate_component_layout};
+        let part=ShipComponent{kit_id:"kit".into(),path:"fan.glb".into(),slot:"propulsion_detail".into(),
+            placement:Some(ShipPlacement{anchor:"wing_top".into(),offset:[2.0,0.1,0.0],rotation_deg:[720.0,0.0,0.0],size_fraction:0.8,mirror:true})};
+        let (parts,count)=normalize_proposed_parts(vec![part]).unwrap();
+        assert_eq!(count,1);
+        let p=parts[0].placement.as_ref().unwrap();
+        assert_eq!(p.anchor,"engine_top");assert_eq!(p.offset,[0.0;3]);assert!(!p.mirror);assert_eq!(p.size_fraction,0.18);
+        validate_component_layout(&parts).unwrap();
+        let mut missing=None;assert!(normalize_additive_placement("hull_detail",&mut missing).unwrap());
+        assert_eq!(missing.unwrap().anchor,"hull_top");
+        let mut out=Some(ShipPlacement{anchor:"wing_top".into(),offset:[0.2,0.0,0.0],rotation_deg:[270.0,0.0,0.0],size_fraction:0.001,mirror:true});
+        assert!(normalize_additive_placement("hull_detail",&mut out).unwrap());
+        let p=out.unwrap();assert_eq!(p.offset,[0.0;3]);assert_eq!(p.rotation_deg,[-90.0,0.0,0.0]);assert_eq!(p.size_fraction,0.025);assert!(p.mirror);
+        let mut good=Some(p.clone());assert!(!normalize_additive_placement("hull_detail",&mut good).unwrap());assert_eq!(good,Some(p));
     }
     #[test] fn requires_explicit_components_and_known_ids(){
         let mut good=serde_json::json!({"tuning":{"hull_height":0.2,"hull_width":0.56,"wing_sweep":0.26,"engine_length":0.25,"cockpit_length":0.145,"detail_count":5,"primary_color":"#345d83"},"components":[]});

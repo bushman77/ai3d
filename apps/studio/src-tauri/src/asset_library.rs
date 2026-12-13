@@ -368,7 +368,11 @@ pub(crate) fn validate_component_layout(parts:&[ShipComponent])->Result<(),Strin
             "engines"|"cockpit"|"sensor"=>{if p.placement.is_some()||!slots.insert(p.slot.as_str()){return Err("Replacement slots must be unique and use default placement.".into());}},
             "propulsion_detail"|"hull_detail"|"cabling"=>{
                 let t=p.placement.as_ref().ok_or("Additive detail requires placement.")?;
-                if !matches!(t.anchor.as_str(),"engine_top"|"hull_top"|"wing_top")||t.offset.iter().any(|v|!(-0.15..=0.15).contains(v))||t.rotation_deg.iter().any(|v|!(-180.0..=180.0).contains(v))||!(0.025..=0.18).contains(&t.size_fraction)||t.anchor=="engine_top"&&t.mirror{return Err("Invalid additive placement: check anchor, offsets, rotation, size and symmetry.".into());}
+                if !matches!(t.anchor.as_str(),"engine_top"|"hull_top"|"wing_top"){return Err(format!("Invalid additive anchor for {}: use engine_top, hull_top or wing_top.",p.path));}
+                if t.offset.iter().any(|v|!(-0.15..=0.15).contains(v)){return Err(format!("Invalid additive offset for {}: each axis must be within -0.15 to 0.15.",p.path));}
+                if t.rotation_deg.iter().any(|v|!(-180.0..=180.0).contains(v)){return Err(format!("Invalid additive rotation for {}: each angle must be within -180 to 180 degrees.",p.path));}
+                if !(0.025..=0.18).contains(&t.size_fraction){return Err(format!("Invalid additive size_fraction for {}: must be within 0.025 to 0.18.",p.path));}
+                if t.anchor=="engine_top"&&t.mirror{return Err(format!("Invalid additive symmetry for {}: engine_top already replicates per engine, mirror must be false.",p.path));}
                 if p.slot=="propulsion_detail"&&t.anchor!="engine_top"{return Err("Propulsion details must use engine_top.".into());}
             },
             _=>return Err("Unknown component slot.".into())
