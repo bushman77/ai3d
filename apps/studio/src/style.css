@@ -320,3 +320,12 @@ main.editor-main{padding:0;display:flex;flex-direction:column;overflow:hidden}
 #planet-zone-level{background:#151b24;color:inherit;border:1px solid #475469;border-radius:5px;padding:7px}
 .planet-zone,.planet-draft-status{color:#e4c882}
 .planet-region-warnings{color:#e4c882!important;white-space:pre-wrap}
+
+/* PS-001 named publishing destinations */
+.publishing-source-form{display:grid;gap:14px;max-width:760px}
+.publishing-source-form label{display:grid;gap:6px;font-weight:600}
+.publishing-source-form input{width:100%;font-weight:400}
+.publishing-source-card .section-head{align-items:flex-start;flex-wrap:wrap}
+.publishing-source-card h3{margin:0}
+.publishing-source-card .path{overflow-wrap:anywhere}
+.publishing-descriptor{background:#151b24;border:1px solid var(--line);border-radius:6px;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
