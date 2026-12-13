@@ -377,9 +377,10 @@ pub(crate) fn validate_component_layout(parts:&[ShipComponent])->Result<(),Strin
     Ok(())
 }
 #[derive(Clone,Debug,Serialize)]
-pub(crate) struct ShipCandidate {pub kit_id:String,pub path:String,pub slot:String,pub name:String,pub kit:String,pub description:String}
+pub(crate) struct ShipCandidate {pub kit_id:String,pub path:String,pub slot:String,pub name:String,pub kit:String,pub description:String,pub geometry:Option<GeometryStats>}
 fn all_ship_candidates(root:&Path)->Result<Vec<ShipCandidate>,String>{
     let labels=read_semantics(root)?;
+    let geometry=read_geometry(root)?;
     let mut out=vec![];
     for kit in catalog(root)?.kits {
         for path in kit.models{
@@ -387,14 +388,14 @@ fn all_ship_candidates(root:&Path)->Result<Vec<ShipCandidate>,String>{
             let low=name.to_ascii_lowercase();
             if !(low.ends_with(".glb")||low.ends_with(".gltf")){continue;}
             if let Some(record)=labels.iter().find(|r|r.kit_id==kit.id&&r.path==path){
-                for slot in ["engines","cockpit","sensor","propulsion_detail","hull_detail","cabling"]{if record.labels.roles.iter().any(|r|r==slot){out.push(ShipCandidate{kit_id:kit.id.clone(),path:path.clone(),slot:slot.into(),name:name.into(),kit:kit.name.clone(),description:record.labels.description.clone()});}}
+                for slot in ["engines","cockpit","sensor","propulsion_detail","hull_detail","cabling"]{if record.labels.roles.iter().any(|r|r==slot){out.push(ShipCandidate{kit_id:kit.id.clone(),path:path.clone(),slot:slot.into(),name:name.into(),kit:kit.name.clone(),description:record.labels.description.clone(),geometry:geometry.iter().find(|r|r.kit_id==kit.id&&r.path==path).map(|r|r.stats.clone())});}}
                 continue;
             }
             let slot=if ["engine","thruster","propulsion","rocket","nozzle"].iter().any(|s|low.contains(s)){"engines"}
                 else if ["cockpit","canopy"].iter().any(|s|low.contains(s)){"cockpit"}
                 else if ["antenna","sensor","radar","scanner","dish"].iter().any(|s|low.contains(s)){"sensor"}
                 else{continue;};
-            out.push(ShipCandidate{kit_id:kit.id.clone(),path:path.clone(),slot:slot.into(),name:name.into(),kit:kit.name.clone(),description:"Filename-based candidate; unreviewed.".into()});
+            out.push(ShipCandidate{kit_id:kit.id.clone(),path:path.clone(),slot:slot.into(),name:name.into(),kit:kit.name.clone(),description:"Filename-based candidate; unreviewed.".into(),geometry:geometry.iter().find(|r|r.kit_id==kit.id&&r.path==path).map(|r|r.stats.clone())});
         }
     }
     out.sort_by(|a,b|a.slot.cmp(&b.slot).then(a.name.cmp(&b.name)).then(a.kit_id.cmp(&b.kit_id)).then(a.path.cmp(&b.path)));
@@ -612,5 +613,77 @@ mod auto_semantic_tests{
         let mut rows=vec![record("old.glb","user_reviewed_text_metadata","mechanical")];
         let returned=merge_auto_semantics(&mut rows,vec![record("old.glb","unreviewed_text_metadata","other"),record("new.glb","user_reviewed_text_metadata","hull_detail")]);
         assert_eq!(rows.len(),2);assert_eq!(returned[0].labels.roles,vec!["mechanical"]);assert_eq!(returned[0].evidence,"user_reviewed_text_metadata");assert_eq!(returned[1].evidence,"ai_text_metadata");
+    }
+}
+
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GeometryStats{
+    pub dimensions:[f64;3],pub bounds_min:[f64;3],pub bounds_max:[f64;3],
+    pub triangles:u64,pub meshes:u32,pub materials:u32,pub textures:u32,
+    pub pbr_materials:u32,pub transparent_materials:u32,pub skinned_meshes:u32
+}
+impl GeometryStats{
+    fn validate(&self)->Result<(),String>{
+        if self.meshes==0||self.triangles==0||self.triangles>1_000_000_000||self.meshes>1_000_000||self.materials>1_000_000||self.textures>1_000_000||self.pbr_materials>self.materials||self.transparent_materials>self.materials||self.skinned_meshes>self.meshes{return Err("Invalid geometry counts.".into());}
+        for n in 0..3{
+            let (lo,hi,d)=(self.bounds_min[n],self.bounds_max[n],self.dimensions[n]);
+            if !lo.is_finite()||!hi.is_finite()||!d.is_finite()||lo.abs()>1e12||hi.abs()>1e12||hi<lo||d<0.0||((hi-lo)-d).abs()>1e-7*(1.0+d){return Err("Invalid geometry bounds.".into());}
+        }
+        if self.dimensions.iter().all(|d|*d==0.0){return Err("Empty geometry bounds.".into());}
+        Ok(())
+    }
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GeometryRecord{pub kit_id:String,pub path:String,pub stats:GeometryStats}
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GeometryIndex{schema:String,records:Vec<GeometryRecord>}
+static GEOMETRY_LOCK:Mutex<()>=Mutex::new(());
+const GEOMETRY_LIMIT:u64=32*1024*1024;
+fn geometry_path(root:&Path)->Result<PathBuf,String>{library(root)?;Ok(root.join("assets/geometry_index.json"))}
+fn read_geometry(root:&Path)->Result<Vec<GeometryRecord>,String>{
+    let path=geometry_path(root)?;
+    match fs::symlink_metadata(&path){
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(vec![]),
+        Ok(m) if m.is_file()&&!m.file_type().is_symlink()&&m.len()<=GEOMETRY_LIMIT=>{},
+        Ok(_)=>return Err("Unsafe geometry index.".into()),Err(e)=>return Err(e.to_string())
+    }
+    let data:GeometryIndex=serde_json::from_reader(fs::File::open(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    if data.schema!="ai3d.geometry_index.v1"||data.records.len()>20_000{return Err("Unsupported geometry index.".into());}
+    for r in &data.records{r.stats.validate()?;}
+    Ok(data.records)
+}
+#[tauri::command]
+pub async fn asset_geometry_list(app:AppHandle,repository:String)->Result<Vec<GeometryRecord>,String>{
+    tauri::async_runtime::spawn_blocking(move||read_geometry(&root(app,&repository)?)).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn asset_geometry_save(app:AppHandle,repository:String,kit_id:String,path:String,stats:GeometryStats)->Result<GeometryRecord,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let workspace=root(app,&repository)?;
+        semantic_source(&workspace,&kit_id,&path)?;stats.validate()?;
+        let _guard=GEOMETRY_LOCK.lock().map_err(|_|"Geometry index lock unavailable.")?;
+        let mut rows=read_geometry(&workspace)?;
+        let record=GeometryRecord{kit_id,path,stats};
+        rows.retain(|r|r.kit_id!=record.kit_id||r.path!=record.path);
+        if rows.len()>=20_000{return Err("Geometry index limit reached.".into());}
+        rows.push(record.clone());
+        let dest=geometry_path(&workspace)?;
+        let bytes=serde_json::to_vec_pretty(&GeometryIndex{schema:"ai3d.geometry_index.v1".into(),records:rows}).map_err(|e|e.to_string())?;
+        if bytes.len() as u64>GEOMETRY_LIMIT{return Err("Geometry index too large.".into());}
+        let mut tmp=tempfile::NamedTempFile::new_in(dest.parent().ok_or("Missing index parent")?).map_err(|e|e.to_string())?;
+        tmp.write_all(&bytes).map_err(|e|e.to_string())?;tmp.as_file().sync_all().map_err(|e|e.to_string())?;tmp.persist(dest).map_err(|e|e.to_string())?;
+        Ok(record)
+    }).await.map_err(|e|e.to_string())?
+}
+#[cfg(test)]
+mod geometry_index_tests{
+    use super::*;
+    #[test] fn accepts_flat_mesh_and_rejects_inconsistent_bounds(){
+        let mut s=GeometryStats{dimensions:[2.,0.,3.],bounds_min:[-1.,0.,-1.],bounds_max:[1.,0.,2.],triangles:2,meshes:1,materials:1,textures:0,pbr_materials:1,transparent_materials:0,skinned_meshes:0};
+        assert!(s.validate().is_ok());s.dimensions[0]=3.;assert!(s.validate().is_err());
+        s.dimensions[0]=2.;s.pbr_materials=2;assert!(s.validate().is_err());
     }
 }

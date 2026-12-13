@@ -96,6 +96,27 @@ function dispose(object:THREE.Object3D){
   textures.forEach(t=>{t.dispose();const image=t.source.data;if(typeof ImageBitmap!=="undefined"&&image instanceof ImageBitmap)image.close();});
   materials.forEach(m=>m.dispose());geometries.forEach(g=>g.dispose());
 }
+export type GeometryStats={dimensions:[number,number,number];bounds_min:[number,number,number];bounds_max:[number,number,number];triangles:number;meshes:number;materials:number;textures:number;pbr_materials:number;transparent_materials:number;skinned_meshes:number};
+export function measureGeometry(object:THREE.Object3D):GeometryStats{
+  object.updateMatrixWorld(true);
+  const bounds=new THREE.Box3().setFromObject(object);
+  if(bounds.isEmpty())throw Error("No mesh bounds");
+  const size=bounds.getSize(new THREE.Vector3());
+  let triangles=0,meshes=0,skinned_meshes=0;
+  const materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>();
+  object.traverse(o=>{
+    const m=o as THREE.Mesh;if(!m.isMesh)return;
+    meshes++;if(m instanceof THREE.SkinnedMesh)skinned_meshes++;
+    triangles+=Math.floor((m.geometry.index?.count??m.geometry.getAttribute("position")?.count??0)/3)*(m instanceof THREE.InstancedMesh?m.count:1);
+    for(const mat of Array.isArray(m.material)?m.material:[m.material]){materials.add(mat);for(const value of Object.values(mat))if(value instanceof THREE.Texture)textures.add(value);}
+  });
+  if(!meshes||!triangles||![...size.toArray(),...bounds.min.toArray(),...bounds.max.toArray()].every(Number.isFinite))throw Error("No valid triangle geometry");
+  return {dimensions:size.toArray(),bounds_min:bounds.min.toArray(),bounds_max:bounds.max.toArray(),triangles,meshes,materials:materials.size,textures:textures.size,pbr_materials:[...materials].filter(m=>m instanceof THREE.MeshStandardMaterial).length,transparent_materials:[...materials].filter(m=>m.transparent||m.alphaTest>0).length,skinned_meshes};
+}
+export async function inspectKitGeometry(repository:string,kit:string,path:string):Promise<GeometryStats>{
+  const result=await loadKitModel(repository,kit,path);
+  try{return measureGeometry(result.scene);}finally{dispose(result.scene);}
+}
 function stage(renderer:THREE.WebGLRenderer,object:THREE.Object3D,w:number,h:number){
   const scene=new THREE.Scene();scene.background=new THREE.Color(0x222c38);
   const camera=new THREE.PerspectiveCamera(38,w/h,0.01,10000);
@@ -192,11 +213,10 @@ export function mountAssetInspector(host:HTMLElement,repository:string,kit:Kit,a
     const result=await loadKitModel(repository,kit.id,asset.preview!);if(closed){dispose(result.scene);return;}object=result.scene;
     renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));
     const w=Math.max(viewport.clientWidth,1),h=Math.max(viewport.clientHeight,1);
-    const {scene,camera,center,size}=stage(renderer,object,w,h);viewport.append(renderer.domElement);
+    const {scene,camera,center}=stage(renderer,object,w,h);viewport.append(renderer.domElement);
     controls=new OrbitControls(camera,renderer.domElement);controls.target.copy(center);controls.enableDamping=true;controls.update();
-    let triangles=0,meshes=0;const materials=new Set<THREE.Material>();
-    object.traverse(o=>{const m=o as THREE.Mesh;if(!m.isMesh)return;meshes++;triangles+=(m.geometry.index?.count??m.geometry.attributes.position?.count??0)/3*(m instanceof THREE.InstancedMesh?m.count:1);for(const mat of Array.isArray(m.material)?m.material:[m.material])materials.add(mat);});
-    stats.textContent="Dimensions (source units): "+[size.x,size.y,size.z].map(n=>n.toFixed(3)).join(" × ")+" · "+Math.floor(triangles).toLocaleString()+" triangles · "+meshes+" meshes · "+materials.size+" materials";
+    const measured=measureGeometry(object);
+    stats.textContent="Dimensions (source units): "+measured.dimensions.map(n=>n.toFixed(3)).join(" × ")+" · "+measured.triangles.toLocaleString()+" triangles · "+measured.meshes+" meshes · "+measured.materials+" materials · "+measured.textures+" textures"+(measured.skinned_meshes?" · "+measured.skinned_meshes+" skinned meshes":"");
     status.textContent="Drag to orbit · scroll to zoom · right-drag to pan";
     resize=new ResizeObserver(()=>{if(!renderer)return;const w=Math.max(viewport.clientWidth,1),h=Math.max(viewport.clientHeight,1);camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false);});resize.observe(viewport);
     const tick=()=>{if(closed||!renderer)return;controls?.update();renderer.render(scene,camera);frame=requestAnimationFrame(tick);};tick();
