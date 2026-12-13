@@ -302,7 +302,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
             if(isGlobe())focusSite(next);
             void refreshDraft(next);
           }else if(!sites.length){
-            rebuildMenu();contentStatus.textContent="No local Gateway package detected. Locate settlement assets under Advanced navigation.";
+            rebuildMenu();contentStatus.textContent="No local Gateway package detected. Use Sources → Locate settlement assets to select the original AI3D game pack.";
           }else{
             contentStatus.textContent=contentZones.length+" content zone"+(contentZones.length===1?"":"s")+" · assets detected, not imported.";
           }
