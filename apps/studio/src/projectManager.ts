@@ -86,7 +86,16 @@ export async function projectManagerClick(target:HTMLElement,repository:string,r
 export async function projectManagerSubmit(repository:string,root:ParentNode,render:()=>void){
   if(pending||scope!==repository||!form)return;
   readDraft(root);
-  if(form==="create")await update(repository,{action:"create",id:draft.id.trim(),name:draft.name.trim(),parent:draft.parent||null},render);
+  if(form==="create"){
+    const name=draft.name.trim();
+    const id=draft.id.trim()||name.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"");
+    draft.id=id;
+    if(!name){error="Enter a project name before creating a project.";render();return;}
+    if(!/^[a-z][a-z0-9-]{0,63}$/.test(id)||id.endsWith("-")){
+      error="Enter a stable project ID beginning with a letter, using lowercase letters, digits and hyphens.";render();return;
+    }
+    await update(repository,{action:"create",id,name,parent:draft.parent||null},render);
+  }
   else if(form==="rename"&&activeProject(repository)?.id===draft.id)await update(repository,{action:"rename",id:draft.id,name:draft.name.trim()},render);
 }
 function button(action:string,label:string,attrs="",primary=false){
@@ -94,9 +103,9 @@ function button(action:string,label:string,attrs="",primary=false){
 }
 function editor(){
   if(!form)return "";
-  return '<section class="panel pm-editor"><h2>'+(form==="create"?"Create project":"Rename project")+'</h2><form id="game-project-form">'+
-    '<label>Project name<input name="name" required maxlength="100" value="'+esc(draft.name)+'" placeholder="SpaceNova"></label>'+
-    (form==="create"?'<label>Stable project ID<input name="id" required pattern="[a-z][a-z0-9\\-]{0,63}" maxlength="64" value="'+esc(draft.id)+'" placeholder="spacenova"></label><p class="muted">The ID identifies the project folder and does not change when renamed.</p><label>Storage parent</label><p class="path">'+esc(draft.parent||"Default: workspace/projects")+'</p><div class="actions">'+button("browse-location","Choose folder")+button("default-location","Use default")+'</div>':"")+
+  return '<section class="panel pm-editor"><h2>'+(form==="create"?"Create project":"Rename project")+'</h2><form id="game-project-form" novalidate>'+
+    '<label>Project name<input name="name" required maxlength="100" value="'+esc(draft.name)+'" placeholder="Enter project name"></label>'+
+    (form==="create"?'<label>Stable project ID<input name="id" required pattern="[a-z][a-z0-9\\-]{0,63}" maxlength="64" value="'+esc(draft.id)+'" placeholder="Auto-generated from project name"></label><p class="muted">The ID identifies the project folder and does not change when renamed.</p><label>Storage parent</label><p class="path">'+esc(draft.parent||"Default: workspace/projects")+'</p><div class="actions">'+button("browse-location","Choose folder")+button("default-location","Use default")+'</div>':"")+
     '<div class="actions"><button class="primary" type="submit" '+(pending?"disabled":"")+'>'+(form==="create"?"Create project":"Save name")+'</button>'+button("cancel","Cancel")+'</div></form></section>';
 }
 export function renderProjectManager(repository:string,outputs:Output[]|null,assetCard:(path:string)=>string){
