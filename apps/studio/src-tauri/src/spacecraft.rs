@@ -8,7 +8,15 @@ static LOCK:Mutex<()>=Mutex::new(());
 pub struct Design {
     schema:String,id:String,project_id:String,name:String,runtime_id:String,role:String,
     crew:u32,length_m:f64,width_m:f64,engines:u32,prompt:String,
+    #[serde(default)] tuning:Tuning,
 }
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tuning { pub hull_height:f64,pub hull_width:f64,pub wing_sweep:f64,pub engine_length:f64,pub cockpit_length:f64,pub detail_count:u32,pub primary_color:String }
+impl Default for Tuning {fn default()->Self{Self{hull_height:0.20,hull_width:0.56,wing_sweep:0.26,engine_length:0.25,cockpit_length:0.145,detail_count:5,primary_color:"#345d83".into()}}}
+impl Tuning {pub(crate) fn validate(&self)->Result<(),String>{
+    if !(0.12..=0.36).contains(&self.hull_height)||!(0.35..=0.85).contains(&self.hull_width)||!(0.12..=0.38).contains(&self.wing_sweep)||!(0.15..=0.36).contains(&self.engine_length)||!(0.08..=0.22).contains(&self.cockpit_length)||self.detail_count>12||self.primary_color.len()!=7||!self.primary_color.starts_with('#')||!self.primary_color.as_bytes()[1..].iter().all(|b|b.is_ascii_hexdigit()){return Err("Invalid generator tuning; proposal rejected.".into());}Ok(())
+}}
 fn directory(root:&Path,project:&str)->Result<PathBuf,String>{
     let parent=super::project_manager::active_design_directory(root,project)?;
     let dir=parent.join("spacecraft");
@@ -18,6 +26,7 @@ fn directory(root:&Path,project:&str)->Result<PathBuf,String>{
     Ok(dir)
 }
 fn validate(d:&Design,project:&str)->Result<(),String>{
+    d.tuning.validate()?;
     if d.schema!="ai3d.spacecraft_design.v1"||d.project_id!=project||!super::project_manager::valid_id(&d.id)||!super::project_manager::valid_id(&d.runtime_id){return Err("Invalid spacecraft identity.".into());}
     if d.name.trim().is_empty()||d.name.chars().count()>100||d.role.trim().is_empty()||d.role.chars().count()>100||d.name.chars().any(char::is_control)||d.role.chars().any(char::is_control)||d.prompt.trim().is_empty()||d.prompt.len()>16000||!(1..=10000).contains(&d.crew)||!(1..=128).contains(&d.engines)||!d.length_m.is_finite()||!d.width_m.is_finite()||!(0.1..=100000.0).contains(&d.length_m)||!(0.1..=100000.0).contains(&d.width_m){return Err("Invalid spacecraft specification.".into());}
     Ok(())
@@ -79,7 +88,7 @@ pub async fn spacecraft_save(app:tauri::AppHandle,repository:String,project_id:S
 #[cfg(test)]
 mod tests{
     use super::*;
-    fn sample()->Design{Design{schema:"ai3d.spacecraft_design.v1".into(),id:"sunracer".into(),project_id:"spacenova".into(),name:"SunRacer".into(),runtime_id:"spacenova".into(),role:"Explorer".into(),crew:1,length_m:12.0,width_m:10.0,engines:2,prompt:"Design a blue scout.".into()}}
+    fn sample()->Design{Design{schema:"ai3d.spacecraft_design.v1".into(),id:"sunracer".into(),project_id:"spacenova".into(),name:"SunRacer".into(),runtime_id:"spacenova".into(),role:"Explorer".into(),crew:1,length_m:12.0,width_m:10.0,engines:2,prompt:"Design a blue scout.".into(),tuning:Tuning::default()}}
     #[test] fn spacecraft_create_edit_and_reload(){
         let dir=tempfile::tempdir().unwrap();let d=sample();
         save(dir.path(),"spacenova",d.clone(),false).unwrap();
@@ -108,3 +117,13 @@ mod tests{
          Ok(super::display_path(&path))
      }).await.map_err(|e|e.to_string())?
  }
+
+#[tauri::command]
+pub async fn spacecraft_ai_plan(app:tauri::AppHandle,repository:String,project_id:String,design_id:String,instruction:String)->Result<super::inference::ShipProposal,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        if !super::project_manager::valid_id(&design_id)||instruction.trim().is_empty()||instruction.len()>4000{return Err("Enter a valid design and refinement request (up to 4000 bytes).".into());}
+        let workspace=root(app.clone(),&repository)?;
+        let design={let _guard=LOCK.lock().map_err(|_|"Spacecraft lock unavailable.")?;read(&directory(&workspace,&project_id)?.join(format!("{design_id}.json")),&project_id)?};
+        super::inference::plan_ship(&app,&workspace,serde_json::to_value(design).map_err(|e|e.to_string())?,&instruction)
+    }).await.map_err(|e|e.to_string())?
+}

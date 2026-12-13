@@ -347,3 +347,6 @@ main.editor-main{padding:0;display:flex;flex-direction:column;overflow:hidden}
 .pm-card-options summary {list-style:none;cursor:pointer;border:1px solid #53647a;background:#202b38;color:white;border-radius:5px;padding:2px 9px;font-size:18px;line-height:24px;}
 .pm-card-options summary::-webkit-details-marker {display:none;}
 .pm-card-options > .panel {position:absolute;right:0;min-width:165px;display:grid;gap:5px;padding:8px;background:#202b38;}
+
+/* Spacecraft design fields */
+#spacecraft-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;align-items:start;}#spacecraft-form label{display:flex;flex-direction:column;gap:6px;min-width:0;}#spacecraft-form input,#spacecraft-form textarea{width:100%;box-sizing:border-box;}#spacecraft-form label:has(textarea),#spacecraft-form>p,#spacecraft-form>.actions{grid-column:1/-1;}#spacecraft-form textarea{min-height:110px;resize:vertical;background:var(--panel,#202a35);color:inherit;padding:10px;}

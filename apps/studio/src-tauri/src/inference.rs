@@ -368,3 +368,50 @@ mod tests{
         assert!(names(&serde_json::json!({"ok":true}),false).is_err());
     }
 }
+
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShipProposal { tuning:crate::spacecraft::Tuning, explanation:String }
+fn parse_ship_proposal(content:&str)->Result<ShipProposal,String>{
+    let trimmed=content.trim();
+    let json=trimmed.strip_prefix("```json").and_then(|s|s.strip_suffix("```")).unwrap_or(trimmed).trim();
+    let proposal:ShipProposal=serde_json::from_str(json).map_err(|e|format!("Model did not return the required JSON: {e}"))?;
+    proposal.tuning.validate()?;
+    if proposal.explanation.trim().is_empty()||proposal.explanation.len()>2000{return Err("Invalid explanation.".into());}
+    Ok(proposal)
+}
+pub(crate) fn plan_ship(app:&tauri::AppHandle,root:&std::path::Path,design:Value,instruction:&str)->Result<ShipProposal,String>{
+    let _lock=TEST_LOCK.try_lock().map_err(|_|"Another Studio inference request is running.")?;
+    let p=read(app)?;
+    let base=endpoint(&p,&p.engine).map_err(|_|"Configure a preferred local inference provider in Settings.")?;
+    let registry=fs::File::open(root.join("outputs/.studio/model_hub.json")).map_err(|_|"Register a local server model and set it as the default Reasoning / LLM in Model Hub.")?;
+    let mut bytes=Vec::new();registry.take(MAX_METADATA as u64+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+    if bytes.len()>MAX_METADATA{return Err("Model registry too large.".into());}
+    let registry:Value=serde_json::from_slice(&bytes).map_err(|e|e.to_string())?;
+    if registry["schema"]!="ai3d.model-hub.v1"{return Err("Unsupported model registry.".into());}
+    let id=registry["assignments"]["reasoning"].as_str().ok_or("Set a default Reasoning / LLM model in Model Hub.")?;
+    let entry=matching_row(&registry,"models","id",id)?;
+    let expected=format!("{base}/v1");
+    if entry["source"]!="server"||entry["endpoint"].as_str()!=Some(expected.as_str()){return Err("The default reasoning model must be registered on the preferred local provider endpoint. No automatic substitution.".into());}
+    let model=entry["model"].as_str().ok_or("Missing model ID.")?;valid_model(model)?;
+    if model.ends_with(":cloud")||model.ends_with("-cloud"){return Err("Cloud-tagged models are excluded.".into());}
+    let ollama=p.engine=="ollama";
+    let list=api_json(&api_client(8)?,&format!("{base}{}",if ollama{"/api/tags"}else{"/v1/models"}),None)?;
+    matching_row(&list,if ollama{"models"}else{"data"},if ollama{"name"}else{"id"},model)?;
+    let system="You tune a procedural spacecraft generator. Output only one JSON object with keys tuning and explanation. Tuning must have exactly hull_height (0.12–0.36), hull_width (0.35–0.85), wing_sweep (0.12–0.38), engine_length (0.15–0.36), cockpit_length (0.08–0.22), detail_count (integer 0–12), primary_color (#RRGGBB). All dimensions are relative factors, not metres. Preserve all other design attributes. Change only supported parameters. Do not claim to inspect images, attach assets or create new geometry types. Explanation must briefly describe actual changes.";
+    let messages=serde_json::json!([{"role":"system","content":system},{"role":"user","content":serde_json::json!({"saved_design":design,"refinement":instruction}).to_string()}]);
+    let (route,body)=if ollama{("/api/chat",serde_json::json!({"model":model,"messages":messages,"stream":false,"format":"json","options":{"num_predict":1024,"temperature":0.2}}))}else{("/v1/chat/completions",serde_json::json!({"model":model,"messages":messages,"stream":false,"max_tokens":2048,"temperature":0.2}))};
+    let v=api_json(&api_client(180)?,&format!("{base}{route}"),Some(body))?;
+    let content=if ollama{v["message"]["content"].as_str()}else{v["choices"][0]["message"]["content"].as_str()}.ok_or("No final text returned by model.")?;
+    parse_ship_proposal(content)
+}
+#[cfg(test)]
+mod ship_plan_tests{
+    use super::*;
+    #[test] fn rejects_invalid_or_extra_operations(){
+        let good=serde_json::json!({"tuning":{"hull_height":0.2,"hull_width":0.56,"wing_sweep":0.26,"engine_length":0.25,"cockpit_length":0.145,"detail_count":5,"primary_color":"#345d83"},"explanation":"Baseline"});
+        assert!(parse_ship_proposal(&good.to_string()).is_ok());
+        let mut bad=good.clone();bad["tuning"]["detail_count"]=serde_json::json!(100);assert!(parse_ship_proposal(&bad.to_string()).is_err());
+        let mut extra=good;extra["command"]=serde_json::json!("execute");assert!(parse_ship_proposal(&extra.to_string()).is_err());
+    }
+}
