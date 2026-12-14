@@ -461,7 +461,7 @@ test("OPT-004 persistent profile approval survives JSON storage and exact invent
 // --- OPT-005C: deterministic correction proposals -------------------------
 const correctionSource=await readFile(new URL("../src/interferenceCorrection.ts",import.meta.url),"utf8");
 const correctionJs=ts.transpileModule(correctionSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
-const {correctionCandidates,solveInterference,placementDeviation,defaultCorrectionLimits}=
+const {correctionCandidates,solveInterference,solveInterferenceAsync,componentIndexFromName,placementDeviation,defaultCorrectionLimits}=
   await import("data:text/javascript;base64,"+Buffer.from(correctionJs).toString("base64"));
 
 const mount=(patch={})=>({anchor:"hull_top",offset:[0,.01,0],rotation_deg:[0,0,0],size_fraction:.08,mirror:true,...patch});
@@ -548,4 +548,32 @@ test("OPT-005C: deviation counts travel, lift, spin and remounting",()=>{
   assert.equal(placementDeviation(base,base),0);
   assert.ok(placementDeviation(base,mount({offset:[.05,.01,0]}))<placementDeviation(base,mount({offset:[.15,.01,0]})));
   assert.ok(placementDeviation(base,mount({anchor:"wing_top"}))>=1);
+});
+
+test("OPT-005B: a finding name maps back to its design component index",()=>{
+  assert.equal(componentIndexFromName("detail_cabling_3_1"),3);
+  assert.equal(componentIndexFromName("detail_propulsion_detail_0_2"),0);
+  assert.equal(componentIndexFromName("detail_hull_detail_11_1"),11);
+  // Replacement slots have generator-owned placement and are not correctable.
+  assert.equal(componentIndexFromName("imported_engine_0"),null);
+  assert.equal(componentIndexFromName("imported_cockpit"),null);
+  assert.equal(componentIndexFromName("cockpit_canopy"),null);
+  assert.equal(componentIndexFromName(""),null);
+});
+test("OPT-005C: the async driver matches the sync ranking",async()=>{
+  const decide=p=>Math.hypot(p.offset[0],p.offset[2])>=.05?cClear:cCrossing;
+  const sync=solveInterference(cFinding,mount(),cCrossing,decide);
+  const async_=await solveInterferenceAsync(cFinding,mount(),cCrossing,async p=>decide(p));
+  assert.deepEqual(async_,sync);
+});
+test("OPT-005C: the async driver treats a rejected assembly as a failed candidate",async()=>{
+  const proposal=await solveInterferenceAsync(cFinding,mount(),cCrossing,
+    async()=>{throw Error("No upward-facing surface on hull at requested X/Z.");});
+  assert.equal(proposal,null);
+});
+test("OPT-005C: the async search honours the candidate ceiling",async()=>{
+  let calls=0;
+  await solveInterferenceAsync(cFinding,mount(),cCrossing,async()=>{calls++;return cCrossing;},
+    {...defaultCorrectionLimits,maxCandidates:5});
+  assert.equal(calls,5);
 });

@@ -49,3 +49,53 @@ invalid and throwing evaluations, partial improvement reporting, the candidate
 bound, determinism and the deviation metric.
 
 No installed-GUI verification has been performed for this milestone.
+
+## OPT-005B — interference inspection workflow
+
+Each diagnostics finding now carries an **Inspect** action, and a confirmed
+finding on an additive attachment also carries **Propose correction**.
+
+Inspect selects the finding and, via `componentIndexFromName`, selects the
+owning attachment in the viewport, so the existing GA-005 selection highlights
+the part under review. Selecting again clears it. The attachment's stored
+placement and its intended host are shown in the proposal panel.
+
+**Not yet implemented:** automatic camera framing of the affected area. Inspect
+highlights the attachment through the existing selection mechanism; the user
+still orbits to it. This is stated rather than claimed because no installed-GUI
+verification has been performed for this milestone.
+
+Propose correction runs the real-geometry solver, bounded to 12 candidates
+because each candidate is a full re-assembly. Unchanged attachments stay pinned
+where the author put them. Only confirmed findings on additive attachments are
+eligible: replacement slots have generator-owned placement, and unresolved
+overlaps need review rather than movement.
+
+## OPT-005D — AI handoff
+
+The proposal panel reports the affected component, its intended host, the
+original and proposed placement, the adjustment and its deviation, before and
+after interference counts, the number of candidates evaluated, and the resource
+budget and optimization profile implications. Because the solver never changes
+size or mirror, both are normally reported as unaffected.
+
+**Apply** writes the placement to the design and regenerates the preview.
+As with GA-005's viewport edits the two writes are not transactional: if
+regeneration fails, the saved placement stands and the previous preview is
+preserved, and the error says so. **Discard** changes nothing.
+
+**Send to AI assistant** copies the confirmed findings, and the deterministic
+proposal when one exists, into the existing refinement request. The local model
+can only return a proposal that still passes the ordinary catalogue, layout,
+surface, collision and budget validation and still needs explicit approval. A
+placement is never accepted because the model asserts it is valid.
+
+## Tests
+
+`node --test tests/spatialAssembly.test.mjs` — 74 tests. Added since OPT-005C:
+finding-name to component-index mapping including refusal of replacement slots,
+async/sync ranking parity, async rejection of a failed assembly, and the async
+candidate ceiling.
+
+Studio build and typecheck are clean. No installed-GUI verification has been
+performed for the inspection workflow, the proposal panel or Apply.

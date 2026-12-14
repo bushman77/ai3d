@@ -36,6 +36,16 @@ export const defaultCorrectionLimits:CorrectionLimits={
   maxCandidates:48,
 };
 
+// Additive attachments are named detail_<slot>_<componentIndex>_<replica>, so a
+// diagnostic finding can be traced back to the design entry that produced it.
+// Replacement slots (imported_engine_*, imported_cockpit, imported_sensor) have
+// generator-owned placement and are deliberately not correctable.
+export function componentIndexFromName(name:string):number|null{
+  const match=/^detail_.+_(\d+)_(\d+)$/.exec(name);
+  if(!match)return null;
+  const index=Number(match[1]);
+  return Number.isInteger(index)&&index>=0?index:null;
+}
 const round=(v:number)=>Math.round(v*1e6)/1e6;
 function wrapDegrees(v:number){const w=((v+180)%360+360)%360-180;return round(w===-180?180:w);}
 
@@ -93,6 +103,66 @@ function improves(before:CorrectionOutcome,after:CorrectionOutcome,requireContac
   if(requireContact&&!after.contact)return false;
   if(after.confirmed>=before.confirmed)return false;
   return after.unresolved<=before.unresolved;
+}
+
+// Shared by the sync and async drivers so both rank candidates identically.
+function pickBest(
+  before:CorrectionOutcome,
+  requireContact:boolean,
+  best:{candidate:CorrectionCandidate;after:CorrectionOutcome}|null,
+  candidate:CorrectionCandidate,
+  after:CorrectionOutcome,
+){
+  if(!improves(before,after,requireContact))return {best,done:false};
+  const better=!best||after.confirmed<best.after.confirmed||
+    after.confirmed===best.after.confirmed&&candidate.deviation<best.candidate.deviation;
+  const next=better?{candidate,after}:best;
+  return {best:next,done:after.confirmed===0&&after.unresolved<=before.unresolved};
+}
+function buildProposal(
+  finding:Pick<CollisionFinding,"component"|"other"|"kind"|"relation">,
+  current:ShipPlacement,
+  before:CorrectionOutcome,
+  best:{candidate:CorrectionCandidate;after:CorrectionOutcome},
+  requireContact:boolean,
+  evaluated:number,
+):CorrectionProposal{
+  const resolved=best.after.confirmed===0;
+  return {
+    component:finding.component,counterpart:finding.other,finding_kind:finding.kind,
+    original:current,proposed:best.candidate.placement,
+    kind:best.candidate.kind,description:best.candidate.description,
+    reason:(resolved?"Clears the confirmed "+finding.kind.replace(/_/g," ")+" with "+finding.other:
+      "Reduces confirmed interference with "+finding.other+" from "+before.confirmed+" to "+best.after.confirmed)+
+      " without introducing new findings"+(requireContact?", and keeps contact with the intended host.":"."),
+    before,after:best.after,deviation:best.candidate.deviation,evaluated,resolved,
+  };
+}
+
+// Async driver for the real-geometry path, where each candidate costs a full
+// bounded re-assembly. Same ordering, same acceptance rule, same early stop.
+export async function solveInterferenceAsync(
+  finding:Pick<CollisionFinding,"component"|"other"|"kind"|"relation">,
+  current:ShipPlacement,
+  before:CorrectionOutcome,
+  evaluate:(placement:ShipPlacement)=>Promise<CorrectionOutcome>,
+  limits:CorrectionLimits=defaultCorrectionLimits,
+):Promise<CorrectionProposal|null>{
+  if(before.confirmed<=0)return null;
+  const requireContact=before.contact;
+  const candidates=correctionCandidates(current,limits).slice(0,Math.max(0,limits.maxCandidates));
+  let best:{candidate:CorrectionCandidate;after:CorrectionOutcome}|null=null;
+  let evaluated=0;
+  for(const candidate of candidates){
+    evaluated++;
+    let after:CorrectionOutcome;
+    try{after=await evaluate(candidate.placement);}
+    catch(e){after={valid:false,confirmed:before.confirmed,unresolved:before.unresolved,contact:false,detail:String(e)};}
+    const step=pickBest(before,requireContact,best,candidate,after);
+    best=step.best;
+    if(step.done)break;
+  }
+  return best?buildProposal(finding,current,before,best,requireContact,evaluated):null;
 }
 
 export function solveInterference(

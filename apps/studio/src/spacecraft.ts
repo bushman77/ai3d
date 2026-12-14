@@ -1,12 +1,15 @@
 import {invoke} from "@tauri-apps/api/core";
 import type {CollisionReport,CollisionFinding} from "./spatialCollision";
+import {componentIndexFromName,type CorrectionProposal} from "./interferenceCorrection";
 import {defaultBudget,type GeometryBudget,type BudgetReport,type OptimizationProfile} from "./assemblyBudget";
-import {captureShipReview,preflightShipProposal,type ProposalPreflight,exportShip,mountShip,defaultTuning,uniqueComponents,type Tuning,type ShipComponent,type ShipPlacement} from "./spacecraftGenerator";
+import {captureShipReview,preflightShipProposal,type ProposalPreflight,exportShip,mountShip,defaultTuning,uniqueComponents,type Tuning,type ShipComponent,type ShipPlacement,proposeCorrection} from "./spacecraftGenerator";
 type Design={schema:string;id:string;project_id:string;name:string;runtime_id:string;role:string;crew:number;length_m:number;width_m:number;engines:number;prompt:string;tuning:Tuning;components:ShipComponent[];budget:GeometryBudget;runtime_budget:GeometryBudget|null;optimization_profile:OptimizationProfile|null};
 const esc=(v:unknown)=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[c]);
 let scope="",rows:Design[]=[],draft:Design|null=null,editing=false,pending=false,loaded=false,error="",notice="",tab="designs",epoch=0;
 let preview:Design|null=null,previewBytes:Uint8Array|null=null,collisionReport:CollisionReport|null=null,performanceReport:BudgetReport|null=null;
 let previewDirty=false,selectedAttachment:number|null=null;
+// OPT-005B: the diagnostics finding under review, and its correction proposal.
+let selectedFinding:number|null=null,correction:CorrectionProposal|null=null,correcting=false;
 type VisionReview={model:string;provider:string;review:string};
 let visualReview:VisionReview|null=null;
 type Proposal={tuning:Tuning;explanation:string;components:ShipComponent[];candidates:string[];preflight?:ProposalPreflight;preflightError?:string};
@@ -182,13 +185,44 @@ function findingSeverity(f:CollisionFinding):Severity{
   if(f.kind==="unresolved"||f.kind==="unchecked")return "warn";
   return "ok";
 }
+function placementSummary(p:CorrectionProposal["original"]){
+  return esc(p.anchor.replace("_"," "))+' \u00b7 offset X '+p.offset[0]+', clearance '+p.offset[1]+', Z '+p.offset[2]+
+    ' \u00b7 rotation '+p.rotation_deg.join("/")+'\u00b0 \u00b7 size '+p.size_fraction+(p.mirror?" \u00b7 mirrored":"");
+}
+// OPT-005D: every proposal states what moves, why, and what it costs, before
+// anything is applied. Deterministic geometry is authoritative here; the local
+// model may only suggest a request, never authorise a placement.
+function correctionPanel(finding:CollisionFinding){
+  if(correcting)return '<p class="notice">Searching for a correction\u2026 each candidate is a bounded re-assembly.</p>';
+  if(!correction)return "";
+  const c=correction;
+  const movedBudget=c.proposed.size_fraction===c.original.size_fraction;
+  return '<div class="panel"><h4>Proposed correction \u00b7 '+esc(c.component)+'</h4>'+
+    '<p class="'+noticeClass(c.resolved?"ok":"warn")+'">'+esc(c.reason)+'</p>'+
+    '<p><strong>Adjustment</strong> \u00b7 '+esc(c.description)+' ('+esc(c.kind)+', deviation '+c.deviation+')</p>'+
+    '<p><strong>Intended host</strong> \u00b7 '+esc(finding.relation==="attachment_host"?finding.other:c.original.anchor.replace("_"," "))+'</p>'+
+    '<p><strong>Original placement</strong><br><small>'+placementSummary(c.original)+'</small></p>'+
+    '<p><strong>Proposed placement</strong><br><small>'+placementSummary(c.proposed)+'</small></p>'+
+    '<p><strong>Interference</strong> \u00b7 confirmed '+c.before.confirmed+' \u2192 '+c.after.confirmed+
+      ' \u00b7 unresolved '+c.before.unresolved+' \u2192 '+c.after.unresolved+' \u00b7 '+c.evaluated+' candidate(s) evaluated</p>'+
+    '<p class="'+noticeClass(movedBudget?"ok":"warn")+'"><strong>Resource budget</strong> \u00b7 '+
+      (movedBudget?"Size and mirror are unchanged, so triangle, material and texture counts are unaffected.":"Size changed; budgets must be re-measured.")+'</p>'+
+    '<p class="'+noticeClass(movedBudget?"ok":"warn")+'"><strong>Optimization profile</strong> \u00b7 '+
+      (movedBudget?"The texture inventory is unchanged, so a saved approval stays valid.":"The texture inventory may change; approval will need review.")+'</p>'+
+    (c.resolved?"":'<p class="notice warn">This does not clear every confirmed finding. Review the remaining ones before applying.</p>')+
+    '<p class="muted">Applying saves the design and regenerates the preview. The two writes are not transactional: if regeneration fails, the saved placement stands and the previous preview is preserved.</p>'+
+    '<div class="actions">'+button("correction-apply","Apply correction")+button("correction-discard","Discard")+button("correction-to-ai","Send to AI assistant")+'</div></div>';
+}
 function collisionPanel(){
   const r=collisionReport;if(!r)return "";
   const level:Severity=r.confirmed?"error":r.unresolved?"warn":"ok";
-  const rows=r.findings.map(f=>'<div class="hub-row"><div><strong>'+esc(KIND_LABEL[f.kind]??f.kind.replace(/_/g," "))+' · '+esc(f.component)+' / '+esc(f.other)+'</strong>'+
+  const rows=r.findings.map((f,index)=>'<div class="hub-row"><div><strong>'+esc(KIND_LABEL[f.kind]??f.kind.replace(/_/g," "))+' · '+esc(f.component)+' / '+esc(f.other)+'</strong>'+
     '<small>'+esc(RELATION_LABEL[f.relation]??f.relation)+' · '+esc(f.source)+'</small>'+
     '<p class="'+noticeClass(findingSeverity(f))+'">'+esc(f.detail)+'</p>'+
     '<small>Bounding overlap (m): '+f.overlap_m.map(v=>v.toFixed(4)).join(" × ")+' · '+(f.overlap_fraction*100).toFixed(2)+'% of the smaller part</small>'+
+    '<div class="actions">'+button("inspect-finding-"+index,selectedFinding===index?"Selected":"Inspect")+
+      (f.confirmed&&componentIndexFromName(f.component)!==null?button("correct-finding-"+index,"Propose correction"):"")+'</div>'+
+    (selectedFinding===index?correctionPanel(f):"")+
     '</div></div>').join("");
   return '<section class="panel"><h3>Assembly interference diagnostics</h3>'+
     '<p class="'+noticeClass(level)+'">'+r.checked_pairs+' pairs checked · '+r.confirmed+' confirmed · '+r.benign+' expected or benign · '+r.unresolved+' unresolved</p>'+
@@ -259,7 +293,7 @@ export async function spacecraftClick(target:HTMLElement,repository:string,proje
   if(action==="deduplicate-components"&&draft){draft={...draft,components:uniqueComponents(draft.components)};proposal=null;error="";notice="Removed identical attachments from draft. Save design to persist.";render();return;}
   if(action?.startsWith("remove-component-")&&draft){const index=Number(action.slice("remove-component-".length));if(Number.isInteger(index)&&index>=0&&index<draft.components.length){draft={...draft,components:draft.components.filter((_,n)=>n!==index)};proposal=null;error="";notice="Component removed from draft. Save design to persist.";render();}return;}
   if(action==="ai-discard"){proposal=null;notice="Proposal discarded.";render();return;}
-  if(action==="close-preview"){if(previewDirty&&!window.confirm("Discard unsaved viewport edits?"))return;previewDirty=false;selectedAttachment=null;visualReview=null;preview=null;previewBytes=null;collisionReport=null;performanceReport=null;draft=null;render();return;}
+  if(action==="close-preview"){if(previewDirty&&!window.confirm("Discard unsaved viewport edits?"))return;previewDirty=false;selectedAttachment=null;selectedFinding=null;correction=null;visualReview=null;preview=null;previewBytes=null;collisionReport=null;performanceReport=null;draft=null;render();return;}
   if(action==="clear-texture-profile"&&draft){
     draft={...draft,optimization_profile:null};proposal=null;notice="Profile cleared from draft. Save design to persist.";render();return;
   }
@@ -310,7 +344,68 @@ export async function spacecraftClick(target:HTMLElement,repository:string,proje
     }catch(e){if(ticket===epoch){error=String(e);notice=designSaved?"Design saved, GLB storage failed. Retry Save viewport edits.":"Viewport edits not saved.";}}
     finally{if(ticket===epoch){pending=false;render();}}return;
   }
-  if(action==="generate"&&draft&&editing){const saved=rows.find(d=>d.id===draft?.id);if(!saved||JSON.stringify(saved)!==JSON.stringify(draft)){error="Save design changes before generating.";render();return;}const ticket=++epoch;pending=true;error="";notice="";render();try{let placed=0,diagnostics:CollisionReport|null=null,budgetResult:BudgetReport|null=null;const bytes=await exportShip(saved,repository,(count,report,budget)=>{placed=count;diagnostics=report;budgetResult=budget;});const path=await invoke<string>("spacecraft_store_preview",{repository,projectId:project,designId:saved.id,bytes:Array.from(bytes)});if(ticket===epoch){preview={...saved};visualReview=null;previewDirty=false;selectedAttachment=null;previewBytes=bytes;collisionReport=diagnostics;performanceReport=budgetResult;notice="Generated GLB: "+path+" · "+(bytes.byteLength/1048576).toFixed(2)+" MiB · "+placed+" surface-aligned attachments · "+((budgetResult as BudgetReport|null)?.texture_plan_applied?"approved texture profile applied":"standard preview texture cap")+(uniqueComponents(saved.components).length<saved.components.length?" · identical attachments skipped":"");}}catch(e){if(ticket===epoch)error=String(e);}finally{if(ticket===epoch){pending=false;render();}}return;}
+  if(action==="generate"&&draft&&editing){const saved=rows.find(d=>d.id===draft?.id);if(!saved||JSON.stringify(saved)!==JSON.stringify(draft)){error="Save design changes before generating.";render();return;}const ticket=++epoch;pending=true;error="";notice="";render();try{let placed=0,diagnostics:CollisionReport|null=null,budgetResult:BudgetReport|null=null;const bytes=await exportShip(saved,repository,(count,report,budget)=>{placed=count;diagnostics=report;budgetResult=budget;});const path=await invoke<string>("spacecraft_store_preview",{repository,projectId:project,designId:saved.id,bytes:Array.from(bytes)});if(ticket===epoch){preview={...saved};visualReview=null;previewDirty=false;selectedAttachment=null;selectedFinding=null;correction=null;previewBytes=bytes;collisionReport=diagnostics;performanceReport=budgetResult;notice="Generated GLB: "+path+" · "+(bytes.byteLength/1048576).toFixed(2)+" MiB · "+placed+" surface-aligned attachments · "+((budgetResult as BudgetReport|null)?.texture_plan_applied?"approved texture profile applied":"standard preview texture cap")+(uniqueComponents(saved.components).length<saved.components.length?" · identical attachments skipped":"");}}catch(e){if(ticket===epoch)error=String(e);}finally{if(ticket===epoch){pending=false;render();}}return;}
+  // OPT-005B: selecting a finding also selects its attachment in the viewport,
+  // so the existing GA-005 selection highlights the part under review.
+  if(action&&action.startsWith("inspect-finding-")&&collisionReport){
+    const index=Number(action.slice("inspect-finding-".length));
+    const finding=collisionReport.findings[index];
+    if(!finding)return;
+    selectedFinding=selectedFinding===index?null:index;
+    correction=null;
+    selectedAttachment=selectedFinding===null?null:componentIndexFromName(finding.component);
+    error="";notice=selectedFinding===null?"":"Reviewing "+finding.component+" / "+finding.other+".";
+    render();return;
+  }
+  if(action&&action.startsWith("correct-finding-")&&preview&&collisionReport){
+    const index=Number(action.slice("correct-finding-".length));
+    const finding=collisionReport.findings[index];
+    if(!finding)return;
+    if(previewDirty){error="Save viewport edits before requesting a correction.";render();return;}
+    const ticket=++epoch;selectedFinding=index;correction=null;correcting=true;pending=true;error="";notice="";render();
+    try{
+      const found=await proposeCorrection(preview,repository,finding,collisionReport);
+      if(ticket===epoch){
+        correction=found;
+        notice=found?"":"No supported placement cleared this finding within the bounded search. Adjust it manually, or widen the mounting options.";
+      }
+    }catch(e){if(ticket===epoch)error=String(e);}
+    finally{if(ticket===epoch){correcting=false;pending=false;render();}}
+    return;
+  }
+  if(action==="correction-discard"){correction=null;notice="Correction discarded. Nothing was changed.";render();return;}
+  // The local model may only receive the findings and reply with a request; the
+  // deterministic solver and the geometry checks stay authoritative.
+  if(action==="correction-to-ai"&&collisionReport){
+    const confirmed=collisionReport.findings.filter(f=>f.confirmed);
+    refinement="Resolve these confirmed assembly interference findings without changing component size or symmetry:\n"+
+      confirmed.map(f=>"- "+f.component+" vs "+f.other+" ("+f.kind.replace(/_/g," ")+", "+f.relation.replace(/_/g," ")+"): "+f.detail).join("\n")+
+      (correction?"\nA deterministic solver proposes: "+correction.description+" ("+correction.reason+")":"");
+    notice="Findings copied into the AI design assistant. Any proposal it returns is still validated geometrically and needs your approval.";
+    render();return;
+  }
+  if(action==="correction-apply"&&preview&&correction){
+    if(previewDirty){error="Save viewport edits before applying a correction.";render();return;}
+    const index=componentIndexFromName(correction.component);
+    if(index===null||!preview.components[index]){error="The corrected attachment is no longer in this design.";render();return;}
+    const ticket=++epoch;pending=true;error="";notice="";render();
+    const next:Design={...preview,components:preview.components.map((c,i)=>i===index?{...c,placement:correction!.proposed}:c)};
+    try{
+      const saved=await invoke<Design>("spacecraft_save",{repository,projectId:project,design:next,update:true});
+      rows=[...rows.filter(d=>d.id!==saved.id),saved].sort((a,b)=>a.name.localeCompare(b.name));
+      let placed=0,diagnostics:CollisionReport|null=null,budgetResult:BudgetReport|null=null;
+      const bytes=await exportShip(saved,repository,(count,report,budget)=>{placed=count;diagnostics=report;budgetResult=budget;});
+      const path=await invoke<string>("spacecraft_store_preview",{repository,projectId:project,designId:saved.id,bytes:Array.from(bytes)});
+      if(ticket===epoch){
+        preview={...saved};previewBytes=bytes;collisionReport=diagnostics;performanceReport=budgetResult;
+        visualReview=null;previewDirty=false;selectedAttachment=null;selectedFinding=null;correction=null;
+        notice="Correction applied and preview regenerated: "+path+" \u00b7 "+placed+" surface-aligned attachments \u00b7 "+
+          (diagnostics as CollisionReport|null)?.confirmed+" confirmed finding(s) remaining.";
+      }
+    }catch(e){if(ticket===epoch)error="Correction saved to the design but the preview could not be regenerated: "+String(e);}
+    finally{if(ticket===epoch){pending=false;render();}}
+    return;
+  }
   if(action==="back"){draft=null;error="";render();return;}
   if(action==="save"&&draft){const form=root.querySelector<HTMLFormElement>("#spacecraft-form");if(!form?.reportValidity())return;const ticket=++epoch;pending=true;error="";notice="";render();try{const saved=await invoke<Design>("spacecraft_save",{repository,projectId:project,design:draft,update:editing});if(ticket===epoch){rows=[...rows.filter(d=>d.id!==saved.id),saved].sort((a,b)=>a.name.localeCompare(b.name));draft=null;loaded=true;notice="Saved "+saved.name+".";}}catch(e){if(ticket===epoch)error=String(e);}finally{if(ticket===epoch){pending=false;render();}}}
 }

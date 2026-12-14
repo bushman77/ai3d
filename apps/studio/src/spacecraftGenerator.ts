@@ -5,7 +5,8 @@ import {deduplicateAssemblyResources,inspectTextureIdentities,textureInventoryFi
 const identityReports=new WeakMap<THREE.Object3D,TextureIdentityReport>();
 import {inventoryTexturePlan,applyTexturePlan,type TexturePlan} from "./textureOptimizer";
 import {defaultBudget,measureAssemblyCost,evaluateBudget,enforceBudget,type GeometryBudget,type BudgetReport,type OptimizationProfile} from "./assemblyBudget";
-import {inspectInterference,type MountIntent,type CollisionReport} from "./spatialCollision";
+import {inspectInterference,type MountIntent,type CollisionReport,type CollisionFinding} from "./spatialCollision";
+import {solveInterferenceAsync,componentIndexFromName,defaultCorrectionLimits,type CorrectionLimits,type CorrectionOutcome,type CorrectionProposal} from "./interferenceCorrection";
 import {analyzeOrientation,mountingCorrection,type OrientationAnalysis} from "./assetOrientation";
 import {findTopSurface,alignToSurface,nearbyMountOffsets,footprintsConflict,type SurfacePlacementReport} from "./spatialAssembly";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
@@ -199,6 +200,46 @@ export async function preflightShipProposal(d:ShipSpec,repository:string,existin
   const root=await assembleShip({...d,components},repository,packing);
   try{return {components,adjustments:packing.adjustments,budget:root.userData.performanceBudget as BudgetReport,collision:root.userData.collisionDiagnostics as CollisionReport};}
   finally{disposeShip(root);}
+}
+// OPT-005B: additive attachments are named detail_<slot>_<componentIndex>_<replica>,
+// so a diagnostic finding can be traced back to the design entry that produced
+// it. Replacement slots (imported_engine_*, imported_cockpit, imported_sensor)
+// have generator-owned placement and are deliberately not correctable.
+function outcomeFor(collision:CollisionReport,component:string):CorrectionOutcome{
+  const mine=collision.findings.filter(f=>f.component===component||f.other===component);
+  return {
+    valid:true,
+    confirmed:mine.filter(f=>f.confirmed).length,
+    unresolved:mine.filter(f=>f.kind==="unresolved"||f.kind==="unchecked").length,
+    // alignToSurface places onto an actual surface hit and throws when there is
+    // none, so a successful assembly is itself the evidence of host contact.
+    contact:true,
+  };
+}
+// Real-geometry correction. Each candidate is a full bounded re-assembly, so
+// the candidate ceiling is far lower here than the solver's pure-logic default.
+export const GEOMETRY_CORRECTION_LIMITS:CorrectionLimits={...defaultCorrectionLimits,maxCandidates:12};
+export async function proposeCorrection(
+  d:ShipSpec,
+  repository:string,
+  finding:CollisionFinding,
+  collision:CollisionReport,
+  limits:CorrectionLimits=GEOMETRY_CORRECTION_LIMITS,
+):Promise<CorrectionProposal|null>{
+  if(!finding.confirmed)throw Error("Only confirmed interference is eligible for correction. Unresolved overlaps need review, not movement.");
+  const index=componentIndexFromName(finding.component);
+  if(index===null)throw Error("This finding belongs to a generator-owned replacement slot; its placement is not editable.");
+  const components=d.components??[];
+  const target=components[index];
+  if(!target?.placement)throw Error("No stored placement for "+finding.component+"; nothing to adjust.");
+  const before=outcomeFor(collision,finding.component);
+  const evaluate=async(placement:ShipPlacement)=>{
+    const candidate=components.map((c,i)=>i===index?{...c,placement}:c);
+    // "all=false" keeps every unchanged attachment pinned where the author put it.
+    const pre=await preflightShipProposal({...d,components:candidate},repository,components,false);
+    return outcomeFor(pre.collision,finding.component);
+  };
+  return solveInterferenceAsync(finding,target.placement,before,evaluate,limits);
 }
 export function disposeShip(root:THREE.Object3D){const materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>(),geometries=new Set<THREE.BufferGeometry>();root.traverse(o=>{if(o instanceof THREE.Mesh){geometries.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material]){materials.add(m);for(const v of Object.values(m))if(v instanceof THREE.Texture)textures.add(v);}}});textures.forEach(t=>{t.dispose();const image=t.source.data;if(typeof ImageBitmap!=="undefined"&&image instanceof ImageBitmap)image.close();});geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());}
 export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:number,diagnostics:CollisionReport,budget:BudgetReport)=>void,approvedTexturePlan?:TexturePlan,approvedSignature?:string){
