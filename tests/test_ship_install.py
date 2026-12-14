@@ -91,3 +91,92 @@ class ShipInstallTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ManifestEnforcementTests(ShipInstallTests):
+    """OPT-006C: the install is bound to the artifact Studio validated."""
+
+    def write_manifest(self, **patch):
+        from ai3d.runtime_install import digest
+        manifest = {
+            "schema": "ai3d.spacecraft_runtime_manifest.v1",
+            "project_id": "spacenova", "design_id": "scout", "runtime_id": "spacenova",
+            "revision": 3, "glb_sha256": digest(self.preview),
+            "glb_bytes": self.preview.stat().st_size,
+            "runtime_budget": {"triangles": 30000, "materials": 24, "textures": 16,
+                               "texture_mib": 128, "mode": "strict"},
+            "validation": {"glb_reimport": "passed", "runtime_budget": "satisfied",
+                           "spatial": {"checked_pairs": 259, "confirmed": 0,
+                                       "unresolved": 9, "benign": 3}},
+        }
+        manifest.update(patch)
+        (self.root / "scout.manifest.json").write_text(json.dumps(manifest))
+        return manifest
+
+    def test_absent_manifest_warns_but_still_installs(self):
+        messages = []
+        install_ship(self.design, self.checkout, say=messages.append)
+        self.assertTrue(any("without confirmed validation" in m for m in messages))
+
+    def test_matching_manifest_installs_and_records_revision(self):
+        self.write_manifest()
+        install_ship(self.design, self.checkout, say=lambda *_: None)
+        from ai3d.runtime_install import read_receipt
+        entry = read_receipt(self.game / "ship")["assets"]["spacenova.glb"]
+        self.assertEqual(entry["manifest_revision"], 3)
+        self.assertTrue(entry["validated"])
+        self.assertEqual(entry["design_id"], "scout")
+
+    def test_checksum_mismatch_is_refused(self):
+        self.write_manifest(glb_sha256="0" * 64)
+        with self.assertRaisesRegex(RuntimeError, "does not match its manifest"):
+            install_ship(self.design, self.checkout, say=lambda *_: None)
+        self.assertFalse((self.game / "ship/spacenova.glb").exists())
+
+    def test_confirmed_interference_is_refused(self):
+        self.write_manifest(validation={"glb_reimport": "passed", "runtime_budget": "satisfied",
+                                        "spatial": {"checked_pairs": 1, "confirmed": 2,
+                                                    "unresolved": 0, "benign": 0}})
+        with self.assertRaisesRegex(RuntimeError, "2 confirmed interference"):
+            install_ship(self.design, self.checkout, say=lambda *_: None)
+
+    def test_unsatisfied_strict_runtime_budget_is_refused(self):
+        self.write_manifest(validation={"glb_reimport": "passed", "runtime_budget": "warnings",
+                                        "spatial": {"checked_pairs": 1, "confirmed": 0,
+                                                    "unresolved": 0, "benign": 0}})
+        with self.assertRaisesRegex(RuntimeError, "Strict runtime budget"):
+            install_ship(self.design, self.checkout, say=lambda *_: None)
+
+    def test_unknown_manifest_schema_is_refused(self):
+        self.write_manifest(schema="ai3d.something_else.v9")
+        with self.assertRaisesRegex(RuntimeError, "Unrecognised runtime manifest"):
+            install_ship(self.design, self.checkout, say=lambda *_: None)
+
+    def test_unreadable_manifest_is_refused(self):
+        (self.root / "scout.manifest.json").write_text("{ not json")
+        with self.assertRaisesRegex(RuntimeError, "not readable JSON"):
+            install_ship(self.design, self.checkout, say=lambda *_: None)
+
+    def test_identical_reinstall_skips_the_copy(self):
+        self.write_manifest()
+        install_ship(self.design, self.checkout, say=lambda *_: None)
+        messages = []
+        install_ship(self.design, self.checkout, say=messages.append)
+        self.assertTrue(any("already byte-identical" in m for m in messages))
+
+    def test_receipt_preserves_other_assets(self):
+        from ai3d.runtime_install import read_receipt, write_receipt
+        write_receipt(self.game / "ship", "dart.glb", {"sha256": "abc", "validated": False})
+        self.write_manifest()
+        install_ship(self.design, self.checkout, say=lambda *_: None)
+        assets = read_receipt(self.game / "ship")["assets"]
+        self.assertEqual(assets["dart.glb"]["sha256"], "abc")
+        self.assertIn("spacenova.glb", assets)
+
+    def test_corrupt_receipt_is_replaced_not_fatal(self):
+        (self.game / "ship").mkdir(parents=True, exist_ok=True)
+        (self.game / "ship/.ai3d-install.json").write_text("garbage")
+        self.write_manifest()
+        install_ship(self.design, self.checkout, say=lambda *_: None)
+        from ai3d.runtime_install import read_receipt
+        self.assertIn("spacenova.glb", read_receipt(self.game / "ship")["assets"])

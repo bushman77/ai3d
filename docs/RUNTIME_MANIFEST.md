@@ -57,3 +57,34 @@ behaviour, unconfigured runtime budgets, and each currency and publishability
 rule above.
 
 No installed-GUI verification has been performed.
+
+## OPT-006C — install-side enforcement
+
+`ai3d install-ship` now binds the install to the validated artifact.
+
+When a manifest sits beside the preview it is enforced: an unreadable file or an
+unrecognised schema is refused, the preview's SHA-256 must match the recorded
+`glb_sha256`, any confirmed interference in the validated artifact blocks the
+install, and a strict runtime budget recorded as unsatisfied blocks it too. An
+unconfigured runtime budget installs with a note that sizes are informational.
+
+Because Studio does not yet write the manifest, its absence warns rather than
+blocks. That keeps the existing install path working while the guarantee is
+incomplete, and the warning says plainly that validation and staleness were not
+confirmed.
+
+A byte-identical asset is not copied again. Every install records the asset's
+identity in `.ai3d-install.json` beside the GLB — runtime ID, design and project
+IDs, SHA-256, byte length, the manifest revision and whether validation was
+confirmed — written atomically so other entries survive. A corrupt receipt is
+replaced rather than being fatal.
+
+**Outstanding:** the game does not yet read the receipt to verify what it holds
+before loading. The existing procedural fallback already covers a failed or
+missing asset, so nothing breaks without it, but checksum verification on the
+consuming side is not implemented.
+
+Install tests: `python3 -m unittest tests.test_ship_install` — 22 tests covering
+manifest absence, match, checksum mismatch, confirmed interference, unsatisfied
+strict budget, unknown schema, unreadable manifest, identical-reinstall skip,
+and receipt preservation and recovery.
