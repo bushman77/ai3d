@@ -1,5 +1,12 @@
 name: Studio lifecycle checks
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/studio/**'
+      - 'ai3d/studio_*.py'
+      - 'tests/test_studio*.py'
+      - '.github/workflows/studio-lifecycle.yml'
   pull_request:
     paths:
       - 'apps/studio/**'
@@ -35,6 +42,11 @@ jobs:
       - name: Build Studio frontend
         working-directory: apps/studio
         run: npm install --no-audit --no-fund && npm run build
+      - name: Spatial assembly and optimization regression
+        working-directory: apps/studio
+        run: npm run test:spatial
+      - name: Spacecraft design persistence and preview validation
+        run: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml spacecraft::
       - name: Planetary geographic math regression
         run: node --experimental-strip-types --test apps/studio/tests/planetaryMath.test.mjs apps/studio/tests/planetaryContent.test.mjs apps/studio/tests/regionalTerrain.test.mjs apps/studio/tests/planetaryMenus.test.mjs apps/studio/tests/planetaryExport.test.mjs apps/studio/tests/planetaryEqg.test.mjs
       - name: Native world lifecycle regression

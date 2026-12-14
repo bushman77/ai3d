@@ -148,6 +148,11 @@ export async function textureInventoryFingerprint(root:THREE.Object3D,plan:unkno
   const key=await imageFingerprint(encoded.buffer,"application/json");
   return key?.split(":")[1];
 }
+// Single approval decision used by export and exercised without a WebView.
+export function textureProfileStatus(profile:{version:number;inventory_sha256:string}|null|undefined,signature:string|undefined):"none"|"matched"|"stale"{
+  if(!profile)return "none";
+  return profile.version===1&&!!signature&&profile.inventory_sha256===signature?"matched":"stale";
+}
 export function deduplicateAssemblyResources(root:THREE.Object3D){
   const meshes:THREE.Mesh[]=[];
   const materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>();

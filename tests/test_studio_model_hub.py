@@ -354,9 +354,12 @@ class ModelHubTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             helper = Path(hub.__file__).read_text(encoding="utf-8")
-            result = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", helper],
-                cwd=root, input=json.dumps({"action": "inventory"}), text=True,
-                capture_output=True, check=True, timeout=15)
+            # Match Studio's short bootstrap and stdin transport. The full
+            # helper exceeds Windows CreateProcess' command-line limit.
+            bootstrap = 'import io,json,sys; payload=json.load(sys.stdin); sys.stdin=io.StringIO(json.dumps(payload["request"])); exec(compile(payload["source"], "<embedded model hub>", "exec"), {"__name__":"__main__"})'
+            result = subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", bootstrap],
+                cwd=root, input=json.dumps(dict(source=helper, request=dict(action="inventory"))),
+                text=True, capture_output=True, check=True, timeout=15)
             data = json.loads(result.stdout)
             self.assertEqual(data["catalogue"], [])
             self.assertIn("Pipeline catalogue unavailable", data["catalogue_warning"])

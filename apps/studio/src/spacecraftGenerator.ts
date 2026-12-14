@@ -1,7 +1,7 @@
 // Original procedural geometry, independent of third-party kits.
 import * as THREE from "three";
 import {loadKitModel} from "./assetBrowser";
-import {deduplicateAssemblyResources,inspectTextureIdentities,textureInventoryFingerprint,type TextureIdentityReport} from "./assemblyResources";
+import {deduplicateAssemblyResources,inspectTextureIdentities,textureInventoryFingerprint,textureProfileStatus,type TextureIdentityReport} from "./assemblyResources";
 const identityReports=new WeakMap<THREE.Object3D,TextureIdentityReport>();
 import {inventoryTexturePlan,applyTexturePlan,type TexturePlan} from "./textureOptimizer";
 import {defaultBudget,measureAssemblyCost,evaluateBudget,enforceBudget,type GeometryBudget,type BudgetReport,type OptimizationProfile} from "./assemblyBudget";
@@ -209,7 +209,8 @@ export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:n
     const signature=await textureInventoryFingerprint(root,texturePlan);
     if(approvedTexturePlan&&approvedSignature&&approvedSignature!==signature)throw Error("Texture content or rendering state changed since review. Regenerate and review a fresh plan.");
     const profile=d.optimization_profile;
-    const matched=!!profile&&profile.version===1&&!!signature&&profile.inventory_sha256===signature;
+    const profileStatus=textureProfileStatus(profile,signature);
+    const matched=profileStatus==="matched";
     const effectivePlan=approvedTexturePlan??(matched?texturePlan:undefined);
     if(effectivePlan)applyTexturePlan(root,effectivePlan);
     const optimizedCost=effectivePlan?measureAssemblyCost(root):undefined;
@@ -229,7 +230,7 @@ export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:n
         if(runtimeReport){
           try{enforceBudget(runtimeReport);}catch(e){throw Error("Runtime budget: "+String(e)+(profile&&!matched&&!approvedTexturePlan?" Saved optimization profile needs review; use runtime warn mode to inspect a new plan.":""));}
         }
-        const report:BudgetReport={...root.userData.performanceBudget,exported_cost:exportedCost,texture_plan:texturePlan,texture_plan_applied:!!effectivePlan,optimized_source_cost:optimizedCost,texture_identity:identityReports.get(root),runtime_report:runtimeReport,texture_inventory_sha256:signature,profile_status:profile?(matched?"matched":"stale"):"none"};
+        const report:BudgetReport={...root.userData.performanceBudget,exported_cost:exportedCost,texture_plan:texturePlan,texture_plan_applied:!!effectivePlan,optimized_source_cost:optimizedCost,texture_identity:identityReports.get(root),runtime_report:runtimeReport,texture_inventory_sha256:signature,profile_status:profileStatus};
         onPlaced?.((root.userData.surfaceAttachments as SurfacePlacementReport[]).length,root.userData.collisionDiagnostics as CollisionReport,report);
         return new Uint8Array(data);
       }

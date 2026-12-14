@@ -160,7 +160,7 @@ test("horizontal footprint rejects stacked and contained details",()=>{
 
 const resourceSource=await readFile(new URL("../src/assemblyResources.ts",import.meta.url),"utf8");
 const resourceJs=ts.transpileModule(resourceSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/from ["']three["']/g,"from "+JSON.stringify(import.meta.resolve("three")));
-const {deduplicateAssemblyResources,identifyTextureSource,imageFingerprint,inspectTextureIdentities,textureInventoryFingerprint}=await import("data:text/javascript;base64,"+Buffer.from(resourceJs).toString("base64"));
+const {deduplicateAssemblyResources,identifyTextureSource,imageFingerprint,inspectTextureIdentities,textureInventoryFingerprint,textureProfileStatus}=await import("data:text/javascript;base64,"+Buffer.from(resourceJs).toString("base64"));
 const tex=()=>new THREE.Texture({width:256,height:256});
 const pbr=t=>new THREE.MeshStandardMaterial({map:t,roughness:.6});
 const pair=(a,b)=>new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(),a),new THREE.Mesh(new THREE.BoxGeometry(),b));
@@ -381,4 +381,17 @@ test("OPT-004 source and exported resource limits can be evaluated independently
   assert.equal(authoring.violations.length,1);assert.equal(exported.violations.length,0);
   assert.doesNotThrow(()=>enforceBudget(exported));
   assert.throws(()=>enforceBudget(evaluateBudget(source,{...defaultBudget,mode:"strict"})),/strict performance budget/);
+});
+
+test("OPT-004 persistent profile approval survives JSON storage and exact inventory reload",async()=>{
+  const make=()=>{const t=tex();t.userData={mimeType:"image/png"};identifyTextureSource(t,"image/png:stable");return pair(pbr(t),pbr(t));};
+  const plan={targetMiB:128,entries:[{targetWidth:256,targetHeight:256}]};
+  const signature=await textureInventoryFingerprint(make(),plan);
+  const saved=JSON.parse(JSON.stringify({version:1,inventory_sha256:signature}));
+  const edited=make();edited.children[0].position.set(2,3,4);
+  assert.equal(textureProfileStatus(saved,await textureInventoryFingerprint(edited,plan)),"matched");
+  assert.equal(textureProfileStatus(saved,await textureInventoryFingerprint(edited,{...plan,targetMiB:64})),"stale");
+  assert.equal(textureProfileStatus({...saved,version:2},signature),"stale");
+  assert.equal(textureProfileStatus(saved,undefined),"stale");
+  assert.equal(textureProfileStatus(null,signature),"none");
 });
