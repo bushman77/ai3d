@@ -302,3 +302,51 @@ test("OPT-003A names the exact unsupported enumerable property",()=>{
   const r=inspectTextureIdentities(pair(pbr(a),pbr(b)));
   assert.ok(r.pairs[0].blocked.includes("customState"));assert.equal(r.mergeablePairs,0);
 });
+
+test("OPT-003B merges identical imported images with matching glTF MIME metadata",()=>{
+  const a=tex(),b=tex();
+  a.userData={mimeType:"image/png"};b.userData={mimeType:"image/png"};
+  identifyTextureSource(a,"image/png:same");identifyTextureSource(b,"image/png:same");
+  const root=pair(pbr(a),pbr(b));
+  assert.equal(inspectTextureIdentities(root).mergeablePairs,1);
+  assert.deepEqual(deduplicateAssemblyResources(root),{materials_removed:1,textures_removed:1});
+  assert.deepEqual(root.children[0].material.map.userData,{mimeType:"image/png"});
+});
+test("OPT-003B preserves mismatched MIME metadata and unknown extras",()=>{
+  for(const metadata of [{mimeType:"image/jpeg"},{mimeType:"image/png",role:"custom"},{mimeType:"image/png",extras:{value:1}},{mimeType:"application/octet-stream"},{}]){
+    const a=tex(),b=tex();
+    a.userData={mimeType:"image/png"};b.userData=metadata;
+    identifyTextureSource(a,"same");identifyTextureSource(b,"same");
+    const root=pair(pbr(a),pbr(b));
+    assert.equal(inspectTextureIdentities(root).mergeablePairs,0);
+    assert.equal(deduplicateAssemblyResources(root).textures_removed,0);
+  }
+});
+test("OPT-003B does not relax image identity or sampler checks",()=>{
+  for(const sameImage of [true,false]){
+    const a=tex(),b=tex();a.userData=b.userData={mimeType:"image/png"};
+    a.name=b.name="trim";
+    identifyTextureSource(a,"image/png:a");identifyTextureSource(b,sameImage?"image/png:a":"image/png:b");
+    if(sameImage)b.offset.x=.25;
+    const root=pair(pbr(a),pbr(b));
+    assert.equal(inspectTextureIdentities(root).mergeablePairs,0);
+    assert.equal(deduplicateAssemblyResources(root).textures_removed,0);
+  }
+});
+test("OPT-003B consolidates three compatible source objects to one, not by pair count",()=>{
+  const root=new THREE.Group();
+  for(let i=0;i<3;i++){
+    const a=tex();a.userData={mimeType:"image/png"};identifyTextureSource(a,"same");
+    root.add(new THREE.Mesh(new THREE.BoxGeometry(),pbr(a)));
+  }
+  assert.equal(inspectTextureIdentities(root).mergeablePairs,3);
+  assert.equal(deduplicateAssemblyResources(root).textures_removed,2);
+  assert.equal(measureAssemblyCost(root).textures,1);
+});
+test("OPT-003B keeps material metadata and reports unknown texture metadata keys",()=>{
+  const a=pbr(null),b=pbr(null);a.userData=b.userData={mimeType:"image/png"};
+  assert.equal(deduplicateAssemblyResources(pair(a,b)).materials_removed,0);
+  const x=tex(),y=x.clone();y.userData={mimeType:"image/png",custom:"keep"};
+  const r=inspectTextureIdentities(pair(pbr(x),pbr(y)));
+  assert.ok(r.pairs[0].blocked.includes("userData.custom"));assert.equal(r.mergeablePairs,0);
+});

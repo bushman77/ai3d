@@ -38,7 +38,23 @@ function comparable(value:unknown):unknown{
 function inspectState(resource:THREE.Material|THREE.Texture,ignored:Set<string>){
   const fields=new Map<string,string>(),blocked:string[]=[];
   if(Object.getOwnPropertySymbols(resource).length)blocked.push("symbol properties");
-  if(Reflect.ownKeys(resource.userData).length)blocked.push("userData");
+  // GLTFLoader r180 adds userData.mimeType to every loaded image.
+  // This is meaningful export metadata: compare its value, never discard it.
+  // All other texture extras and all nonempty material metadata remain blocked.
+  const metadata=resource.userData;
+  const keys=Reflect.ownKeys(metadata);
+  if(keys.length){
+    const mime=Object.getOwnPropertyDescriptor(metadata,"mimeType");
+    const standardMime=resource instanceof THREE.Texture&&
+      Object.getPrototypeOf(metadata)===Object.prototype&&
+      keys.length===1&&keys[0]==="mimeType"&&mime?.enumerable===true&&
+      typeof mime.value==="string"&&
+      ["image/png","image/jpeg","image/webp","image/avif"].includes(mime.value);
+    if(!standardMime){
+      blocked.push("userData");
+      for(const key of keys)blocked.push("userData."+String(key));
+    }
+  }
   const record=resource as unknown as Record<string,unknown>;
   for(const key of Object.keys(resource).filter(k=>!ignored.has(k)).sort()){
     try{fields.set(key,JSON.stringify(comparable(record[key])));}catch{blocked.push(key);}
