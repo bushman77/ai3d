@@ -1,5 +1,5 @@
 import {invoke} from "@tauri-apps/api/core";
-import type {CollisionReport} from "./spatialCollision";
+import type {CollisionReport,CollisionFinding} from "./spatialCollision";
 import {defaultBudget,type GeometryBudget,type BudgetReport,type OptimizationProfile} from "./assemblyBudget";
 import {captureShipReview,preflightShipProposal,type ProposalPreflight,exportShip,mountShip,defaultTuning,uniqueComponents,type Tuning,type ShipComponent,type ShipPlacement} from "./spacecraftGenerator";
 type Design={schema:string;id:string;project_id:string;name:string;runtime_id:string;role:string;crew:number;length_m:number;width_m:number;engines:number;prompt:string;tuning:Tuning;components:ShipComponent[];budget:GeometryBudget;runtime_budget:GeometryBudget|null;optimization_profile:OptimizationProfile|null};
@@ -61,7 +61,7 @@ function proposalPanel(p:Proposal,d:Design){
     (tuning.length?tuning.map(k=>'<div class="hub-row"><strong>'+esc(labels[k])+'</strong><span>'+esc(d.tuning[k])+' → '+esc(p.tuning[k])+'</span></div>').join(""):'<p class="muted">No tuning changes.</p>')+
     '<h4>Component changes</h4><p>'+p.components.length+' resulting entries · '+added.length+' added or modified · '+removed.length+' removed or modified</p>'+
     added.map(c=>'<p>+ '+describe(c)+'</p>').join("")+removed.map(c=>'<p>− '+describe(c)+'</p>').join("")+
-    (p.preflightError?'<p class="notice error">Preflight failed: '+esc(p.preflightError)+'</p>':pre?'<h4>Spatial and budget preflight</h4><p>'+pre.adjustments.length+' mounting offsets adjusted · '+pre.collision.crossings+' crossings · '+pre.collision.unresolved+' unresolved overlaps</p>'+
+    (p.preflightError?'<p class="notice error">Preflight failed: '+esc(p.preflightError)+'</p>':pre?'<h4>Spatial and budget preflight</h4><p>'+pre.adjustments.length+' mounting offsets adjusted · '+pre.collision.confirmed+' confirmed · '+pre.collision.unresolved+' unresolved</p>'+
       pre.adjustments.map(v=>'<p>'+esc(v)+'</p>').join("")+
       '<p>'+pre.budget.cost.triangles.toLocaleString()+' triangles · '+pre.budget.cost.materials+' materials · '+pre.budget.cost.textures+' textures · '+pre.budget.cost.texture_mib.toFixed(2)+' MiB estimated source texture memory</p>'+
       resourceSavings(pre.budget)+pre.budget.violations.map(v=>'<p class="notice error">'+esc(v)+'</p>').join("")+pre.budget.unknown.map(v=>'<p class="notice">'+esc(v)+'</p>').join("")+
@@ -159,10 +159,44 @@ function performancePanel(){
     runtimeBudgetPanel(r);
 }
 
+// OPT-005A: findings now carry a geometric classification and a relationship.
+// Confirmed problems, expected contact and genuine ambiguity are shown apart so
+// a conservative bounding overlap is not read as a collision.
+const KIND_LABEL:Record<string,string>={
+  surface_crossing:"Confirmed transverse crossing",
+  containment:"Confirmed containment",
+  coplanar:"Coplanar face overlap",
+  negative_clearance:"Negative mounting clearance",
+  mounting_contact:"Intended mounting contact",
+  benign_proximity:"Benign proximity",
+  unresolved:"Unresolved — geometry inconclusive",
+  unchecked:"Unchecked — budget exhausted",
+};
+const RELATION_LABEL:Record<string,string>={
+  attachment_host:"at intended host",
+  attachment_attachment:"against another attachment",
+  attachment_structure:"against unrelated structure",
+};
+function findingSeverity(f:CollisionFinding):Severity{
+  if(f.confirmed)return "error";
+  if(f.kind==="unresolved"||f.kind==="unchecked")return "warn";
+  return "ok";
+}
 function collisionPanel(){
   const r=collisionReport;if(!r)return "";
-  return '<section class="panel"><h3>Assembly interference diagnostics</h3><p>'+r.checked_pairs+' pairs checked · '+r.crossings+' transverse crossings · '+r.unresolved+' unresolved overlaps</p><p class="muted">Review only: components are not moved or removed. A clear result does not certify solid-volume or runtime collision geometry.</p>'+(!r.findings.length?'<p>No interference detected in the checked imported component pairs.</p>':'<details open><summary>'+r.findings.length+' findings</summary>'+r.findings.map(f=>'<div class="hub-row"><div><strong>'+esc(f.kind.replace(/_/g," "))+' · '+esc(f.component)+' / '+esc(f.other)+'</strong><small>'+esc(f.source)+(f.host_contact?' · intended host':'')+'</small><p>'+esc(f.detail)+'</p><small>Bounding overlap (m): '+f.overlap_m.map(v=>v.toFixed(4)).join(" × ")+'</small></div></div>').join("")+'</details>')+'</section>';
+  const level:Severity=r.confirmed?"error":r.unresolved?"warn":"ok";
+  const rows=r.findings.map(f=>'<div class="hub-row"><div><strong>'+esc(KIND_LABEL[f.kind]??f.kind.replace(/_/g," "))+' · '+esc(f.component)+' / '+esc(f.other)+'</strong>'+
+    '<small>'+esc(RELATION_LABEL[f.relation]??f.relation)+' · '+esc(f.source)+'</small>'+
+    '<p class="'+noticeClass(findingSeverity(f))+'">'+esc(f.detail)+'</p>'+
+    '<small>Bounding overlap (m): '+f.overlap_m.map(v=>v.toFixed(4)).join(" × ")+' · '+(f.overlap_fraction*100).toFixed(2)+'% of the smaller part</small>'+
+    '</div></div>').join("");
+  return '<section class="panel"><h3>Assembly interference diagnostics</h3>'+
+    '<p class="'+noticeClass(level)+'">'+r.checked_pairs+' pairs checked · '+r.confirmed+' confirmed · '+r.benign+' expected or benign · '+r.unresolved+' unresolved</p>'+
+    '<p class="muted">Review only: components are not moved or removed. Confirmed findings are transverse crossings, containment or coplanar overlap. Unresolved findings are conservative bounding overlaps the available geometry cannot classify, not confirmed collisions. A clear result does not certify solid-volume or runtime collision geometry.</p>'+
+    (!r.findings.length?'<p class="notice ok">No interference detected in the checked imported component pairs.</p>':'<details open><summary>'+r.findings.length+' findings</summary>'+rows+'</details>')+
+    '</section>';
 }
+
 export function spacecraftView(repository:string,project:string,components:()=>string){
   reset(repository,project);
   const status=(error?'<p class="notice error" role="alert">'+esc(error)+'</p>':"")+(notice?'<p class="notice" role="status">'+esc(notice)+'</p>':"");

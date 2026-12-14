@@ -81,9 +81,71 @@ test("transverse triangle crossing is detected",()=>{
   const host=box(3,1,3),part=box(1.2,1.2,1.2);part.position.set(.17,.4,.13);part.rotation.set(.21,.37,.18);
   const r=checkPair(host,part);assert.equal(r.crossings,1);assert.equal(r.findings[0].kind,"surface_crossing");
 });
-test("contained mesh is flagged as unresolved rather than certified clear",()=>{
+test("OPT-005A: a fully enclosed mesh is classified as containment, not unresolved",()=>{
   const r=checkPair(box(4,4,4),box(1,1,1));
-  assert.equal(r.crossings,0);assert.equal(r.unresolved,1);assert.equal(r.findings[0].kind,"bounds_overlap");
+  assert.equal(r.crossings,0);
+  assert.equal(r.unresolved,0);
+  assert.equal(r.confirmed,1);
+  assert.equal(r.findings[0].kind,"containment");
+  assert.equal(r.findings[0].confirmed,true);
+  assert.equal(r.findings[0].relation,"attachment_host");
+});
+test("OPT-005A: coplanar overlapping faces are reported as coplanar, not a crossing",()=>{
+  const host=box(2,.01,2),part=box(2,.01,2);part.position.x=1;
+  const r=checkPair(host,part);
+  assert.equal(r.crossings,0);
+  assert.equal(r.findings[0].kind,"coplanar");
+  assert.equal(r.findings[0].confirmed,true);
+});
+// Parallel open sheets overlap in bounds but their surfaces never cross, which
+// is the shape of a real benign near-miss between unrelated parts.
+const sheets=(...heights)=>{
+  const group=new THREE.Group();
+  for(const y of heights){
+    const sheet=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.MeshBasicMaterial());
+    sheet.rotation.x=-Math.PI/2;sheet.position.y=y;group.add(sheet);
+  }
+  group.updateMatrixWorld(true);return group;
+};
+test("OPT-005A: slight overlap with an unrelated structure is benign proximity",()=>{
+  const host=box(8,1,8);host.name="host";
+  const unrelated=sheets(.45,1.35);unrelated.name="unrelated";unrelated.position.x=1.99;
+  const part=sheets(0,.9);part.name="attachment";
+  const r=inspectInterference([host,unrelated],[{object:part,host:"host",source:"test",clearance:0}]);
+  const finding=r.findings.find(f=>f.other==="unrelated");
+  assert.ok(finding,"expected a finding against the unrelated structure");
+  assert.equal(finding.kind,"benign_proximity");
+  assert.equal(finding.relation,"attachment_structure");
+  assert.equal(finding.confirmed,false);
+  assert.ok(finding.overlap_fraction<=0.02);
+});
+test("OPT-005A: the same overlap at the intended host is mounting contact",()=>{
+  const host=sheets(.45,1.35);host.name="host";host.position.x=1.99;
+  const part=sheets(0,.9);part.name="attachment";
+  const r=inspectInterference([host],[{object:part,host:"host",source:"test",clearance:0}]);
+  assert.equal(r.findings[0].kind,"mounting_contact");
+  assert.equal(r.findings[0].relation,"attachment_host");
+  assert.equal(r.benign,1);
+});
+test("OPT-005A: attachment-to-attachment interference is distinguished from structure",()=>{
+  const host=box(8,1,8);host.name="host";
+  const a=box(1.2,1.2,1.2);a.name="attach-a";a.position.set(.17,.9,.13);a.rotation.set(.21,.37,.18);
+  const b=box(1.2,1.2,1.2);b.name="attach-b";b.position.set(.6,1.1,.2);b.rotation.set(.1,.2,.3);
+  const r=inspectInterference([host],[
+    {object:a,host:"host",source:"test",clearance:0},
+    {object:b,host:"host",source:"test",clearance:0},
+  ]);
+  const pair=r.findings.find(f=>f.other==="attach-b"||f.other==="attach-a");
+  assert.ok(pair,"expected an attachment-to-attachment finding");
+  assert.equal(pair.relation,"attachment_attachment");
+});
+test("OPT-005A: a crossing at the intended host is still confirmed, not excused",()=>{
+  const host=box(3,1,3),part=box(1.2,1.2,1.2);part.position.set(.17,.4,.13);part.rotation.set(.21,.37,.18);
+  const r=checkPair(host,part);
+  assert.equal(r.findings[0].kind,"surface_crossing");
+  assert.equal(r.findings[0].confirmed,true);
+  assert.equal(r.findings[0].relation,"attachment_host");
+  assert.match(r.findings[0].detail,/does not account for penetration/);
 });
 test("separated meshes produce no finding",()=>{
   const part=box(1,1,1);part.position.x=10;
