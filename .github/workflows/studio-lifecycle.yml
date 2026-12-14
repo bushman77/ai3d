@@ -46,7 +46,7 @@ jobs:
         working-directory: apps/studio
         run: npm run test:spatial
       - name: Spacecraft design persistence and preview validation
-        run: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml spacecraft::
+        run: 'cargo test --manifest-path apps/studio/src-tauri/Cargo.toml spacecraft::'
       - name: Planetary geographic math regression
         run: node --experimental-strip-types --test apps/studio/tests/planetaryMath.test.mjs apps/studio/tests/planetaryContent.test.mjs apps/studio/tests/regionalTerrain.test.mjs apps/studio/tests/planetaryMenus.test.mjs apps/studio/tests/planetaryExport.test.mjs apps/studio/tests/planetaryEqg.test.mjs
       - name: Native world lifecycle regression
