@@ -274,3 +274,442 @@ mod tests{
         for path in ["C:/a","/absolute","a/../b","a\\b","a/CON.txt","a/evil:stream"]{assert!(safe_name(path).is_err());}
     }
 }
+
+
+// AL-001: explicit, metadata-only registration of existing kit models.
+const REGISTRY_LIMIT: u64 = 16 * 1024 * 1024;
+static REGISTRY_LOCK: Mutex<()> = Mutex::new(());
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegisteredAsset {
+    id: String, name: String, category: String, kit_id: String,
+    paths: Vec<String>, scope: String, revision: u32, license_status: String,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssetRegistry { schema: String, assets: Vec<RegisteredAsset> }
+fn registry_file(root: &Path) -> Result<PathBuf,String> {
+    library(root)?;
+    Ok(root.join("assets").join("registry.json"))
+}
+fn read_registry(path: &Path) -> Result<AssetRegistry,String> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind()==io::ErrorKind::NotFound => return Ok(AssetRegistry{schema:"ai3d.asset_registry.v1".into(),assets:vec![]}),
+        Ok(m) if m.is_file() && !m.file_type().is_symlink() && m.len()<=REGISTRY_LIMIT => {},
+        Ok(_) => return Err("Unsafe or oversized asset registry.".into()),
+        Err(e) => return Err(e.to_string()),
+    }
+    let data:AssetRegistry=serde_json::from_reader(fs::File::open(path).map_err(|e|e.to_string())?).map_err(|e|format!("Asset registry: {e}"))?;
+    if data.schema!="ai3d.asset_registry.v1" || data.assets.len()>20_000 {return Err("Unsupported asset registry.".into());}
+    Ok(data)
+}
+fn save_registry(path:&Path,data:&AssetRegistry)->Result<(),String>{
+    let bytes=serde_json::to_vec_pretty(data).map_err(|e|e.to_string())?;
+    if bytes.len() as u64>REGISTRY_LIMIT{return Err("Asset registry size limit reached.".into());}
+    let mut tmp=tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing registry parent")?).map_err(|e|e.to_string())?;
+    tmp.write_all(&bytes).map_err(|e|e.to_string())?;
+    tmp.as_file().sync_all().map_err(|e|e.to_string())?;
+    tmp.persist(path).map_err(|e|e.to_string())?;
+    Ok(())
+}
+fn register_model(root:&Path,kit_id:String,mut paths:Vec<String>,name:String,category:String)->Result<RegisteredAsset,String>{
+    let _guard=REGISTRY_LOCK.lock().map_err(|_|"Asset registry lock unavailable.")?;
+    if name.trim().is_empty() || name.len()>256 || name.chars().any(char::is_control) ||
+        !matches!(category.as_str(),"Architecture"|"Furniture"|"Spacecraft"|"Characters"|"Props & other") ||
+        paths.is_empty() || paths.len()>32 {return Err("Invalid model registration.".into());}
+    let kits=catalog(root)?;
+    let kit=kits.kits.iter().find(|k|k.id==kit_id).ok_or("Unknown source kit.")?;
+    paths.sort();paths.dedup();
+    let base=library(root)?.join(&kit_id).join("content");
+    let canonical=base.canonicalize().map_err(|e|e.to_string())?;
+    if canonical!=base{return Err("Unsafe kit content directory.".into());}
+    for p in &paths {
+        if !kit.models.contains(p){return Err("Model is not in the source kit manifest.".into());}
+        let file=base.join(safe_name(p)?);
+        if file.canonicalize().map_err(|e|e.to_string())?!=file || !file.is_file(){return Err("Source model missing or unsafe.".into());}
+    }
+    let key=serde_json::to_vec(&(&kit_id,&paths)).map_err(|e|e.to_string())?;
+    let id=format!("asset-{:x}",Sha256::digest(key));
+    let file=registry_file(root)?;
+    let mut registry=read_registry(&file)?;
+    if let Some(a)=registry.assets.iter().find(|a|a.id==id){return Ok(a.clone());}
+    if registry.assets.len()>=20_000{return Err("Asset registry limit reached.".into());}
+    // Do not register overlapping source variants under different identities.
+    if registry.assets.iter().any(|a|a.kit_id==kit_id && a.paths.iter().any(|p|paths.contains(p))){
+        return Err("A source model already belongs to another registered asset.".into());
+    }
+    let asset=RegisteredAsset{id,name:name.trim().into(),category,kit_id,paths,scope:"shared".into(),revision:1,license_status:"review_required".into()};
+    registry.assets.push(asset.clone());save_registry(&file,&registry)?;Ok(asset)
+}
+#[tauri::command]
+pub async fn list_registered_assets(app:AppHandle,repository:String)->Result<Vec<RegisteredAsset>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let _guard=REGISTRY_LOCK.lock().map_err(|_|"Asset registry lock unavailable.")?;
+        Ok(read_registry(&registry_file(&root(app,&repository)?)?)?.assets)
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn register_kit_asset(app:AppHandle,repository:String,kit_id:String,paths:Vec<String>,name:String,category:String)->Result<RegisteredAsset,String>{
+    tauri::async_runtime::spawn_blocking(move||register_model(&root(app,&repository)?,kit_id,paths,name,category)).await.map_err(|e|e.to_string())?
+}
+
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ShipComponent {pub kit_id:String,pub path:String,pub slot:String,#[serde(default,skip_serializing_if="Option::is_none")] pub placement:Option<ShipPlacement>}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ShipPlacement{pub anchor:String,pub offset:[f64;3],pub rotation_deg:[f64;3],pub size_fraction:f64,pub mirror:bool}
+pub(crate) fn validate_component_layout(parts:&[ShipComponent])->Result<(),String>{
+    if parts.len()>8{return Err("At most eight component entries are supported.".into());}
+    let mut slots=std::collections::HashSet::new();
+    for p in parts{
+        if p.path.is_empty()||p.path.len()>1024||p.kit_id.is_empty()||p.kit_id.len()>128{return Err("Invalid component identity.".into());}
+        match p.slot.as_str(){
+            "engines"|"cockpit"|"sensor"=>{if p.placement.is_some()||!slots.insert(p.slot.as_str()){return Err("Replacement slots must be unique and use default placement.".into());}},
+            "propulsion_detail"|"hull_detail"|"cabling"=>{
+                let t=p.placement.as_ref().ok_or("Additive detail requires placement.")?;
+                if !matches!(t.anchor.as_str(),"engine_top"|"hull_top"|"wing_top"){return Err(format!("Invalid additive anchor for {}: use engine_top, hull_top or wing_top.",p.path));}
+                if t.offset.iter().any(|v|!(-0.15..=0.15).contains(v)){return Err(format!("Invalid additive offset for {}: each axis must be within -0.15 to 0.15.",p.path));}
+                if t.rotation_deg.iter().any(|v|!(-180.0..=180.0).contains(v)){return Err(format!("Invalid additive rotation for {}: each angle must be within -180 to 180 degrees.",p.path));}
+                if !(0.025..=0.18).contains(&t.size_fraction){return Err(format!("Invalid additive size_fraction for {}: must be within 0.025 to 0.18.",p.path));}
+                if t.anchor=="engine_top"&&t.mirror{return Err(format!("Invalid additive symmetry for {}: engine_top already replicates per engine, mirror must be false.",p.path));}
+                if p.slot=="propulsion_detail"&&t.anchor!="engine_top"{return Err("Propulsion details must use engine_top.".into());}
+            },
+            _=>return Err("Unknown component slot.".into())
+        }
+    }
+    Ok(())
+}
+#[derive(Clone,Debug,Serialize)]
+pub(crate) struct ShipCandidate {pub kit_id:String,pub path:String,pub slot:String,pub name:String,pub kit:String,pub description:String,pub geometry:Option<GeometryStats>}
+fn all_ship_candidates(root:&Path)->Result<Vec<ShipCandidate>,String>{
+    let labels=read_semantics(root)?;
+    let geometry=read_geometry(root)?;
+    let mut out=vec![];
+    for kit in catalog(root)?.kits {
+        for path in kit.models{
+            let name=path.rsplit('/').next().unwrap_or(&path);
+            let low=name.to_ascii_lowercase();
+            if !(low.ends_with(".glb")||low.ends_with(".gltf")){continue;}
+            if let Some(record)=labels.iter().find(|r|r.kit_id==kit.id&&r.path==path){
+                for slot in ["engines","cockpit","sensor","propulsion_detail","hull_detail","cabling"]{if record.labels.roles.iter().any(|r|r==slot){out.push(ShipCandidate{kit_id:kit.id.clone(),path:path.clone(),slot:slot.into(),name:name.into(),kit:kit.name.clone(),description:record.labels.description.clone(),geometry:geometry.iter().find(|r|r.kit_id==kit.id&&r.path==path).map(|r|r.stats.clone())});}}
+                continue;
+            }
+            let slot=if ["engine","thruster","propulsion","rocket","nozzle"].iter().any(|s|low.contains(s)){"engines"}
+                else if ["cockpit","canopy"].iter().any(|s|low.contains(s)){"cockpit"}
+                else if ["antenna","sensor","radar","scanner","dish"].iter().any(|s|low.contains(s)){"sensor"}
+                else{continue;};
+            out.push(ShipCandidate{kit_id:kit.id.clone(),path:path.clone(),slot:slot.into(),name:name.into(),kit:kit.name.clone(),description:"Filename-based candidate; unreviewed.".into(),geometry:geometry.iter().find(|r|r.kit_id==kit.id&&r.path==path).map(|r|r.stats.clone())});
+        }
+    }
+    out.sort_by(|a,b|a.slot.cmp(&b.slot).then(a.name.cmp(&b.name)).then(a.kit_id.cmp(&b.kit_id)).then(a.path.cmp(&b.path)));
+    Ok(out)
+}
+pub(crate) fn ship_candidates(root:&Path,instruction:&str)->Result<Vec<ShipCandidate>,String>{
+    let all=all_ship_candidates(root)?;
+    let words:Vec<String>=instruction.to_ascii_lowercase().split(|c:char|!c.is_alphanumeric()).filter(|w|w.len()>3).map(str::to_owned).collect();
+    let mut selected=vec![];
+    for slot in ["engines","cockpit","sensor","propulsion_detail","hull_detail","cabling"]{
+        let mut items:Vec<_>=all.iter().filter(|v|v.slot==slot).collect();
+        let lower=instruction.to_ascii_lowercase();
+        items.sort_by_key(|v|{let name=v.name.to_ascii_lowercase();let stem=name.rsplit_once('.').map(|(s,_)|s).unwrap_or(&name);let desc=v.description.to_ascii_lowercase();std::cmp::Reverse((!stem.is_empty()&&lower.contains(stem),words.iter().map(|w|if name.contains(w){3}else if desc.contains(w){1}else{0}).sum::<u32>()))});
+        selected.extend(items.into_iter().take(4).map(|v|{let mut v=v.clone();v.description=v.description.chars().take(140).collect();v}));
+    }
+    Ok(selected)
+}
+pub(crate) fn validate_ship_components(root:&Path,parts:&[ShipComponent])->Result<(),String>{
+    validate_component_layout(parts)?;
+    if parts.is_empty(){return Ok(());}
+    let candidates=all_ship_candidates(root)?;
+    for part in parts{if !candidates.iter().any(|v|v.kit_id==part.kit_id&&v.path==part.path&&v.slot==part.slot){return Err("Component is not in the current supported spacecraft catalogue.".into());}}
+    Ok(())
+}
+
+const SEMANTIC_ROLES:&[&str]=&["architecture","station","interior","furniture","character","terrain","mechanical","engines","cockpit","sensor","propulsion_detail","hull_detail","cabling","lighting","other"];
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SemanticLabels{pub roles:Vec<String>,pub description:String}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SemanticRecord{pub kit_id:String,pub path:String,pub labels:SemanticLabels,pub evidence:String}
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SemanticCatalogue{schema:String,records:Vec<SemanticRecord>}
+static SEMANTIC_LOCK:Mutex<()>=Mutex::new(());
+pub(crate) fn validate_semantic_labels(labels:&SemanticLabels)->Result<(),String>{
+    let mut unique=std::collections::HashSet::new();
+    if labels.roles.is_empty()||labels.roles.len()>8{return Err("Expected 1–8 semantic roles.".into());}
+    for role in &labels.roles{if !SEMANTIC_ROLES.contains(&role.as_str()){return Err(format!("Unknown semantic role: {:?}",role.chars().take(80).collect::<String>()));}if !unique.insert(role){return Err(format!("Duplicate semantic role: {role}"));}}
+    if labels.description.trim().is_empty()||labels.description.len()>600||labels.description.chars().any(char::is_control){return Err("Description must be nonempty plain text, at most 600 bytes, without control characters.".into());}
+    Ok(())
+}
+fn semantic_path(root:&Path)->Result<PathBuf,String>{library(root)?;Ok(root.join("assets/semantic_catalogue.json"))}
+fn read_semantics(root:&Path)->Result<Vec<SemanticRecord>,String>{
+    let path=semantic_path(root)?;
+    match fs::symlink_metadata(&path){
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(vec![]),
+        Ok(m) if m.is_file()&&!m.file_type().is_symlink()&&m.len()<=REGISTRY_LIMIT=>{},
+        Ok(_)=>return Err("Unsafe semantic catalogue.".into()),Err(e)=>return Err(e.to_string())
+    }
+    let data:SemanticCatalogue=serde_json::from_reader(fs::File::open(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    if data.schema!="ai3d.semantic_catalogue.v1"||data.records.len()>20_000{return Err("Unsupported semantic catalogue.".into());}
+    for r in &data.records{validate_semantic_labels(&r.labels)?;}
+    Ok(data.records)
+}
+fn semantic_source(root:&Path,kit_id:&str,path:&str)->Result<(String,String),String>{
+    let catalog=catalog(root)?;
+    let kit=catalog.kits.iter().find(|k|k.id==kit_id).ok_or("Unknown kit.")?;
+    if !kit.models.iter().any(|p|p==path)||!["glb","gltf"].contains(&path.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str()){return Err("Select a manifest-listed GLB/glTF model.".into());}
+    let file=library(root)?.join(kit_id).join("content").join(safe_name(path)?);
+    if !file.is_file()||file.canonicalize().map_err(|e|e.to_string())?!=file{return Err("Model source unavailable or unsafe.".into());}
+    Ok((kit.name.clone(),path.to_owned()))
+}
+#[tauri::command]
+pub async fn semantic_asset_list(app:AppHandle,repository:String)->Result<Vec<SemanticRecord>,String>{
+    tauri::async_runtime::spawn_blocking(move||read_semantics(&root(app,&repository)?)).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn semantic_asset_propose(app:AppHandle,repository:String,kit_id:String,path:String)->Result<SemanticLabels,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let workspace=root(app.clone(),&repository)?;
+        let (kit,path)=semantic_source(&workspace,&kit_id,&path)?;
+        super::inference::classify_asset(&app,&workspace,&kit,&path)
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn semantic_asset_save(app:AppHandle,repository:String,kit_id:String,path:String,labels:SemanticLabels)->Result<SemanticRecord,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let workspace=root(app,&repository)?;
+        semantic_source(&workspace,&kit_id,&path)?;validate_semantic_labels(&labels)?;
+        let _guard=SEMANTIC_LOCK.lock().map_err(|_|"Semantic catalogue lock unavailable.")?;
+        let mut rows=read_semantics(&workspace)?;
+        rows.retain(|r|r.kit_id!=kit_id||r.path!=path);
+        if rows.len()>=20_000{return Err("Semantic catalogue limit reached.".into());}
+        let record=SemanticRecord{kit_id,path,labels,evidence:"user_reviewed_text_metadata".into()};
+        rows.push(record.clone());
+        let dest=semantic_path(&workspace)?;
+        let data=serde_json::to_vec_pretty(&SemanticCatalogue{schema:"ai3d.semantic_catalogue.v1".into(),records:rows}).map_err(|e|e.to_string())?;
+        if data.len() as u64>REGISTRY_LIMIT{return Err("Semantic catalogue too large.".into());}
+        let mut tmp=tempfile::NamedTempFile::new_in(dest.parent().ok_or("Missing catalogue parent")?).map_err(|e|e.to_string())?;
+        tmp.write_all(&data).map_err(|e|e.to_string())?;tmp.as_file().sync_all().map_err(|e|e.to_string())?;tmp.persist(dest).map_err(|e|e.to_string())?;
+        Ok(record)
+    }).await.map_err(|e|e.to_string())?
+}
+#[cfg(test)]
+mod semantic_tests{
+    use super::*;
+    #[test] fn rejects_unrecognized_and_duplicate_roles(){
+        let mut l=SemanticLabels{roles:vec!["mechanical".into(),"hull_detail".into()],description:"Candidate detail".into()};
+        assert!(validate_semantic_labels(&l).is_ok());
+        l.roles.push("mechanical".into());assert!(validate_semantic_labels(&l).is_err());
+        l.roles=vec!["arbitrary".into()];assert!(validate_semantic_labels(&l).is_err());
+    }
+}
+
+#[tauri::command]
+pub async fn semantic_batch_propose(app:AppHandle,repository:String,kit_id:String,paths:Vec<String>)->Result<Vec<SemanticRecord>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        if paths.is_empty()||paths.len()>6{return Err("Select 1–6 models per request.".into());}
+        let workspace=root(app.clone(),&repository)?;
+        let mut unique=std::collections::HashSet::new();
+        let approved=read_semantics(&workspace)?;
+        let mut kit_name=String::new();
+        for path in &paths{
+            if !unique.insert(path)||approved.iter().any(|r|r.kit_id==kit_id&&r.path==*path){return Err("Duplicate or already approved asset; refresh catalogue.".into());}
+            kit_name=semantic_source(&workspace,&kit_id,path)?.0;
+        }
+        let labels=super::inference::classify_asset_batch(&app,&workspace,&kit_name,&paths)?;
+        Ok(paths.into_iter().zip(labels).map(|(path,labels)|SemanticRecord{kit_id:kit_id.clone(),path,labels,evidence:"unreviewed_text_metadata".into()}).collect())
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn semantic_batch_save(app:AppHandle,repository:String,kit_id:String,records:Vec<SemanticRecord>)->Result<Vec<SemanticRecord>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        if records.is_empty()||records.len()>2000{return Err("Select 1–2000 reviewed classifications.".into());}
+        let workspace=root(app,&repository)?;
+        let mut unique=std::collections::HashSet::new();
+        for row in &records{
+            if row.kit_id!=kit_id||!unique.insert(row.path.as_str()){return Err("Duplicate or mismatched kit source.".into());}
+            semantic_source(&workspace,&kit_id,&row.path)?;validate_semantic_labels(&row.labels)?;
+        }
+        let _guard=SEMANTIC_LOCK.lock().map_err(|_|"Semantic catalogue lock unavailable.")?;
+        let mut rows=read_semantics(&workspace)?;
+        let mut added=vec![];
+        for mut row in records{
+            if rows.iter().any(|r|r.kit_id==row.kit_id&&r.path==row.path){continue;}
+            row.evidence="user_reviewed_text_metadata".into();rows.push(row.clone());added.push(row);
+        }
+        if rows.len()>20_000{return Err("Semantic catalogue limit reached.".into());}
+        let dest=semantic_path(&workspace)?;
+        let data=serde_json::to_vec_pretty(&SemanticCatalogue{schema:"ai3d.semantic_catalogue.v1".into(),records:rows}).map_err(|e|e.to_string())?;
+        if data.len() as u64>REGISTRY_LIMIT{return Err("Semantic catalogue too large.".into());}
+        let mut tmp=tempfile::NamedTempFile::new_in(dest.parent().ok_or("Missing catalogue parent")?).map_err(|e|e.to_string())?;
+        tmp.write_all(&data).map_err(|e|e.to_string())?;tmp.as_file().sync_all().map_err(|e|e.to_string())?;tmp.persist(dest).map_err(|e|e.to_string())?;
+        Ok(added)
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[cfg(test)]
+mod additive_tests{
+    use super::*;
+    #[test] fn validates_additive_layout(){
+        let mut p=ShipComponent{kit_id:"kit".into(),path:"fan.gltf".into(),slot:"propulsion_detail".into(),placement:Some(ShipPlacement{anchor:"engine_top".into(),offset:[0.0;3],rotation_deg:[0.0;3],size_fraction:0.08,mirror:false})};
+        assert!(validate_component_layout(&[p.clone()]).is_ok());
+        p.placement.as_mut().unwrap().mirror=true;assert!(validate_component_layout(&[p.clone()]).is_err());
+        p.placement=None;assert!(validate_component_layout(&[p]).is_err());
+    }
+}
+
+ // Automatically classified records are usable metadata, not human approval or license certification.
+fn merge_auto_semantics(rows:&mut Vec<SemanticRecord>,incoming:Vec<SemanticRecord>)->Vec<SemanticRecord>{
+    let mut result=Vec::new();
+    for mut row in incoming{
+        if let Some(old)=rows.iter().find(|r|r.kit_id==row.kit_id&&r.path==row.path){result.push(old.clone());continue;}
+        row.evidence="ai_text_metadata".into();
+        rows.push(row.clone());result.push(row);
+    }
+    result
+}
+fn write_semantics(root:&Path,rows:Vec<SemanticRecord>)->Result<(),String>{
+    if rows.len()>20_000{return Err("Semantic catalogue limit reached.".into());}
+    let dest=semantic_path(root)?;
+    let data=serde_json::to_vec_pretty(&SemanticCatalogue{schema:"ai3d.semantic_catalogue.v1".into(),records:rows}).map_err(|e|e.to_string())?;
+    if data.len() as u64>REGISTRY_LIMIT{return Err("Semantic catalogue too large.".into());}
+    let mut tmp=tempfile::NamedTempFile::new_in(dest.parent().ok_or("Missing catalogue parent")?).map_err(|e|e.to_string())?;
+    tmp.write_all(&data).map_err(|e|e.to_string())?;tmp.as_file().sync_all().map_err(|e|e.to_string())?;tmp.persist(dest).map_err(|e|e.to_string())?;
+    Ok(())
+}
+#[tauri::command]
+pub async fn semantic_batch_auto(app:AppHandle,repository:String,kit_id:String,paths:Vec<String>)->Result<Vec<SemanticRecord>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        if paths.is_empty()||paths.len()>6{return Err("Select 1–6 models per request.".into());}
+        let workspace=root(app.clone(),&repository)?;
+        let mut unique=std::collections::HashSet::new();
+        let prior=read_semantics(&workspace)?;
+        let mut kit_name=String::new();
+        let mut pending=Vec::new();
+        for path in &paths{
+            if !unique.insert(path){return Err("Duplicate source path.".into());}
+            kit_name=semantic_source(&workspace,&kit_id,path)?.0;
+            if !prior.iter().any(|r|r.kit_id==kit_id&&r.path==*path){pending.push(path.clone());}
+        }
+        let incoming=if pending.is_empty(){vec![]}else{
+            let labels=super::inference::classify_asset_batch(&app,&workspace,&kit_name,&pending)?;
+            pending.into_iter().zip(labels).map(|(path,labels)|SemanticRecord{kit_id:kit_id.clone(),path,labels,evidence:"ai_text_metadata".into()}).collect()
+        };
+        // Commit in the same native operation, before reporting progress to the UI.
+        // Re-read under lock so concurrent manual edits always win.
+        let _guard=SEMANTIC_LOCK.lock().map_err(|_|"Semantic catalogue lock unavailable.")?;
+        let mut rows=read_semantics(&workspace)?;
+        for row in &incoming{semantic_source(&workspace,&kit_id,&row.path)?;validate_semantic_labels(&row.labels)?;}
+        let added=!incoming.is_empty();
+        merge_auto_semantics(&mut rows,incoming);
+        let result=paths.iter().map(|path|rows.iter().find(|r|r.kit_id==kit_id&&r.path==*path).cloned().ok_or_else(||"Classification disappeared during save; retry.".to_owned())).collect::<Result<Vec<_>,_>>()?;
+        if added{write_semantics(&workspace,rows)?;}
+        Ok(result)
+    }).await.map_err(|e|e.to_string())?
+}
+#[cfg(test)]
+mod auto_semantic_tests{
+    use super::*;
+    fn record(path:&str,evidence:&str,role:&str)->SemanticRecord{SemanticRecord{kit_id:"kit".into(),path:path.into(),labels:SemanticLabels{roles:vec![role.into()],description:"Test label".into()},evidence:evidence.into()}}
+    #[test] fn preserves_manual_records_and_marks_new_ai_labels(){
+        let mut rows=vec![record("old.glb","user_reviewed_text_metadata","mechanical")];
+        let returned=merge_auto_semantics(&mut rows,vec![record("old.glb","unreviewed_text_metadata","other"),record("new.glb","user_reviewed_text_metadata","hull_detail")]);
+        assert_eq!(rows.len(),2);assert_eq!(returned[0].labels.roles,vec!["mechanical"]);assert_eq!(returned[0].evidence,"user_reviewed_text_metadata");assert_eq!(returned[1].evidence,"ai_text_metadata");
+    }
+}
+
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GeometryStats{
+    pub dimensions:[f64;3],pub bounds_min:[f64;3],pub bounds_max:[f64;3],
+    pub triangles:u64,pub meshes:u32,pub materials:u32,pub textures:u32,
+    pub pbr_materials:u32,pub transparent_materials:u32,pub skinned_meshes:u32,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub orientation:Option<OrientationAnalysis>
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OrientationAnalysis{
+    pub axis_order:[u8;3],pub shape:String,pub thin_axis:Option<u8>,
+    pub support_area:[f64;2],pub mounting_up:Option<[i8;3]>,pub confidence:String,pub reason:String
+}
+impl OrientationAnalysis{
+    fn validate(&self)->Result<(),String>{
+        let mut axes=self.axis_order;axes.sort();
+        if axes!=[0,1,2]||!matches!(self.shape.as_str(),"flat"|"elongated"|"compact")||self.thin_axis.is_some_and(|n|n>2)||self.support_area.iter().any(|n|!n.is_finite()||*n<0.0)||!matches!(self.confidence.as_str(),"heuristic"|"ambiguous"|"not_analyzed")||!matches!(self.reason.as_str(),"dominant_planar_base"|"no_unique_base"|"not_flat"|"rigged_or_morphed"|"triangle_limit"){return Err("Invalid orientation metadata.".into());}
+        if (self.shape=="flat")!=self.thin_axis.is_some()||self.thin_axis.is_some_and(|n|n!=self.axis_order[0]){return Err("Inconsistent thin axis.".into());}
+        match self.mounting_up{
+            Some(v) if self.confidence=="heuristic"&&self.reason=="dominant_planar_base"&&v.iter().all(|n|(-1..=1).contains(n))&&v.iter().filter(|n|**n!=0).count()==1&&self.thin_axis.is_some_and(|n|v[n as usize]!=0)=>{},
+            None if self.confidence!="heuristic"&&self.reason!="dominant_planar_base"=>{},
+            _=>return Err("Invalid mounting axis.".into())
+        }
+        Ok(())
+    }
+}
+impl GeometryStats{
+    fn validate(&self)->Result<(),String>{
+        if self.meshes==0||self.triangles==0||self.triangles>1_000_000_000||self.meshes>1_000_000||self.materials>1_000_000||self.textures>1_000_000||self.pbr_materials>self.materials||self.transparent_materials>self.materials||self.skinned_meshes>self.meshes{return Err("Invalid geometry counts.".into());}
+        for n in 0..3{
+            let (lo,hi,d)=(self.bounds_min[n],self.bounds_max[n],self.dimensions[n]);
+            if !lo.is_finite()||!hi.is_finite()||!d.is_finite()||lo.abs()>1e12||hi.abs()>1e12||hi<lo||d<0.0||((hi-lo)-d).abs()>1e-7*(1.0+d){return Err("Invalid geometry bounds.".into());}
+        }
+        if self.dimensions.iter().all(|d|*d==0.0){return Err("Empty geometry bounds.".into());}
+        if let Some(o)=&self.orientation{o.validate()?;}
+        Ok(())
+    }
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GeometryRecord{pub kit_id:String,pub path:String,pub stats:GeometryStats}
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GeometryIndex{schema:String,records:Vec<GeometryRecord>}
+static GEOMETRY_LOCK:Mutex<()>=Mutex::new(());
+const GEOMETRY_LIMIT:u64=32*1024*1024;
+fn geometry_path(root:&Path)->Result<PathBuf,String>{library(root)?;Ok(root.join("assets/geometry_index.json"))}
+pub(crate) fn read_geometry(root:&Path)->Result<Vec<GeometryRecord>,String>{
+    let path=geometry_path(root)?;
+    match fs::symlink_metadata(&path){
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(vec![]),
+        Ok(m) if m.is_file()&&!m.file_type().is_symlink()&&m.len()<=GEOMETRY_LIMIT=>{},
+        Ok(_)=>return Err("Unsafe geometry index.".into()),Err(e)=>return Err(e.to_string())
+    }
+    let data:GeometryIndex=serde_json::from_reader(fs::File::open(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    if data.schema!="ai3d.geometry_index.v1"||data.records.len()>20_000{return Err("Unsupported geometry index.".into());}
+    for r in &data.records{r.stats.validate()?;}
+    Ok(data.records)
+}
+#[tauri::command]
+pub async fn asset_geometry_list(app:AppHandle,repository:String)->Result<Vec<GeometryRecord>,String>{
+    tauri::async_runtime::spawn_blocking(move||read_geometry(&root(app,&repository)?)).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn asset_geometry_save(app:AppHandle,repository:String,kit_id:String,path:String,stats:GeometryStats)->Result<GeometryRecord,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let workspace=root(app,&repository)?;
+        semantic_source(&workspace,&kit_id,&path)?;stats.validate()?;
+        let _guard=GEOMETRY_LOCK.lock().map_err(|_|"Geometry index lock unavailable.")?;
+        let mut rows=read_geometry(&workspace)?;
+        let record=GeometryRecord{kit_id,path,stats};
+        rows.retain(|r|r.kit_id!=record.kit_id||r.path!=record.path);
+        if rows.len()>=20_000{return Err("Geometry index limit reached.".into());}
+        rows.push(record.clone());
+        let dest=geometry_path(&workspace)?;
+        let bytes=serde_json::to_vec_pretty(&GeometryIndex{schema:"ai3d.geometry_index.v1".into(),records:rows}).map_err(|e|e.to_string())?;
+        if bytes.len() as u64>GEOMETRY_LIMIT{return Err("Geometry index too large.".into());}
+        let mut tmp=tempfile::NamedTempFile::new_in(dest.parent().ok_or("Missing index parent")?).map_err(|e|e.to_string())?;
+        tmp.write_all(&bytes).map_err(|e|e.to_string())?;tmp.as_file().sync_all().map_err(|e|e.to_string())?;tmp.persist(dest).map_err(|e|e.to_string())?;
+        Ok(record)
+    }).await.map_err(|e|e.to_string())?
+}
+#[cfg(test)]
+mod geometry_index_tests{
+    use super::*;
+    #[test] fn accepts_flat_mesh_and_rejects_inconsistent_bounds(){
+        let mut s=GeometryStats{dimensions:[2.,0.,3.],bounds_min:[-1.,0.,-1.],bounds_max:[1.,0.,2.],triangles:2,meshes:1,materials:1,textures:0,pbr_materials:1,transparent_materials:0,skinned_meshes:0,orientation:None};
+        assert!(s.validate().is_ok());s.dimensions[0]=3.;assert!(s.validate().is_err());
+        s.dimensions[0]=2.;s.pbr_materials=2;assert!(s.validate().is_err());
+    }
+}

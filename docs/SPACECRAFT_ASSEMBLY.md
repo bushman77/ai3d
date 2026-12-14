@@ -1,0 +1,5 @@
+# SC-004A — imported spacecraft assembly
+
+AI proposals may select one existing kit component per engines, cockpit, and sensor slot. Candidates are a bounded filename-based shortlist of GLB/glTF files from imported kit manifests, not verified semantic classifications or explicitly registered assets. User approval and saving are required. The current catalogue is checked at proposal, save and preview export. The assembly reuses the asset browser loader and normalizes each selected mesh by its bounding box, with fixed role placement and existing source orientation. Engine instances are duplicated across the existing engine positions. The exported GLB is loaded into the preview. Existing designs without components default to an empty list.
+
+Limits: no orientation/socket metadata, collision certification, license approval, or publishing. Preview GLB limit remains 16 MiB; large textured assets may fail. No automatic fallback to an unrelated component. Test compilation, native preview, one imported engine, cockpit, sensor, persistence, invalid path rejection and GLB reimport before publishing.

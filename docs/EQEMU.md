@@ -82,3 +82,8 @@ lighting count, not the source mesh count. This is an EQ Sage preview workaround
 not confirmation of EverQuest client compatibility or real lighting simulation.
 
     python3 -m unittest discover -s tests -p 'test_eqemu*.py' -v
+
+
+## WI-004B: Studio native regional preview compiler
+
+The desktop World Editor now has an independent Rust native implementation of the existing EQGT v2/EQGZ v1/PFS format contract. Use Export → EQG in an open zone. It writes multi-material diffuse PNG static geometry with indexed vertices and flattened building/vegetation instances, in east/north/up metres. The existing Python CLI compiler is unchanged. For independent archive structure inspection, run `python3 -m ai3d eqemu inspect /path/to/continental_gateway.eqg --zone continental_gateway` (match the actual filename stem). Studio performs its own bounded packet, material, index and PFS round-trip checks before saving. See apps/studio/README.md for visual fidelity limitations and unpublished status. Shader references are from https://docs.eqemu.dev/client/eqgzi/shader-list/ (opaque/chroma/alpha). This is not proof of EQ client compatibility, gameplay collision validity or publishability.

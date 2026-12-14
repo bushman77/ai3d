@@ -47,6 +47,7 @@ pub async fn project_thumbnail(app:tauri::AppHandle,project:String)->Result<Opti
                 }
             }
         }
+        if crate::planetary::recognized(&dir){return Ok(None);}
         // Only generate for recognized projects. Keep scans metadata-only;
         // preview generation happens on demand and is serialized.
         let kind=if dir.starts_with(root.join("outputs/unreal"))&&super::world_index(&dir){"world"}
@@ -320,7 +321,8 @@ fn world_archive_source(root:&Path,project:&str)->Result<PathBuf,String>{
     if project!=dir.to_string_lossy().as_ref()&&project!=display_path(&dir){
         return Err("Select a direct world library from the current workspace.".into());
     }
-    for item in [&dir, &dir.join("pages"), &dir.join("meshes"), &dir.join("index.json")]{
+    let required=if crate::planetary::recognized(&dir){vec![dir.clone(),dir.join("terrain"),dir.join("index.json")]}else{vec![dir.clone(),dir.join("pages"),dir.join("meshes"),dir.join("index.json")]};
+    for item in &required{
         let m=fs::symlink_metadata(item).map_err(|e|e.to_string())?;
         if m.file_type().is_symlink()||item.canonicalize().map_err(|e|e.to_string())?!=*item{
             return Err("World library contains an aliased root or required entry.".into());
@@ -399,7 +401,7 @@ fn archived_path(root:&Path,id:&str)->Result<PathBuf,String>{
     let child=children.next().ok_or("Empty archive entry")?.map_err(|e|e.to_string())?.path();
     if children.next().is_some(){return Err("Archive entry has unexpected extra files.".into());}
     real_directory(&child)?;
-    real_directory(&child.join("pages"))?;real_directory(&child.join("meshes"))?;
+    if crate::planetary::recognized(&child){real_directory(&child.join("terrain"))?;}else{real_directory(&child.join("pages"))?;real_directory(&child.join("meshes"))?;}
     let index=child.join("index.json");
     let meta=fs::symlink_metadata(&index).map_err(|e|e.to_string())?;
     if !meta.is_file()||meta.file_type().is_symlink()||!super::world_index(&child){return Err("Unrecognized archived world.".into());}
@@ -506,6 +508,18 @@ pub async fn archived_world_action(app:tauri::AppHandle,repository:String,id:Str
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test] fn planetary_world_archive_roundtrip(){
+        let temp=tempfile::tempdir().unwrap();let root=temp.path().canonicalize().unwrap();
+        let planet=root.join("outputs/unreal/Earth");
+        fs::create_dir_all(planet.join("terrain")).unwrap();
+        fs::write(planet.join("terrain/fixture.bin"),b"original terrain").unwrap();
+        fs::write(planet.join("index.json"),r#"{"schema":"ai3d.planetary-world.v1","body_id":"earth","revision":"test","datum":"EGM2008","max_level":0,"zone_level":5,"zone_count":6144,"source_tiles":6,"raw_bytes":26136,"nodata_samples":0}"#).unwrap();
+        let archived=archive_world(&root,&display_path(&planet)).unwrap();
+        assert!(!planet.exists());assert!(archived.join("terrain/fixture.bin").is_file());
+        let entries=archived_worlds(&root).unwrap();assert_eq!(entries.len(),1);
+        restore_archived_world(&root,&entries[0].id).unwrap();
+        assert_eq!(fs::read(planet.join("terrain/fixture.bin")).unwrap(),b"original terrain");
+    }
     #[test] fn asset_paths_are_local_and_typed(){
         let dir=std::env::temp_dir().join(format!("ai3d-asset-path-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir_all(&dir).unwrap();

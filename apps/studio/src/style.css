@@ -315,3 +315,38 @@ main.editor-main{padding:0;display:flex;flex-direction:column;overflow:hidden}
 .asset-inspector-viewport canvas{display:block;width:100%;height:100%}
 .asset-inspector aside{min-width:0;overflow-wrap:anywhere}
 @media(max-width:850px){.asset-inspector{grid-template-columns:1fr}.asset-card-grid{grid-template-columns:repeat(auto-fill,minmax(145px,1fr))}}
+
+/* Planetary import / compact zone selection. */
+#planet-zone-level{background:#151b24;color:inherit;border:1px solid #475469;border-radius:5px;padding:7px}
+.planet-zone,.planet-draft-status{color:#e4c882}
+.planet-region-warnings{color:#e4c882!important;white-space:pre-wrap}
+
+/* PS-001 named publishing destinations */
+.publishing-source-form{display:grid;gap:14px;max-width:760px}
+.publishing-source-form label{display:grid;gap:6px;font-weight:600}
+.publishing-source-form input{width:100%;font-weight:400}
+.publishing-source-card .section-head{align-items:flex-start;flex-wrap:wrap}
+.publishing-source-card h3{margin:0}
+.publishing-source-card .path{overflow-wrap:anywhere}
+.publishing-descriptor{background:#151b24;border:1px solid var(--line);border-radius:6px;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* PM-001: project manifests and explicit references, not pipeline output discovery. */
+.pm-active-name{display:block;overflow-wrap:anywhere;margin:5px 0 15px;color:var(--accent)}
+.pm-editor{max-width:640px;margin-bottom:20px}.pm-editor form{display:grid;gap:12px}.pm-editor label{display:grid;gap:6px;color:var(--muted)}
+.pm-editor .actions{flex-wrap:wrap}.pm-unassigned{margin-top:24px}.pm-unassigned h2{margin:0}
+.pm-asset-card{display:flex;flex-direction:column;gap:7px;min-width:0}.pm-asset-card>.project-card{width:100%;flex:1}.pm-asset-card>button[data-pm-action]{overflow-wrap:anywhere}.pm-asset-card .panel{min-width:0;overflow-wrap:anywhere}
+
+/* AL-002A: compact selectable inventory cards. */
+.pm-select-shell {position:relative; min-width:0; align-self:start;}
+.pm-select-shell .project-card {width:100%;}
+.pm-select-shell.pm-selected > button {outline:2px solid #75b5ff; outline-offset:-2px; background:#2c425c;}
+.pm-selection-mark {display:none;position:absolute;left:8px;top:8px;background:#285b93;color:white;border-radius:50%;width:24px;height:24px;line-height:24px;text-align:center;pointer-events:none;z-index:1;}
+.pm-selected .pm-selection-mark {display:block;}
+.pm-card-options {position:absolute;right:6px;top:6px;z-index:2;}
+.pm-card-options[open] {z-index:5;}
+.pm-card-options summary {list-style:none;cursor:pointer;border:1px solid #53647a;background:#202b38;color:white;border-radius:5px;padding:2px 9px;font-size:18px;line-height:24px;}
+.pm-card-options summary::-webkit-details-marker {display:none;}
+.pm-card-options > .panel {position:absolute;right:0;min-width:165px;display:grid;gap:5px;padding:8px;background:#202b38;}
+
+/* Spacecraft design fields */
+#spacecraft-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;align-items:start;}#spacecraft-form label{display:flex;flex-direction:column;gap:6px;min-width:0;}#spacecraft-form input,#spacecraft-form textarea{width:100%;box-sizing:border-box;}#spacecraft-form label:has(textarea),#spacecraft-form>p,#spacecraft-form>.actions{grid-column:1/-1;}#spacecraft-form textarea{min-height:110px;resize:vertical;background:var(--panel,#202a35);color:inherit;padding:10px;}

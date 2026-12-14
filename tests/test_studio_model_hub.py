@@ -7,6 +7,67 @@ from unittest.mock import patch
 from ai3d import studio_model_hub as hub
 
 class ModelHubTests(unittest.TestCase):
+    def test_reuse_pipeline_vlm_is_idempotent_and_preserves_reasoning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            weight = root / "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf"
+            projector = root / "Qwen2.5-VL-7B-Instruct-mmproj-BF16.gguf"
+            weight.write_bytes(b"weights")
+            projector.write_bytes(b"projector")
+            data = {"schema":"ai3d.model-hub.v1", "models":[
+                {"id":"server", "source":"server", "endpoint":"http://127.0.0.1:8080/v1", "model":str(weight)},
+                {"id":"reason", "source":"local"}], "assignments":{"vision":"server","reasoning":"reason"}}
+            recipes = [{"files":[{"component":"image-encoder","path":str(weight),"present":True},
+                                 {"component":"edit-projector","path":str(projector),"present":True}]}]
+            def classify(path):
+                return {"architecture":"qwen2vl","roles":["vision"]} if path == weight else {"architecture":"clip","roles":[]}
+            with patch.object(hub,"gguf_classification",side_effect=classify):
+                hub.reuse_pipeline_vision(root,data,recipes)
+                hub.reuse_pipeline_vision(root,data,recipes)
+            self.assertEqual(len(data["models"]),3)
+            self.assertEqual(data["assignments"]["reasoning"],"reason")
+            self.assertEqual(data["assignments"]["vision"],data["models"][-1]["id"])
+            self.assertEqual(hub.read_registry(root)["models"][-1]["projector"],str(projector))
+
+    def test_search_works_with_legacy_and_current_hub_signatures(self):
+        calls = []
+        model = SimpleNamespace(id="owner/model", pipeline_tag="image-text-to-text", downloads=123)
+        class Legacy:
+            def list_models(self, *, search, limit, sort, direction, token):
+                calls.append((search, limit, sort, direction, token))
+                return iter([model])
+        class Current:
+            def list_models(self, *, search, limit, sort, token):
+                calls.append((search, limit, sort, None, token))
+                return iter([model])
+        for api in (Legacy(), Current()):
+            with patch.object(hub, "hub", return_value=(api, None)):
+                self.assertEqual(hub.search(" vision ")[0]["repo"], "owner/model")
+        self.assertEqual(calls, [("vision", 30, "downloads", -1, False),
+                                 ("vision", 30, "downloads", None, False)])
+
+    def test_pipeline_discovery_works_without_direction_parameter(self):
+        class Current:
+            def list_models(self, *, search, pipeline_tag, limit, sort, token):
+                if (search, pipeline_tag, limit, sort, token) != ("GGUF", "image-text-to-text", 6, "downloads", False):
+                    raise AssertionError("Discovery filters changed")
+                return iter([SimpleNamespace(id="owner/vision-GGUF")])
+            def model_info(self, repo, **kwargs):
+                return SimpleNamespace(sha="a"*40, siblings=[], pipeline_tag="image-text-to-text", gated=False)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(hub, "hub", return_value=(Current(), None)), patch.object(hub, "catalogue", return_value=[]), patch.object(hub, "memory_budget", return_value={}), patch.object(hub, "screen_weight", return_value="unknown"):
+            result = hub.discover_pipeline(Path(tmp), {"role":"vision", "hardware":{}, "performance":{}})
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["inspected"], 1)
+        self.assertEqual(result["candidates"][0]["repo"], "owner/vision-GGUF")
+
+    def test_search_does_not_swallow_unrelated_provider_errors(self):
+        class Broken:
+            def list_models(self, *, search, limit, sort, token):
+                raise TypeError("unrelated provider error")
+        with patch.object(hub, "hub", return_value=(Broken(), None)):
+            with self.assertRaisesRegex(TypeError, "unrelated provider error"):
+                hub.search("vision")
+
     def test_cross_platform_cache_roots_and_custom_directories(self):
         import os
         import struct
@@ -228,9 +289,16 @@ class ModelHubTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root/"config").mkdir()
-            (root/"config/default.json").write_text(Path("config/default.json").read_text())
+            # The shipped config can refer to ~/models, where a developer
+            # may have an actual reusable Qwen VLM pair. Keep this empty
+            # catalogue fixture independent of installed host weights.
+            config = json.loads(Path("config/default.json").read_text(encoding="utf-8"))
+            for key in ("qwen_model_dir", "qwen_edit_model_dir", "hunyuan_models"):
+                config["paths"][key] = str(root / "fixture-models" / key)
+            (root/"config/default.json").write_text(json.dumps(config), encoding="utf-8")
             data = hub.inventory(root)
             self.assertEqual(len(data["catalogue"]), 5)
+            self.assertFalse(any(f["present"] for recipe in data["catalogue"] for f in recipe["files"]))
             self.assertFalse(hub.registry_path(root).exists())
 
     def test_pipeline_location_override_shared_and_persistent(self):

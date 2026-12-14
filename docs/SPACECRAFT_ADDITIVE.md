@@ -1,0 +1,5 @@
+# SC-004E — additive spacecraft assembly
+
+Approved semantic roles propulsion_detail, hull_detail and cabling are eligible for additive assembly, in addition to existing replacement slots. The shortlist ranks filename/description matches against the refinement request, capped at four per role; validation uses the full catalogue so existing selections remain valid. AI can propose up to eight component entries, with anchors engine_top (one copy per engine), hull_top and wing_top, bounded relative offsets, Euler rotations in degrees, uniform normalized size and optional Z reflection. The existing procedural geometry remains intact for additive entries. Actual imported GLB/glTF meshes are used in the exported preview. Saved designs without placement remain compatible.
+
+Mount positions are approximate; no physical collision detection, verified source orientation, arbitrary sockets, or exact overall envelope enforcement. Imported asset rights are not certified. Existing preview limit 16 MiB. Test build, reviewed fan classification, additive proposal, approve/save/reopen, export and mirrored rendering.

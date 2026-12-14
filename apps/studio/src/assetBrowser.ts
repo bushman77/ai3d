@@ -1,7 +1,9 @@
 import {invoke} from "@tauri-apps/api/core";
 import * as THREE from "three";
+import {analyzeOrientation,type OrientationAnalysis} from "./assetOrientation";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
+import {identifyTextureSource,imageFingerprint} from "./assemblyResources";
 
 export type Kit={id:string;name:string;source_archive:string;sha256:string;files:number;bytes:number;models:string[];license_files:string[]};
 export type Asset={key:string;name:string;paths:string[];preview:string|null;category:string};
@@ -57,9 +59,10 @@ function jsonOf(data:ArrayBuffer, path:string):any{
   return JSON.parse(new TextDecoder().decode(new Uint8Array(data,20,n)));
 }
 const mime=(p:string)=>(({png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",ktx2:"image/ktx2"} as Record<string,string>)[ext(p)]||"application/octet-stream");
-async function load(repository:string,kit:string,path:string){
+export async function loadKitModel(repository:string,kit:string,path:string,identifyResources=false){
   const data=await bytes(repository,kit,path),json=jsonOf(data,path);
   const urls=new Map<string,string>();
+  const imageHashes=new Map<string,string>();
   const origin="https://kit.invalid/";
   const base=new URL(path.split("/").map(encodeURIComponent).join("/"),origin);
   const manager=new THREE.LoadingManager();
@@ -79,6 +82,10 @@ async function load(repository:string,kit:string,path:string){
       catch(e){throw Error(path+" references "+uri+" (resolved as "+relative+"): "+String(e));}
       total+=resource.byteLength;if(total>128*1024*1024)throw Error("Preview exceeds 128 MiB");
       const url=URL.createObjectURL(new Blob([resource],{type:mime(relative)}));
+      if(identifyResources&&(json.images||[]).some((image:any)=>image.uri===uri)){
+        const fingerprint=await imageFingerprint(resource,mime(relative));
+        if(fingerprint)imageHashes.set(uri,fingerprint);
+      }
       urls.set(resolved.href,url);
     }
     manager.setURLModifier(url=>{
@@ -87,7 +94,37 @@ async function load(repository:string,kit:string,path:string){
       if(!result)throw Error("Unregistered preview resource");
       return result;
     });
-    return await new GLTFLoader(manager).parseAsync(data,new URL(".",base).href);
+    const result=await new GLTFLoader(manager).parseAsync(data,new URL(".",base).href);
+    if(identifyResources){
+      const hashes=new Map<number,string|undefined>();
+      // Use actual loader associations; do not infer extension-provided images.
+      for(const [object,association] of result.parser.associations){
+        if(!(object instanceof THREE.Texture))continue;
+        const index=(association as {textures?:number})?.textures;
+        if(index===undefined)continue;
+        const definition=json.textures?.[index];
+        if(!definition||Object.keys(definition.extensions??{}).length)continue;
+        const imageIndex=definition.source;
+        if(!Number.isInteger(imageIndex))continue;
+        const image=json.images?.[imageIndex];if(!image)continue;
+        if(!hashes.has(imageIndex)){
+          let key:string|undefined;
+          try{
+            if(typeof image.uri==="string"){
+              if(image.uri.startsWith("data:"))
+                key=await imageFingerprint(new TextEncoder().encode(image.uri).buffer,"data-uri");
+              else key=imageHashes.get(image.uri);
+            }else if(Number.isInteger(image.bufferView)&&typeof image.mimeType==="string"){
+              const encoded=await result.parser.getDependency("bufferView",image.bufferView);
+              if(encoded instanceof ArrayBuffer)key=await imageFingerprint(encoded,image.mimeType);
+            }
+          }catch{/* Unverifiable image: retain independent texture. */}
+          hashes.set(imageIndex,key);
+        }
+        const key=hashes.get(imageIndex);if(key)identifyTextureSource(object,key);
+      }
+    }
+    return result;
   }finally{for(const url of urls.values())URL.revokeObjectURL(url);}
 }
 function dispose(object:THREE.Object3D){
@@ -95,6 +132,27 @@ function dispose(object:THREE.Object3D){
   object.traverse(o=>{const m=o as THREE.Mesh;if(!m.isMesh)return;geometries.add(m.geometry);for(const mat of Array.isArray(m.material)?m.material:[m.material]){materials.add(mat);for(const value of Object.values(mat))if(value instanceof THREE.Texture)textures.add(value);}});
   textures.forEach(t=>{t.dispose();const image=t.source.data;if(typeof ImageBitmap!=="undefined"&&image instanceof ImageBitmap)image.close();});
   materials.forEach(m=>m.dispose());geometries.forEach(g=>g.dispose());
+}
+export type GeometryStats={dimensions:[number,number,number];bounds_min:[number,number,number];bounds_max:[number,number,number];triangles:number;meshes:number;materials:number;textures:number;pbr_materials:number;transparent_materials:number;skinned_meshes:number;orientation?:OrientationAnalysis|null};
+export function measureGeometry(object:THREE.Object3D):GeometryStats{
+  object.updateMatrixWorld(true);
+  const bounds=new THREE.Box3().setFromObject(object);
+  if(bounds.isEmpty())throw Error("No mesh bounds");
+  const size=bounds.getSize(new THREE.Vector3());
+  let triangles=0,meshes=0,skinned_meshes=0;
+  const materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>();
+  object.traverse(o=>{
+    const m=o as THREE.Mesh;if(!m.isMesh)return;
+    meshes++;if(m instanceof THREE.SkinnedMesh)skinned_meshes++;
+    triangles+=Math.floor((m.geometry.index?.count??m.geometry.getAttribute("position")?.count??0)/3)*(m instanceof THREE.InstancedMesh?m.count:1);
+    for(const mat of Array.isArray(m.material)?m.material:[m.material]){materials.add(mat);for(const value of Object.values(mat))if(value instanceof THREE.Texture)textures.add(value);}
+  });
+  if(!meshes||!triangles||![...size.toArray(),...bounds.min.toArray(),...bounds.max.toArray()].every(Number.isFinite))throw Error("No valid triangle geometry");
+  return {dimensions:size.toArray(),bounds_min:bounds.min.toArray(),bounds_max:bounds.max.toArray(),triangles,meshes,materials:materials.size,textures:textures.size,pbr_materials:[...materials].filter(m=>m instanceof THREE.MeshStandardMaterial).length,transparent_materials:[...materials].filter(m=>m.transparent||m.alphaTest>0).length,skinned_meshes,orientation:analyzeOrientation(object)};
+}
+export async function inspectKitGeometry(repository:string,kit:string,path:string):Promise<GeometryStats>{
+  const result=await loadKitModel(repository,kit,path);
+  try{return measureGeometry(result.scene);}finally{dispose(result.scene);}
 }
 function stage(renderer:THREE.WebGLRenderer,object:THREE.Object3D,w:number,h:number){
   const scene=new THREE.Scene();scene.background=new THREE.Color(0x222c38);
@@ -130,7 +188,7 @@ async function drain(){
     const placeholder=job.img.parentElement?.querySelector(".asset-placeholder");
     if(placeholder)placeholder.textContent="Rendering preview…";
     try{
-      const gltf=await load(job.repository,job.kit,job.path);object=gltf.scene;
+      const gltf=await loadKitModel(job.repository,job.kit,job.path);object=gltf.scene;
       if(job.epoch!==epoch)continue;
       thumbRenderer??=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
       const {scene,camera}=stage(thumbRenderer,object,240,180);
@@ -189,14 +247,14 @@ export function mountAssetInspector(host:HTMLElement,repository:string,kit:Kit,a
   const viewport=host.querySelector<HTMLElement>(".asset-inspector-viewport")!,status=host.querySelector<HTMLElement>(".asset-inspector-status")!,stats=host.querySelector<HTMLElement>(".asset-inspector-stats")!;
   if(!asset.preview){status.textContent="Interactive preview requires GLB or glTF. Other source formats remain available.";return ()=>{};}
   void (async()=>{try{
-    const result=await load(repository,kit.id,asset.preview!);if(closed){dispose(result.scene);return;}object=result.scene;
+    const result=await loadKitModel(repository,kit.id,asset.preview!);if(closed){dispose(result.scene);return;}object=result.scene;
     renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));
     const w=Math.max(viewport.clientWidth,1),h=Math.max(viewport.clientHeight,1);
-    const {scene,camera,center,size}=stage(renderer,object,w,h);viewport.append(renderer.domElement);
+    const {scene,camera,center}=stage(renderer,object,w,h);viewport.append(renderer.domElement);
     controls=new OrbitControls(camera,renderer.domElement);controls.target.copy(center);controls.enableDamping=true;controls.update();
-    let triangles=0,meshes=0;const materials=new Set<THREE.Material>();
-    object.traverse(o=>{const m=o as THREE.Mesh;if(!m.isMesh)return;meshes++;triangles+=(m.geometry.index?.count??m.geometry.attributes.position?.count??0)/3*(m instanceof THREE.InstancedMesh?m.count:1);for(const mat of Array.isArray(m.material)?m.material:[m.material])materials.add(mat);});
-    stats.textContent="Dimensions (source units): "+[size.x,size.y,size.z].map(n=>n.toFixed(3)).join(" × ")+" · "+Math.floor(triangles).toLocaleString()+" triangles · "+meshes+" meshes · "+materials.size+" materials";
+    const measured=measureGeometry(object);
+    stats.textContent="Dimensions (source units): "+measured.dimensions.map(n=>n.toFixed(3)).join(" × ")+" · "+measured.triangles.toLocaleString()+" triangles · "+measured.meshes+" meshes · "+measured.materials+" materials · "+measured.textures+" textures"+(measured.skinned_meshes?" · "+measured.skinned_meshes+" skinned meshes":"");
+    if(measured.orientation){const o=measured.orientation;stats.textContent+=" · "+o.shape+" · mount "+(o.mounting_up?o.mounting_up.map((n,j)=>n?((n>0?"+":"-")+"XYZ"[j]):"").join("")+" (heuristic)":"unresolved; source axes retained");}
     status.textContent="Drag to orbit · scroll to zoom · right-drag to pan";
     resize=new ResizeObserver(()=>{if(!renderer)return;const w=Math.max(viewport.clientWidth,1),h=Math.max(viewport.clientHeight,1);camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false);});resize.observe(viewport);
     const tick=()=>{if(closed||!renderer)return;controls?.update();renderer.render(scene,camera);frame=requestAnimationFrame(tick);};tick();

@@ -4,6 +4,7 @@ No model code is imported or executed. The registry is local to the checkout,
 and assignments are preferences, not a change to the existing CLI pipeline.
 """
 import json
+from inspect import signature
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -145,12 +146,20 @@ def hub():
         raise RuntimeError("Install the Studio Model Hub environment using apps/studio/README.md.") from exc
     return HfApi(endpoint=ENDPOINT), hf_hub_download
 
+def list_popular_models(api, **filters):
+    """Use the installed SDK's supported signature, without version pinning."""
+    kwargs = dict(sort="downloads", token=False, **filters)
+    # Older SDKs accept direction=-1; newer SDKs removed it and sort descending.
+    if "direction" in signature(api.list_models).parameters:
+        kwargs["direction"] = -1
+    return api.list_models(**kwargs)
+
+
 def search(query):
     require(isinstance(query, str) and 0 < len(query.strip()) <= 200, "Enter a model search term")
     api, _ = hub()
     return [dict(repo=m.id, task=m.pipeline_tag or "", downloads=m.downloads or 0)
-            for m in api.list_models(search=query.strip(), limit=30, sort="downloads",
-                                     direction=-1, token=False)]
+            for m in list_popular_models(api, search=query.strip(), limit=30)]
 
 def inspect(repo):
     repo = repository(repo)
@@ -246,14 +255,14 @@ def discover_pipeline(root, req):
         recipes = []
     known = {r["repo"]: r for r in recipes}
     tag, term = DISCOVERY[role]
-    kwargs = dict(limit=6, sort="downloads", direction=-1, token=False)
+    kwargs = dict(limit=6)
     if tag: kwargs["pipeline_tag"] = tag
     if term: kwargs["search"] = term
     # Include existing recipe families even when publisher tags are absent.
     repos = list(known)
     errors = []
     try:
-        for model in api.list_models(**kwargs):
+        for model in list_popular_models(api, **kwargs):
             if model.id not in repos:
                 repos.append(model.id)
     except Exception as exc:
@@ -811,17 +820,57 @@ def scan_local_gguf(root):
                 warnings.append(f"{source}: {exc}")
     return result()
 
+def reuse_pipeline_vision(root, data, recipes):
+    """Expose the configured Qwen VLM pair without copying or downloading weights."""
+    parts = {f["component"]: f for r in recipes for f in r["files"]}
+    encoder, projector = parts.get("image-encoder"), parts.get("edit-projector")
+    if not encoder or not projector or not encoder["present"] or not projector["present"]:
+        return
+    weight, proj = Path(encoder["path"]), Path(projector["path"])
+    # Only the known configured pair; do not guess compatibility for other models.
+    if not (weight.name.lower().startswith("qwen2.5-vl-7b-instruct-")
+            and proj.name.lower().startswith("qwen2.5-vl-7b-instruct-mmproj-")):
+        return
+    if "vision" not in gguf_classification(weight)["roles"] or gguf_classification(proj)["architecture"] not in ("clip", "mmproj"):
+        return
+    existing = next((m for m in data["models"] if m.get("source") == "local"
+        and m.get("path") and m.get("projector")
+        and Path(m["path"]).resolve() == weight.resolve()
+        and Path(m["projector"]).resolve() == proj.resolve()), None)
+    changed = False
+    if existing is None:
+        existing = dict(id=uuid.uuid4().hex, name="Qwen2.5-VL-7B-Instruct (shared pipeline weights)",
+            role="vision", roles=["vision"], source="local", path=str(weight),
+            projector=str(proj), backend="llama.cpp")
+        data["models"].append(existing)
+        changed = True
+    # Preserve defaults except a loopback server vision alias for these exact weights.
+    current = data["assignments"].get("vision")
+    selected = next((m for m in data["models"] if m["id"] == current), None)
+    if selected and selected.get("source") == "server":
+        url = urlsplit(selected.get("endpoint", ""))
+        model = Path(selected.get("model", ""))
+        if (url.scheme == "http" and url.hostname == "127.0.0.1"
+                and url.path.rstrip("/") == "/v1" and model.is_absolute()
+                and model.resolve() == weight.resolve()):
+            data["assignments"]["vision"] = existing["id"]
+            changed = True
+    if changed:
+        save_registry(root, data)
+
+
 def inventory(root):
     import importlib.util
     data = read_registry(root)
+    try:
+        recipes, warning = catalogue(root), None
+        reuse_pipeline_vision(root, data, recipes)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        recipes, warning = [], f"Pipeline catalogue unavailable: {exc}. Existing models and Hub browsing remain available."
     for model in data["models"]:
         if model.get("path"):
             model["file"] = file_status(Path(model["path"]))
         classify_record(model)
-    try:
-        recipes, warning = catalogue(root), None
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        recipes, warning = [], f"Pipeline catalogue unavailable: {exc}. Existing models and Hub browsing remain available."
     return dict(catalogue=recipes, catalogue_warning=warning, models=data["models"], assignments=data["assignments"],
                 hub_available=importlib.util.find_spec("huggingface_hub") is not None,
                 download_directory=data.get("download_directory", ""),

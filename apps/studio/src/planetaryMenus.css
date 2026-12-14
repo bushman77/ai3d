@@ -1,0 +1,28 @@
+/* Planetary editor menus: overlay the scene, never resize it when opened. */
+.planet-toolbar .editor-name{min-width:0}
+.planet-toolbar .planet-context{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.planet-menubar{position:relative;z-index:12;display:flex;align-items:center;flex-wrap:wrap;gap:2px;padding:3px 10px;background:var(--panel);border-bottom:1px solid var(--line);flex:none;font-size:12px}
+.planet-menubar[hidden],.planet-menubar [hidden],.planet-statusbar [hidden]{display:none!important}
+.planet-menu{position:relative;flex:none}
+.planet-menu-trigger{border:1px solid transparent;background:transparent;border-radius:4px;font-size:12px;padding:6px 10px;white-space:nowrap}
+.planet-menu-trigger span{color:var(--muted);font-size:10px;margin-left:4px}
+.planet-menu-trigger[aria-expanded="true"]{background:#33435a;border-color:#698ab4}
+.planet-menu-popover{position:absolute;top:calc(100% + 4px);left:0;width:min(340px,calc(100vw - 32px));box-sizing:border-box;padding:12px;display:flex;flex-direction:column;gap:8px;background:#202731;border:1px solid #465365;border-radius:7px;box-shadow:0 8px 24px #0008;overflow:auto;overscroll-behavior:contain}
+.planet-menu-popover h3{font-size:12px;letter-spacing:.02em;margin:0 0 2px;color:#d9e4f2;font-weight:600}
+.planet-menu-popover button{width:100%;font-size:12px;padding:7px 9px}
+.planet-menu-field{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:12px;color:#b6c3d4}
+.planet-menu-field select,.planet-menu-field input{box-sizing:border-box;width:100%;min-width:0;max-width:100%;font:inherit;color:#e5eaf2;background:#151b24;border:1px solid #475469;border-radius:5px;padding:7px}
+.planet-menu-field select:focus-visible,.planet-menu-trigger:focus-visible{outline:2px solid #a8caff;outline-offset:2px}
+.planet-coordinate-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.planet-menu-check{display:flex;align-items:center;gap:8px;cursor:pointer;padding:3px 0}
+.planet-menu-check input{width:auto!important;margin:0;accent-color:#8db7ed}
+.planet-menu-popover .planet-layer-controls{display:flex;flex-direction:column;gap:8px!important;margin:0!important}
+.planet-menu-popover p{font-size:12px;margin:0;line-height:1.5;overflow-wrap:anywhere}
+.planet-menu-help{color:var(--muted)}
+.planet-menu-divider{height:1px;background:var(--line);flex:none;margin:2px 0}
+.planet-menubar-spacer{flex:1;min-width:4px}
+.planet-access-indicator{color:#e4c882;font-size:11px;padding:4px 8px;border-left:1px solid var(--line);white-space:nowrap}
+.planet-statusbar{flex:none;display:flex;align-items:center;min-width:0;background:#1b212a;border-top:1px solid var(--line)}
+.planet-statusbar .editor-status{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 12px;font-size:11px}
+.planet-statusbar .editor-status.error{white-space:normal;overflow:auto;max-height:90px}
+.planet-warning-link{flex:none;font-size:11px;color:#e4c882;padding:4px 8px;margin:2px 8px 2px 0}

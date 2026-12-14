@@ -1,0 +1,3 @@
+# SC-004D — batch semantic classification
+
+Open an imported kit (not a model inspector), choose Classify unreviewed assets. One GLB/glTF preview per grouped asset is submitted in six-item batches. The reasoning provider is reused per batch via existing runtime handling. Progress and pause after current request, retry/resume, paged review, per-item exclusions and explicit bulk approval are supported. No approved classification is overwritten. Bulk saves are atomic; proposals are session-only. No vision/geometry inspection or publication approval. Managed server may unload between batches. Test compilation, partial pause/resume, exact index validation, exclusions, existing record preservation and persistence.

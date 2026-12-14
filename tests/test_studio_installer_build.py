@@ -57,6 +57,17 @@ class InstallerDispatchTests(unittest.TestCase):
         self.assertIn("--workflow",run.call_args.args)
         self.assertEqual(run.call_args.args[-2:],("--commit",sha))
 
+class InstallerTestMenuTests(unittest.TestCase):
+    def test_menu_runs_spatial_and_resource_regressions(self):
+        with patch.object(build, "npm_command", return_value="npm"), \
+                patch.object(build, "git", return_value="apps/studio/package-lock.json"), \
+                patch.object(build, "run") as run:
+            build.tests()
+        commands = [call.args for call in run.call_args_list]
+        self.assertIn(("npm", "run", "test:spatial"), commands)
+        self.assertLess(commands.index(("npm", "run", "build")),
+                        commands.index(("npm", "run", "test:spatial")))
+
 class InstallerManifestTests(unittest.TestCase):
     def test_pipeline_payload_allowlist(self):
         for name in ("ai3d/cli.py","config/default.json","tools/unreal/UnrealInterchange.csproj","pipelines/image_to_3d.py"):

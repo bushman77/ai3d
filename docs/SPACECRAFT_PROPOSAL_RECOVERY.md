@@ -1,0 +1,5 @@
+# Spacecraft proposal validation and recovery
+
+Replacement slots (engines, cockpit, sensor) have generator-owned placement. The AI proposal resolver removes redundant placement from those slots and collapses identical entries, reporting normalization to the user. Different assets competing for a replacement slot are rejected, never silently selected. Additive placement is unchanged and all catalogue and layout validation remains mandatory. A rejected model proposal receives one corrective inference request; provider errors are not retried. No design is modified until the user approves and saves a valid proposal.
+
+Propose tuning only is an independent mode for visual proportion/color/detail changes. It asks only for native procedural tuning parameters, keeps the entire saved component list and placements, validates tuning, and retries invalid output once. It does not select new imported assets. Tests cover replacement normalization, duplicate removal, additive placement preservation and conflicting replacement rejection.

@@ -7,6 +7,7 @@ use std::{fs, path::{Path,PathBuf}, sync::{Mutex,atomic::{AtomicBool,Ordering}},
 use tauri::Manager;
 const LIMIT:usize=1000;
 static LOCK:Mutex<Option<fs::File>>=Mutex::new(None);
+static RESOURCE_GATE:Mutex<()>=Mutex::new(());
 static EXITING:AtomicBool=AtomicBool::new(false);
 static SCHEDULER_ERROR:Mutex<String>=Mutex::new(String::new());
 #[derive(Clone,Debug,Serialize,Deserialize)]
@@ -100,6 +101,7 @@ fn reconcile(q:&mut Queue)->Result<bool,String>{
     Ok(changed)
 }
 fn tick(app:&tauri::AppHandle)->Result<(),String>{
+    let Ok(_resource)=RESOURCE_GATE.try_lock() else{return Ok(());};
     if EXITING.load(Ordering::SeqCst){return Ok(());}
     with_queue(app,|p,q|{
         if reconcile(q)?{save(p,q)?;}
@@ -214,4 +216,18 @@ mod tests{
         save(&p,&q).unwrap();let q=read(&p).unwrap();
         assert_eq!(q.jobs[0].id,"one");assert_eq!(next(&q,Path::new("/workspace")),None);
     }
+}
+
+pub(crate) fn reserve_reasoning(app:&tauri::AppHandle,root:&Path)->Result<std::sync::MutexGuard<'static,()>,String>{
+    let guard=RESOURCE_GATE.try_lock().map_err(|_|"Another inference operation or dispatch is in progress. Retry shortly.")?;
+    if EXITING.load(Ordering::SeqCst){return Err("Studio is exiting.".into());}
+    #[cfg(target_os="linux")]
+    with_queue(app,|p,q|{
+        if reconcile(q)?{save(p,q)?;}
+        if q.jobs.iter().any(active)||character_jobs::runner_busy(root)?{return Err("Character generation is active. Finish or cancel it before reasoning.".into());}Ok(())
+    })?;
+    #[cfg(not(target_os="linux"))]
+    {let _=(app,root);return Err("Managed reasoning resource coordination currently requires Linux.".into());}
+    #[cfg(target_os="linux")]
+    Ok(guard)
 }
