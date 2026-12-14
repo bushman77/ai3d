@@ -87,6 +87,24 @@ fn save(dir:&Path,project:&str,design:Design,update:bool)->Result<Design,String>
     if update{temp.persist(&path).map_err(|e|e.to_string())?;}else{temp.persist_noclobber(&path).map_err(|e|e.to_string())?;}
     Ok(design)
 }
+// Delete only the two known project-owned files, under the same lock as save
+// and preview storage. The preview is regenerable, so remove it first.
+fn delete_design(dir:&Path,project:&str,id:&str,confirmed:bool)->Result<(),String>{
+    if !confirmed{return Err("Confirm spacecraft deletion first.".into());}
+    if !super::project_manager::valid_id(id){return Err("Invalid design ID.".into());}
+    let design_path=dir.join(format!("{id}.json"));
+    let preview_path=dir.join(format!("{id}.preview.glb"));
+    read(&design_path,project)?;
+    let has_preview=match fs::symlink_metadata(&preview_path){
+        Ok(m) if m.is_file()&&!m.file_type().is_symlink()=>true,
+        Ok(_)=>return Err("Unsafe preview destination; nothing deleted.".into()),
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>false,
+        Err(e)=>return Err(e.to_string()),
+    };
+    if has_preview{fs::remove_file(&preview_path).map_err(|e|format!("Could not remove spacecraft preview: {e}"))?;}
+    fs::remove_file(&design_path).map_err(|e|format!("Could not remove spacecraft design: {e}. The local preview may have been removed; regenerate it if needed."))?;
+    Ok(())
+}
 fn root(app:tauri::AppHandle,repository:&str)->Result<PathBuf,String>{
     let root=super::checked_root(&super::load_settings(app)?.repository)?;
     if super::checked_root(repository)?!=root{return Err("Workspace changed.".into());}Ok(root)
@@ -105,6 +123,14 @@ pub async fn spacecraft_save(app:tauri::AppHandle,repository:String,project_id:S
         let workspace=root(app,&repository)?;
         super::asset_library::validate_ship_components(&workspace,&design.components)?;
         save(&directory(&workspace,&project_id)?,&project_id,design,update)
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn spacecraft_delete(app:tauri::AppHandle,repository:String,project_id:String,design_id:String,confirmed:bool)->Result<(),String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let _guard=LOCK.lock().map_err(|_|"Spacecraft lock unavailable.")?;
+        let workspace=root(app,&repository)?;
+        delete_design(&directory(&workspace,&project_id)?,&project_id,&design_id,confirmed)
     }).await.map_err(|e|e.to_string())?
 }
 #[cfg(test)]
@@ -129,6 +155,48 @@ mod tests{
         assert_eq!(loaded.runtime_budget.unwrap().texture_mib,64);assert_eq!(loaded.budget.texture_mib,128);
         d.optimization_profile.as_mut().unwrap().version=2;assert!(save(dir.path(),"spacenova",d.clone(),true).is_err());
         d.optimization_profile.as_mut().unwrap().version=1;d.optimization_profile.as_mut().unwrap().inventory_sha256="bad".into();assert!(save(dir.path(),"spacenova",d,true).is_err());
+    }
+    #[test] fn spacecraft_delete_removes_only_selected_design_and_preview(){
+        let dir=tempfile::tempdir().unwrap();let root=dir.path();let d=sample();
+        save(root,"spacenova",d.clone(),false).unwrap();
+        let mut other=d.clone();other.id="sunracer-two".into();other.runtime_id="scout-two".into();
+        save(root,"spacenova",other,false).unwrap();
+        fs::write(root.join("sunracer.preview.glb"),b"preview").unwrap();
+        fs::write(root.join("sunracer-two.preview.glb"),b"other preview").unwrap();
+        fs::write(root.join("sunracer.published.glb"),b"unrelated artifact").unwrap();
+        assert!(delete_design(root,"spacenova","sunracer",false).is_err());
+        assert!(delete_design(root,"other","sunracer",true).is_err());
+        assert!(delete_design(root,"spacenova","../sunracer",true).is_err());
+        assert!(root.join("sunracer.json").exists());
+        assert!(root.join("sunracer.preview.glb").exists());
+        delete_design(root,"spacenova","sunracer",true).unwrap();
+        assert!(!root.join("sunracer.json").exists());
+        assert!(!root.join("sunracer.preview.glb").exists());
+        assert_eq!(list(root,"spacenova").unwrap()[0].id,"sunracer-two");
+        assert!(root.join("sunracer-two.preview.glb").exists());
+        assert!(root.join("sunracer.published.glb").exists());
+        // A replacement design can reuse its freed design and runtime IDs.
+        save(root,"spacenova",d,false).unwrap();
+        delete_design(root,"spacenova","sunracer",true).unwrap();
+        assert!(!root.join("sunracer.json").exists());
+    }
+    #[test] fn spacecraft_delete_rejects_unsafe_preview_without_removing_design(){
+        let dir=tempfile::tempdir().unwrap();let root=dir.path();
+        save(root,"spacenova",sample(),false).unwrap();
+        fs::create_dir(root.join("sunracer.preview.glb")).unwrap();
+        assert!(delete_design(root,"spacenova","sunracer",true).is_err());
+        assert!(root.join("sunracer.json").exists());
+        assert!(root.join("sunracer.preview.glb").is_dir());
+    }
+    #[cfg(unix)]
+    #[test] fn spacecraft_delete_rejects_symlink_preview(){
+        let dir=tempfile::tempdir().unwrap();let root=dir.path();
+        save(root,"spacenova",sample(),false).unwrap();
+        fs::write(root.join("other.glb"),b"keep").unwrap();
+        std::os::unix::fs::symlink(root.join("other.glb"),root.join("sunracer.preview.glb")).unwrap();
+        assert!(delete_design(root,"spacenova","sunracer",true).is_err());
+        assert!(root.join("sunracer.json").exists());
+        assert_eq!(fs::read(root.join("other.glb")).unwrap(),b"keep");
     }
     #[test] fn spacecraft_create_edit_and_reload(){
         let dir=tempfile::tempdir().unwrap();let d=sample();
