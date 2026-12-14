@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import {loadKitModel} from "./assetBrowser";
 import {deduplicateAssemblyResources} from "./assemblyResources";
+import {inventoryTexturePlan,applyTexturePlan,type TexturePlan} from "./textureOptimizer";
 import {defaultBudget,measureAssemblyCost,evaluateBudget,enforceBudget,type GeometryBudget,type BudgetReport} from "./assemblyBudget";
 import {inspectInterference,type MountIntent,type CollisionReport} from "./spatialCollision";
 import {analyzeOrientation,mountingCorrection,type OrientationAnalysis} from "./assetOrientation";
@@ -198,11 +199,16 @@ export async function preflightShipProposal(d:ShipSpec,repository:string,existin
   finally{disposeShip(root);}
 }
 export function disposeShip(root:THREE.Object3D){const materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>(),geometries=new Set<THREE.BufferGeometry>();root.traverse(o=>{if(o instanceof THREE.Mesh){geometries.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material]){materials.add(m);for(const v of Object.values(m))if(v instanceof THREE.Texture)textures.add(v);}}});textures.forEach(t=>{t.dispose();const image=t.source.data;if(typeof ImageBitmap!=="undefined"&&image instanceof ImageBitmap)image.close();});geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());}
-export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:number,diagnostics:CollisionReport,budget:BudgetReport)=>void){
+export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:number,diagnostics:CollisionReport,budget:BudgetReport)=>void,approvedTexturePlan?:TexturePlan){
   const root=await assembleShip(d,repository);
   try{
     const limit=16*1024*1024;
-    for(const maxTextureSize of [1024,512]){
+    const texturePlan=inventoryTexturePlan(root,(d.budget??defaultBudget).texture_mib);
+    if(approvedTexturePlan)applyTexturePlan(root,approvedTexturePlan);
+    const optimizedCost=approvedTexturePlan?measureAssemblyCost(root):undefined;
+    // Do not silently reduce an approved plan further. Ordinary previews retain
+    // the existing global cap and fallback behaviour.
+    for(const maxTextureSize of approvedTexturePlan?[Infinity]:[1024,512]){
       const data=await new GLTFExporter().parseAsync(root,{binary:true,maxTextureSize});
       if(!(data instanceof ArrayBuffer))throw Error("Expected binary GLB.");
       if(data.byteLength<=limit){
@@ -212,10 +218,11 @@ export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:n
         catch(e){throw Error("Generated GLB failed re-import validation: "+String(e));}
         let exportedCost;
         try{exportedCost=measureAssemblyCost(loaded.scene);}finally{disposeShip(loaded.scene);}
-        const report:BudgetReport={...root.userData.performanceBudget,exported_cost:exportedCost};
+        const report:BudgetReport={...root.userData.performanceBudget,exported_cost:exportedCost,texture_plan:texturePlan,texture_plan_applied:!!approvedTexturePlan,optimized_source_cost:optimizedCost};
         onPlaced?.((root.userData.surfaceAttachments as SurfacePlacementReport[]).length,root.userData.collisionDiagnostics as CollisionReport,report);
         return new Uint8Array(data);
       }
+      if(approvedTexturePlan)throw Error("Approved optimized GLB exceeds 16 MiB; previous preview preserved. Reduce the texture budget or simplify components.");
       if(maxTextureSize===512)throw Error("Preview GLB is "+(data.byteLength/1048576).toFixed(2)+" MiB even with 512 px textures; limit is 16 MiB. Remove a component or simplify its mesh.");
     }
     throw Error("Preview export failed.");

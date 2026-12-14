@@ -229,3 +229,40 @@ test("OPT-001 preserves custom shader hooks and incompatible clipping planes",()
   const c=pbr(null),d=pbr(null);d.clippingPlanes=[new THREE.Plane(new THREE.Vector3(1,0,0),0)];
   assert.equal(deduplicateAssemblyResources(pair(c,d)).materials_removed,0);
 });
+
+const optimizerSource=await readFile(new URL("../src/textureOptimizer.ts",import.meta.url),"utf8");
+const optimizerJs=ts.transpileModule(optimizerSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/from ["']three["']/g,"from "+JSON.stringify(import.meta.resolve("three")));
+const {planTextureResizes,inventoryTexturePlan,applyTexturePlan}=await import("data:text/javascript;base64,"+Buffer.from(optimizerJs).toString("base64"));
+const textureEntry=(id,opts={})=>({id,name:"texture "+id,maps:["map"],hosts:["detail_sensor"],width:2048,height:1024,mips:true,resizable:true,primary:false,unknown:false,...opts});
+test("OPT-002 keeps aspect ratio, prioritizes primary surfaces, never upscales",()=>{
+  const plan=planTextureResizes([textureEntry(0,{primary:true}),textureEntry(1),textureEntry(2,{width:64,height:32})],128);
+  assert.deepEqual(plan.entries.map(r=>[r.targetWidth,r.targetHeight]),[[1024,512],[512,256],[64,32]]);
+  assert.equal(plan.changed,2);assert.ok(plan.afterMiB<plan.beforeMiB);
+});
+test("OPT-002 reduces details before primary surfaces and respects budget",()=>{
+  const entries=[textureEntry(0,{primary:true,width:1024,height:1024}),textureEntry(1,{width:512,height:512})];
+  const plan=planTextureResizes(entries,6);
+  assert.equal(plan.entries[0].targetWidth,1024);assert.ok(plan.entries[1].targetWidth<512);assert.ok(plan.afterMiB<=6);
+  assert.deepEqual(plan,planTextureResizes(entries,6));
+});
+test("OPT-002 keeps unsupported and unknown textures and reports impossible budget",()=>{
+  const entries=[textureEntry(0,{resizable:false}),textureEntry(1,{unknown:true,resizable:false,width:0,height:0}),textureEntry(2)];
+  const plan=planTextureResizes(entries,.01);
+  assert.equal(plan.unknown,1);assert.equal(plan.entries[0].targetWidth,2048);assert.equal(plan.entries[2].targetWidth,128);
+  assert.ok(plan.afterMiB>plan.targetMiB);
+  assert.throws(()=>planTextureResizes(entries,0),/Invalid texture/);
+});
+test("OPT-002 shared textures retain highest priority and map usage",()=>{
+  const t=new THREE.Texture({width:1024,height:512});
+  const core=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial({map:t}));core.name="hull";
+  const detail=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial({normalMap:t}));detail.name="detail_sensor";
+  const root=new THREE.Group().add(core,detail);
+  const plan=inventoryTexturePlan(root,128);
+  assert.equal(plan.entries.length,1);assert.equal(plan.entries[0].primary,true);
+  assert.deepEqual(plan.entries[0].maps,["map","normalMap"]);assert.equal(plan.changed,0);
+  assert.throws(()=>applyTexturePlan(root,{...plan,changed:1}),/inventory or budget changed/);
+});
+test("OPT-002 RGBA8 mip estimate matches assembly accounting",()=>{
+  const t=new THREE.Texture({width:257,height:129});const root=pair(pbr(t),pbr(t));
+  near(inventoryTexturePlan(root,128).beforeMiB,measureAssemblyCost(root).texture_mib);
+});

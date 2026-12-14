@@ -19,7 +19,7 @@ async function editPreview(repository:string,index:number,placement:ShipPlacemen
   try{
     let diagnostics:CollisionReport|null=null,budgetResult:BudgetReport|null=null;
     const bytes=await exportShip(next,repository,(_,report,budget)=>{diagnostics=report;budgetResult=budget;});
-    if(ticket===epoch){preview=next;visualReview=null;previewBytes=bytes;collisionReport=diagnostics;performanceReport=budgetResult;previewDirty=true;notice="Unsaved viewport edit · surface placement, interference and budgets recalculated.";}
+    if(ticket===epoch){preview=next;visualReview=null;previewBytes=bytes;collisionReport=diagnostics;performanceReport=budgetResult;previewDirty=true;notice="Unsaved viewport edit · standard export restored; surface placement, interference and budgets recalculated.";}
   }catch(e){if(ticket===epoch){error=String(e);notice="Edit rejected; previous preview retained.";}}
   finally{if(ticket===epoch){pending=false;render();}}
 }
@@ -73,6 +73,17 @@ function resourceSavings(r:BudgetReport){
   const b=r.original_cost;if(!b)return "";
   return '<p><strong>Lossless resource deduplication</strong> · materials '+b.materials+' → '+r.cost.materials+' · textures '+b.textures+' → '+r.cost.textures+' · source texture estimate '+b.texture_mib.toFixed(2)+' → '+r.cost.texture_mib.toFixed(2)+' MiB</p>';
 }
+function textureInspector(r:BudgetReport){
+  const plan=r.texture_plan;if(!plan)return "";
+  const dims=(w:number,h:number)=>w&&h?w+" × "+h:"Unknown";
+  const rows=plan.entries.map(t=>'<tr><td>'+esc(t.name)+'<br><small>'+esc(t.maps.join(", "))+'</small></td><td>'+esc(t.hosts.join(", "))+'</td><td>'+dims(t.width,t.height)+'</td><td>'+dims(t.targetWidth,t.targetHeight)+'</td><td>'+t.afterMiB.toFixed(2)+'</td><td>'+(!t.resizable?"Keep · unsupported":t.width===t.targetWidth&&t.height===t.targetHeight?"Keep":"Resize")+'</td></tr>').join("");
+  return '<section class="panel"><h3>Texture inspector · OPT-002</h3><p>'+plan.changed+' of '+plan.entries.length+' textures proposed for resizing · '+plan.beforeMiB.toFixed(2)+' → '+plan.afterMiB.toFixed(2)+' MiB estimated known source memory · target '+plan.targetMiB.toFixed(2)+' MiB</p>'+
+    (plan.unknown?'<p class="notice">'+plan.unknown+' unknown texture(s); target cannot be fully verified.</p>':"")+
+    (plan.afterMiB>plan.targetMiB?'<p class="notice error">Target not reached within resolution floors.</p>':"")+
+    '<details><summary>Review per-texture changes</summary><div style="overflow:auto"><table style="width:100%;text-align:left"><thead><tr><th>Texture / maps</th><th>Assembly hosts</th><th>Source</th><th>Proposed</th><th>Est. MiB</th><th>Action</th></tr></thead><tbody>'+rows+'</tbody></table></div></details>'+
+    '<p class="muted">Primary surfaces: up to 1024 px; additive details: up to 512 px. Further reductions preserve primary colour/normal maps first. Resizing is lossy, does not reduce texture count, and never edits kit assets. Source budget remains authoritative. Ordinary regeneration and viewport edits restore the standard export path.</p>'+
+    (r.texture_plan_applied?'<p>Approved plan applied to this preview. Re-import cost is shown above.</p>':previewDirty?'<p>Save viewport edits before applying a texture plan.</p>':plan.changed?button("optimize-textures","Apply plan and regenerate preview"):'<p>No eligible resize proposed.</p>')+'</section>';
+}
 function performancePanel(){
   const r=performanceReport;if(!r)return "";
   const metrics=[["Triangles","triangles"],["Unique materials","materials"],["Unique textures","textures"],["Estimated source texture MiB (RGBA8 + mips)","texture_mib"]] as const;
@@ -87,7 +98,7 @@ export function spacecraftView(repository:string,project:string,components:()=>s
   const status=(error?'<p class="notice error" role="alert">'+esc(error)+'</p>':"")+(notice?'<p class="notice" role="status">'+esc(notice)+'</p>':"");
   const tabs='<div class="character-library-tabs">'+["designs","components","generators"].map(t=>'<button type="button" data-sc-action="tab-'+t+'" aria-pressed="'+(tab===t)+'">'+t[0].toUpperCase()+t.slice(1)+'</button>').join("")+'</div>';
   if(tab==="components")return '<h1>Spacecraft</h1>'+tabs+components();
-  if(preview&&tab==="designs")return '<h1>'+esc(preview.name)+' · Procedural preview</h1>'+tabs+status+'<div class="actions">'+button("close-preview","Back to designs")+(previewDirty?button("save-preview-edits","Save viewport edits"):"")+'</div><div data-sc-preview style="height: min(65vh, 720px); min-height: 320px; width:100%; overflow:hidden"></div><p class="muted">Original native procedural draft · bow +X, up +Y · AI-tunable native geometry · Imported parts include additive attachments · surface-aligned additive mounts · select an attachment to edit; linked copies update on release. Orientation and license review required.</p>'+visualReviewPanel()+performancePanel()+collisionPanel();
+  if(preview&&tab==="designs")return '<h1>'+esc(preview.name)+' · Procedural preview</h1>'+tabs+status+'<div class="actions">'+button("close-preview","Back to designs")+(previewDirty?button("save-preview-edits","Save viewport edits"):"")+'</div><div data-sc-preview style="height: min(65vh, 720px); min-height: 320px; width:100%; overflow:hidden"></div><p class="muted">Original native procedural draft · bow +X, up +Y · AI-tunable native geometry · Imported parts include additive attachments · surface-aligned additive mounts · select an attachment to edit; linked copies update on release. Orientation and license review required.</p>'+visualReviewPanel()+performancePanel()+(performanceReport?textureInspector(performanceReport):"")+collisionPanel();
   if(tab==="generators")return '<h1>Spacecraft</h1>'+tabs+'<section class="panel"><h2>Procedural generators</h2><p>Native scout generator available: open a saved design and choose Generate preview. Third-party Blender generators are not integrated yet.</p></section>';
   if(!project)return '<h1>Spacecraft</h1>'+tabs+'<section class="panel"><p>Open a game project before creating a spacecraft design.</p><button data-page="Projects">Open Projects</button></section>';
   if(draft){
@@ -123,6 +134,18 @@ export async function spacecraftClick(target:HTMLElement,repository:string,proje
   if(action?.startsWith("remove-component-")&&draft){const index=Number(action.slice("remove-component-".length));if(Number.isInteger(index)&&index>=0&&index<draft.components.length){draft={...draft,components:draft.components.filter((_,n)=>n!==index)};proposal=null;error="";notice="Component removed from draft. Save design to persist.";render();}return;}
   if(action==="ai-discard"){proposal=null;notice="Proposal discarded.";render();return;}
   if(action==="close-preview"){if(previewDirty&&!window.confirm("Discard unsaved viewport edits?"))return;previewDirty=false;selectedAttachment=null;visualReview=null;preview=null;previewBytes=null;collisionReport=null;performanceReport=null;draft=null;render();return;}
+  if(action==="optimize-textures"&&preview&&previewBytes&&!previewDirty&&performanceReport?.texture_plan&&!performanceReport.texture_plan_applied){
+    const saved=preview,plan=performanceReport.texture_plan,ticket=++epoch;
+    pending=true;error="";notice="Applying reviewed texture resolution plan…";render();
+    try{
+      let diagnostics:CollisionReport|null=null,budgetResult:BudgetReport|null=null;
+      const bytes=await exportShip(saved,repository,(_,report,budget)=>{diagnostics=report;budgetResult=budget;},plan);
+      if(ticket!==epoch)return;
+      const path=await invoke<string>("spacecraft_store_preview",{repository,projectId:project,designId:saved.id,bytes:Array.from(bytes)});
+      if(ticket===epoch){previewBytes=bytes;visualReview=null;collisionReport=diagnostics;performanceReport=budgetResult;notice="Optimized preview GLB: "+path+" · "+(bytes.byteLength/1048576).toFixed(2)+" MiB · approved texture resolution plan";}
+    }catch(e){if(ticket===epoch){error=String(e);notice="Texture optimization failed; previous preview retained.";}}
+    finally{if(ticket===epoch){pending=false;render();}}return;
+  }
   if(action==="visual-review"&&preview&&previewBytes){
     const ticket=++epoch,bytes=previewBytes,brief=preview.prompt;pending=true;visualReview=null;error="";notice="Rendering inspection views and requesting local vision review…";render();
     try{
