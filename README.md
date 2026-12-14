@@ -213,3 +213,22 @@ redistribute. Third-party assets, extracted game data, downloaded weights
 and generated local worlds are not included in Studio installers. An
 authorization flag records the user's assertion of permission; it does not
 verify licensing. Respect each upstream model, runtime and asset license.
+
+
+### Install a Studio spacecraft preview into SpaceNova
+
+Generate and save a spacecraft preview in Studio, then pass its saved design
+JSON (the matching `<design-id>.preview.glb` must be beside it):
+
+```bash
+python3 -m ai3d install-ship /path/to/spacecraft/scout.json --sunracer ~/SpaceNova
+```
+
+The runtime ID becomes the GLB filename under
+`apps/spacenova_web/priv/static/images/game/ship/` (legacy `sunracer_web`
+checkouts also work). The installer rejects malformed or oversized previews
+(max 2,407,112 bytes, the largest existing station GLB at integration time).
+To opt in, add the printed entry to `SHIP_MODEL_ASSETS` in the game's
+`assets/js/game/ship_model_assets.mjs` and rebuild/reload the client. The
+procedural model remains the fallback. The installer does not edit the game
+registry or commit any assets; the printed Git staging hint is for later.

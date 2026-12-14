@@ -34,10 +34,10 @@ import subprocess
 
 from ai3d.config import load_profile, repo_path
 from ai3d.output import DEFAULT_OUTPUT_ROOT
+from ai3d.runtime_install import resolve_game_dir, copy_asset, git_add_hint
 
 ANGLES = ("left", "back", "right")
 SUNRACER = Path("~/SunRacer")
-STATION_DIR = Path("apps/sunracer_web/priv/static/images/game/station")
 SIZE_TARGET_MB = 5.0
 
 VIEW_CHECKS = """\
@@ -292,19 +292,22 @@ class Maker:
         source = self.home / "07_rigged.glb"
         if not source.is_file():
             source = self.home / "06_game.glb"
-        station = self.a.sunracer.expanduser() / STATION_DIR
-        if not station.is_dir():
-            self.say(f"SunRacer station folder not found: {station}  (use --sunracer PATH)")
+        checkout = self.a.sunracer.expanduser()
+        try:
+            station = resolve_game_dir(checkout) / "station"
+            if not station.is_dir():
+                raise RuntimeError(f"SunRacer station folder not found: {station}")
+            target = station / f"{name}.glb"
+            size = copy_asset(source, target)
+        except (OSError, RuntimeError) as error:
+            self.say(f"{error}  (use --sunracer PATH)")
             return
-        target = station / f"{name}.glb"
-        shutil.copy2(source, target)
-        size = target.stat().st_size / 1e6
         self.say(f"\n=== 4. Installed ===\n  {target}  ({size:.1f} MB)")
         if size > SIZE_TARGET_MB:
             self.say(f"  Over the {SIZE_TARGET_MB:.0f} MB target; try --texture-size 1024.")
         self.say("  Reload the game and walk to the character. To ship it:\n"
-                 f"    cd {self.a.sunracer}\n    git add {STATION_DIR / target.name}\n"
-                 f"    git commit -m \"Add {name} model\"")
+                 + git_add_hint(checkout, target)
+                 + f"\n    git commit -m \"Add {name} model\"")
 
     def go(self) -> int:
         if self.a.fresh and self.home.exists():

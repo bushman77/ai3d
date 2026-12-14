@@ -91,6 +91,15 @@ class MakeTests(unittest.TestCase):
         self.assertIn(self.home / "index.html", self.opened)
         self.assertTrue(any("01_view_back.png" in str(p) for p in self.opened))
 
+    def test_installs_into_current_spacenova_web_checkout(self):
+        old = self.sunracer / "apps/sunracer_web"
+        old.rename(self.sunracer / "apps/spacenova_web")
+        m, pipe = self.maker([], extra=["--yes", "--install-as", "mara_venn"])
+        self.assertEqual(m.go(), 0)
+        installed = self.sunracer / "apps/spacenova_web/priv/static/images/game/station/mara_venn.glb"
+        self.assertEqual(installed.read_bytes(), (self.home / "07_rigged.glb").read_bytes())
+        self.assertTrue(any("git add apps/spacenova_web/" in s for s in self.said))
+
     def test_cut_off_view_is_flagged_at_review(self):
         m, pipe = self.maker(["back", "", "y", ""])
         pipe.crop_back = True

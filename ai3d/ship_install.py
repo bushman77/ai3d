@@ -1,0 +1,63 @@
+"""Install a saved AI3D Studio spacecraft preview into a local game checkout."""
+import argparse
+import json
+from pathlib import Path
+import re
+
+from ai3d.export.validation import readable_glb
+from ai3d.runtime_install import resolve_game_dir, copy_asset, git_add_hint
+
+# Largest committed station character on SpaceNova main when this was added.
+# Character generation still has its existing (advisory) 5 MB target.
+SHIP_MAX_BYTES = 2_407_112
+DESIGN_SCHEMA = "ai3d.spacecraft_design.v1"
+
+
+def install_ship(design_file: Path, checkout: Path, *, say=print) -> Path:
+    design_file = design_file.expanduser()
+    checkout = checkout.expanduser()
+    design = json.loads(design_file.read_text(encoding="utf-8"))
+    if (not isinstance(design, dict) or design.get("schema") != DESIGN_SCHEMA
+            or design.get("id") != design_file.stem or design_file.suffix != ".json"):
+        raise RuntimeError("Expected a saved Studio spacecraft design JSON")
+    runtime_id = design.get("runtime_id")
+    if not isinstance(runtime_id, str) or not re.fullmatch(r"[a-z0-9_]+", runtime_id):
+        raise RuntimeError("Runtime ID must produce a filename matching [a-z0-9_]+.glb")
+    source = design_file.with_suffix(".preview.glb")
+    if not source.is_file():
+        raise RuntimeError(f"No saved preview: {source}. Generate it in Studio first.")
+    if source.stat().st_size > SHIP_MAX_BYTES:
+        raise RuntimeError(f"Preview is {source.stat().st_size:,} bytes; exceeds "
+                           f"{SHIP_MAX_BYTES:,}-byte install limit. Re-export smaller.")
+    # Studio re-imports the GLB before saving; recheck its readable triangle
+    # structure here as well, so an absent/corrupt preview is never installed.
+    readable_glb(source)
+    game = resolve_game_dir(checkout)
+    target = game / "ship" / f"{runtime_id}.glb"
+    size = copy_asset(source, target, max_bytes=SHIP_MAX_BYTES)
+    say(f"Installed {target} ({size:.2f} MB)")
+    say("To enable the visual, register this entry in SHIP_MODEL_ASSETS "
+        "(assets/js/game/ship_model_assets.mjs):")
+    say(f'    "{runtime_id}": "/images/game/ship/{runtime_id}.glb",')
+    if runtime_id not in ("spacenova", "dart", "scow"):
+        say("Note: the game currently supports spacenova, dart and scow only.")
+    say("To stage the asset when ready:\n" + git_add_hint(checkout, target))
+    say("No source files were edited and no Git commands were run.")
+    return target
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="ai3d install-ship",
+        description="Copy a saved Studio design's validated preview GLB to the game checkout.",
+    )
+    parser.add_argument("design", type=Path, help="Saved spacecraft design .json (preview beside it)")
+    parser.add_argument("--sunracer", type=Path, default=Path("~/SunRacer"),
+                        help="SpaceNova/SunRacer checkout (default: ~/SunRacer)")
+    args = parser.parse_args(argv)
+    try:
+        install_ship(args.design, args.sunracer)
+    except (OSError, RuntimeError, ValueError, TypeError) as error:
+        print(f"ERROR: {error}")
+        return 1
+    return 0
