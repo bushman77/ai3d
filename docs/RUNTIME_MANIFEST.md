@@ -79,10 +79,22 @@ IDs, SHA-256, byte length, the manifest revision and whether validation was
 confirmed — written atomically so other entries survive. A corrupt receipt is
 replaced rather than being fatal.
 
-**Outstanding:** the game does not yet read the receipt to verify what it holds
-before loading. The existing procedural fallback already covers a failed or
-missing asset, so nothing breaks without it, but checksum verification on the
-consuming side is not implemented.
+**Closed on the consuming side.** SpaceNova now reads the receipt and verifies
+the bytes it holds before parsing them. An asset renders only when the receipt
+parses under `ai3d.install_receipt.v1`, carries an own entry for that filename
+whose `runtime_id` matches the model being installed, and whose recorded
+`bytes` and `sha256` both match the fetched asset; otherwise the procedural hull
+stays and the reason is logged. The game reports the `validated` flag rather
+than enforcing it, matching the decision above to warn while Studio does not
+write the manifest. See SpaceNova `e078e40` and its
+`docs/SPACECRAFT_ASSET_VERIFICATION.md`.
+
+Two constraints that side established are worth honouring here. An installed
+spacecraft asset must stay a single self-contained GLB: the game parses it with
+an empty base path so that a verified file cannot pull unverified `.bin` or
+texture files behind the check. And a GLB committed without its receipt entry
+will be refused on every other checkout, which is the intended failure rather
+than a bug to work around.
 
 Install tests: `python3 -m unittest tests.test_ship_install` — 22 tests covering
 manifest absence, match, checksum mismatch, confirmed interference, unsatisfied
