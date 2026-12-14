@@ -185,11 +185,11 @@ export async function spacecraftClick(target:HTMLElement,repository:string,proje
     finally{if(ticket===epoch){pending=false;render();}}return;
   }
   if(action==="optimize-textures"&&preview&&previewBytes&&!previewDirty&&performanceReport?.texture_plan&&!performanceReport.texture_plan_applied){
-    const saved=preview,plan=performanceReport.texture_plan,ticket=++epoch;
+    const saved=preview,plan=performanceReport.texture_plan,signature=performanceReport.texture_inventory_sha256,ticket=++epoch;
     pending=true;error="";notice="Applying reviewed texture resolution plan…";render();
     try{
       let diagnostics:CollisionReport|null=null,budgetResult:BudgetReport|null=null;
-      const bytes=await exportShip(saved,repository,(_,report,budget)=>{diagnostics=report;budgetResult=budget;},plan);
+      const bytes=await exportShip(saved,repository,(_,report,budget)=>{diagnostics=report;budgetResult=budget;},plan,signature);
       if(ticket!==epoch)return;
       const path=await invoke<string>("spacecraft_store_preview",{repository,projectId:project,designId:saved.id,bytes:Array.from(bytes)});
       if(ticket===epoch){previewBytes=bytes;visualReview=null;collisionReport=diagnostics;performanceReport=budgetResult;notice="Optimized preview GLB: "+path+" · "+(bytes.byteLength/1048576).toFixed(2)+" MiB · approved texture resolution plan";}

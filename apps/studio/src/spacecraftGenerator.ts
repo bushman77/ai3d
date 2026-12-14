@@ -201,12 +201,13 @@ export async function preflightShipProposal(d:ShipSpec,repository:string,existin
   finally{disposeShip(root);}
 }
 export function disposeShip(root:THREE.Object3D){const materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>(),geometries=new Set<THREE.BufferGeometry>();root.traverse(o=>{if(o instanceof THREE.Mesh){geometries.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material]){materials.add(m);for(const v of Object.values(m))if(v instanceof THREE.Texture)textures.add(v);}}});textures.forEach(t=>{t.dispose();const image=t.source.data;if(typeof ImageBitmap!=="undefined"&&image instanceof ImageBitmap)image.close();});geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());}
-export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:number,diagnostics:CollisionReport,budget:BudgetReport)=>void,approvedTexturePlan?:TexturePlan){
+export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:number,diagnostics:CollisionReport,budget:BudgetReport)=>void,approvedTexturePlan?:TexturePlan,approvedSignature?:string){
   const root=await assembleShip(d,repository);
   try{
     const limit=16*1024*1024;
     const texturePlan=inventoryTexturePlan(root,(d.runtime_budget??d.budget??defaultBudget).texture_mib);
     const signature=await textureInventoryFingerprint(root,texturePlan);
+    if(approvedTexturePlan&&approvedSignature&&approvedSignature!==signature)throw Error("Texture content or rendering state changed since review. Regenerate and review a fresh plan.");
     const profile=d.optimization_profile;
     const matched=!!profile&&profile.version===1&&!!signature&&profile.inventory_sha256===signature;
     const effectivePlan=approvedTexturePlan??(matched?texturePlan:undefined);
