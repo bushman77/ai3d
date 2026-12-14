@@ -457,3 +457,95 @@ test("OPT-004 persistent profile approval survives JSON storage and exact invent
   assert.equal(textureProfileStatus(saved,undefined),"stale");
   assert.equal(textureProfileStatus(null,signature),"none");
 });
+
+// --- OPT-005C: deterministic correction proposals -------------------------
+const correctionSource=await readFile(new URL("../src/interferenceCorrection.ts",import.meta.url),"utf8");
+const correctionJs=ts.transpileModule(correctionSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
+const {correctionCandidates,solveInterference,placementDeviation,defaultCorrectionLimits}=
+  await import("data:text/javascript;base64,"+Buffer.from(correctionJs).toString("base64"));
+
+const mount=(patch={})=>({anchor:"hull_top",offset:[0,.01,0],rotation_deg:[0,0,0],size_fraction:.08,mirror:true,...patch});
+const cFinding={component:"detail_cabling_3_1",other:"cockpit_canopy",kind:"surface_crossing",relation:"attachment_structure"};
+const cClear={valid:true,confirmed:0,unresolved:0,contact:true};
+const cCrossing={valid:true,confirmed:1,unresolved:0,contact:true};
+
+test("OPT-005C: candidates slide before lifting, rotating or remounting",()=>{
+  const kinds=[...new Set(correctionCandidates(mount()).map(c=>c.kind))];
+  assert.deepEqual(kinds,["offset","clearance","rotation","anchor"]);
+});
+test("OPT-005C: candidates never change size or mirror",()=>{
+  const base=mount();
+  for(const c of correctionCandidates(base)){
+    assert.equal(c.placement.size_fraction,base.size_fraction);
+    assert.equal(c.placement.mirror,base.mirror);
+  }
+});
+test("OPT-005C: nothing confirmed means nothing to propose",()=>{
+  assert.equal(solveInterference(cFinding,mount(),cClear,()=>cClear),null);
+});
+test("OPT-005C: the smallest offset that clears the crossing wins",()=>{
+  const seen=[];
+  const proposal=solveInterference(cFinding,mount(),cCrossing,p=>{
+    seen.push(p.offset[0]+","+p.offset[2]);
+    return Math.hypot(p.offset[0],p.offset[2])>=.05?cClear:cCrossing;
+  });
+  assert.ok(proposal,"expected a proposal");
+  assert.equal(proposal.kind,"offset");
+  assert.equal(proposal.resolved,true);
+  assert.equal(proposal.after.confirmed,0);
+  assert.ok(proposal.deviation<=.0501,"took a bigger step than needed: "+proposal.deviation);
+  assert.match(proposal.reason,/Clears the confirmed surface crossing/);
+});
+test("OPT-005C: a correction that floats the part off its host is refused",()=>{
+  // Every candidate clears the crossing but loses intended mounting contact.
+  const proposal=solveInterference(cFinding,mount(),cCrossing,
+    ()=>({valid:true,confirmed:0,unresolved:0,contact:false}));
+  assert.equal(proposal,null);
+});
+test("OPT-005C: contact is not demanded when it was absent to begin with",()=>{
+  const before={valid:true,confirmed:1,unresolved:0,contact:false};
+  const proposal=solveInterference(cFinding,mount(),before,
+    ()=>({valid:true,confirmed:0,unresolved:0,contact:false}));
+  assert.ok(proposal);
+  assert.equal(proposal.resolved,true);
+});
+test("OPT-005C: a correction that introduces new ambiguity is refused",()=>{
+  const proposal=solveInterference(cFinding,mount(),cCrossing,
+    ()=>({valid:true,confirmed:0,unresolved:3,contact:true}));
+  assert.equal(proposal,null);
+});
+test("OPT-005C: an invalid surface hit is refused, not proposed",()=>{
+  const proposal=solveInterference(cFinding,mount(),cCrossing,
+    ()=>({valid:false,confirmed:0,unresolved:0,contact:true}));
+  assert.equal(proposal,null);
+});
+test("OPT-005C: a thrown evaluation is treated as a failed candidate",()=>{
+  const proposal=solveInterference(cFinding,mount(),cCrossing,()=>{throw Error("no upward surface");});
+  assert.equal(proposal,null);
+});
+test("OPT-005C: a partial improvement is reported as unresolved, not as a fix",()=>{
+  const before={valid:true,confirmed:2,unresolved:1,contact:true};
+  const proposal=solveInterference(cFinding,mount(),before,
+    ()=>({valid:true,confirmed:1,unresolved:1,contact:true}));
+  assert.ok(proposal);
+  assert.equal(proposal.resolved,false);
+  assert.equal(proposal.after.confirmed,1);
+  assert.match(proposal.reason,/from 2 to 1/);
+});
+test("OPT-005C: the search is bounded by maxCandidates",()=>{
+  let calls=0;
+  solveInterference(cFinding,mount(),cCrossing,()=>{calls++;return cCrossing;},
+    {...defaultCorrectionLimits,maxCandidates:7});
+  assert.equal(calls,7);
+});
+test("OPT-005C: identical input produces an identical proposal",()=>{
+  const run=()=>solveInterference(cFinding,mount(),cCrossing,
+    p=>Math.hypot(p.offset[0],p.offset[2])>=.1?cClear:cCrossing);
+  assert.deepEqual(run(),run());
+});
+test("OPT-005C: deviation counts travel, lift, spin and remounting",()=>{
+  const base=mount();
+  assert.equal(placementDeviation(base,base),0);
+  assert.ok(placementDeviation(base,mount({offset:[.05,.01,0]}))<placementDeviation(base,mount({offset:[.15,.01,0]})));
+  assert.ok(placementDeviation(base,mount({anchor:"wing_top"}))>=1);
+});
