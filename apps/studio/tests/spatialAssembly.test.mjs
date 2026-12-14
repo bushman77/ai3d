@@ -160,7 +160,7 @@ test("horizontal footprint rejects stacked and contained details",()=>{
 
 const resourceSource=await readFile(new URL("../src/assemblyResources.ts",import.meta.url),"utf8");
 const resourceJs=ts.transpileModule(resourceSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/from ["']three["']/g,"from "+JSON.stringify(import.meta.resolve("three")));
-const {deduplicateAssemblyResources,identifyTextureSource,imageFingerprint,inspectTextureIdentities}=await import("data:text/javascript;base64,"+Buffer.from(resourceJs).toString("base64"));
+const {deduplicateAssemblyResources,identifyTextureSource,imageFingerprint,inspectTextureIdentities,textureInventoryFingerprint}=await import("data:text/javascript;base64,"+Buffer.from(resourceJs).toString("base64"));
 const tex=()=>new THREE.Texture({width:256,height:256});
 const pbr=t=>new THREE.MeshStandardMaterial({map:t,roughness:.6});
 const pair=(a,b)=>new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(),a),new THREE.Mesh(new THREE.BoxGeometry(),b));
@@ -349,4 +349,36 @@ test("OPT-003B keeps material metadata and reports unknown texture metadata keys
   const x=tex(),y=x.clone();y.userData={mimeType:"image/png",custom:"keep"};
   const r=inspectTextureIdentities(pair(pbr(x),pbr(y)));
   assert.ok(r.pairs[0].blocked.includes("userData.custom"));assert.equal(r.mergeablePairs,0);
+});
+
+test("OPT-004 profile signature is stable across equivalent reload and placement-only edits",async()=>{
+  const make=()=>{const t=tex();t.userData={mimeType:"image/png"};identifyTextureSource(t,"image/png:stable");return pair(pbr(t),pbr(t));};
+  const a=make(),b=make();b.children[0].position.set(1,2,3);
+  const plan={targetMiB:128,entries:[{targetWidth:256,targetHeight:256}]};
+  const signature=await textureInventoryFingerprint(a,plan);
+  assert.match(signature,/^[a-f0-9]{64}$/);
+  assert.equal(signature,await textureInventoryFingerprint(b,plan));
+  assert.notEqual(signature,await textureInventoryFingerprint(b,{...plan,targetMiB:64}));
+});
+test("OPT-004 signature changes with encoded content and sampler state",async()=>{
+  const t=tex();identifyTextureSource(t,"image/png:a");const root=pair(pbr(t),pbr(t));
+  const initial=await textureInventoryFingerprint(root,{targetMiB:128});
+  identifyTextureSource(t,"image/png:b");const changed=await textureInventoryFingerprint(root,{targetMiB:128});
+  assert.notEqual(initial,changed);
+  t.offset.x=.5;assert.notEqual(changed,await textureInventoryFingerprint(root,{targetMiB:128}));
+});
+test("OPT-004 persistent approval fails closed on unidentified or unsupported textures",async()=>{
+  const t=tex();const root=pair(pbr(t),pbr(t));
+  assert.equal(await textureInventoryFingerprint(root,{}),undefined);
+  identifyTextureSource(t,"image/png:a");t.userData={custom:true};
+  assert.equal(await textureInventoryFingerprint(root,{}),undefined);
+});
+test("OPT-004 source and exported resource limits can be evaluated independently",()=>{
+  const source={triangles:12036,meshes:58,materials:15,textures:13,texture_mib:256.34,unknown_textures:0};
+  const runtime={...source,texture_mib:17.33};
+  const authoring=evaluateBudget(source,{...defaultBudget,mode:"warn"});
+  const exported=evaluateBudget(runtime,{...defaultBudget,mode:"strict"});
+  assert.equal(authoring.violations.length,1);assert.equal(exported.violations.length,0);
+  assert.doesNotThrow(()=>enforceBudget(exported));
+  assert.throws(()=>enforceBudget(evaluateBudget(source,{...defaultBudget,mode:"strict"})),/strict performance budget/);
 });

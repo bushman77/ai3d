@@ -1,10 +1,10 @@
 // Original procedural geometry, independent of third-party kits.
 import * as THREE from "three";
 import {loadKitModel} from "./assetBrowser";
-import {deduplicateAssemblyResources,inspectTextureIdentities,type TextureIdentityReport} from "./assemblyResources";
+import {deduplicateAssemblyResources,inspectTextureIdentities,textureInventoryFingerprint,type TextureIdentityReport} from "./assemblyResources";
 const identityReports=new WeakMap<THREE.Object3D,TextureIdentityReport>();
 import {inventoryTexturePlan,applyTexturePlan,type TexturePlan} from "./textureOptimizer";
-import {defaultBudget,measureAssemblyCost,evaluateBudget,enforceBudget,type GeometryBudget,type BudgetReport} from "./assemblyBudget";
+import {defaultBudget,measureAssemblyCost,evaluateBudget,enforceBudget,type GeometryBudget,type BudgetReport,type OptimizationProfile} from "./assemblyBudget";
 import {inspectInterference,type MountIntent,type CollisionReport} from "./spatialCollision";
 import {analyzeOrientation,mountingCorrection,type OrientationAnalysis} from "./assetOrientation";
 import {findTopSurface,alignToSurface,nearbyMountOffsets,footprintsConflict,type SurfacePlacementReport} from "./spatialAssembly";
@@ -17,7 +17,7 @@ export type Tuning={hull_height:number;hull_width:number;wing_sweep:number;engin
 export const defaultTuning:Tuning={hull_height:.20,hull_width:.56,wing_sweep:.26,engine_length:.25,cockpit_length:.145,detail_count:5,primary_color:"#345d83"};
 export type ShipPlacement={anchor:"engine_top"|"hull_top"|"wing_top";offset:[number,number,number];rotation_deg:[number,number,number];size_fraction:number;mirror:boolean};
 export type ShipComponent={kit_id:string;path:string;slot:"engines"|"cockpit"|"sensor"|"propulsion_detail"|"hull_detail"|"cabling";placement?:ShipPlacement};
-export type ShipSpec={length_m:number;width_m:number;engines:number;tuning?:Tuning;components?:ShipComponent[];budget?:GeometryBudget};
+export type ShipSpec={length_m:number;width_m:number;engines:number;tuning?:Tuning;components?:ShipComponent[];budget?:GeometryBudget;runtime_budget?:GeometryBudget|null;optimization_profile?:OptimizationProfile|null};
 export function buildShip(d:ShipSpec){
   if(!Number.isFinite(d.length_m)||!Number.isFinite(d.width_m)||d.length_m<0.1||d.width_m<0.1||!Number.isInteger(d.engines)||d.engines<1||d.engines>16)throw Error("Native scout generator supports 1–16 engines and positive dimensions.");
   const t=d.tuning??defaultTuning;
@@ -205,12 +205,16 @@ export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:n
   const root=await assembleShip(d,repository);
   try{
     const limit=16*1024*1024;
-    const texturePlan=inventoryTexturePlan(root,(d.budget??defaultBudget).texture_mib);
-    if(approvedTexturePlan)applyTexturePlan(root,approvedTexturePlan);
-    const optimizedCost=approvedTexturePlan?measureAssemblyCost(root):undefined;
+    const texturePlan=inventoryTexturePlan(root,(d.runtime_budget??d.budget??defaultBudget).texture_mib);
+    const signature=await textureInventoryFingerprint(root,texturePlan);
+    const profile=d.optimization_profile;
+    const matched=!!profile&&profile.version===1&&!!signature&&profile.inventory_sha256===signature;
+    const effectivePlan=approvedTexturePlan??(matched?texturePlan:undefined);
+    if(effectivePlan)applyTexturePlan(root,effectivePlan);
+    const optimizedCost=effectivePlan?measureAssemblyCost(root):undefined;
     // Do not silently reduce an approved plan further. Ordinary previews retain
     // the existing global cap and fallback behaviour.
-    for(const maxTextureSize of approvedTexturePlan?[Infinity]:[1024,512]){
+    for(const maxTextureSize of effectivePlan?[Infinity]:[1024,512]){
       const data=await new GLTFExporter().parseAsync(root,{binary:true,maxTextureSize});
       if(!(data instanceof ArrayBuffer))throw Error("Expected binary GLB.");
       if(data.byteLength<=limit){
@@ -220,11 +224,15 @@ export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:n
         catch(e){throw Error("Generated GLB failed re-import validation: "+String(e));}
         let exportedCost;
         try{exportedCost=measureAssemblyCost(loaded.scene);}finally{disposeShip(loaded.scene);}
-        const report:BudgetReport={...root.userData.performanceBudget,exported_cost:exportedCost,texture_plan:texturePlan,texture_plan_applied:!!approvedTexturePlan,optimized_source_cost:optimizedCost,texture_identity:identityReports.get(root)};
+        const runtimeReport=d.runtime_budget?evaluateBudget(exportedCost,d.runtime_budget):undefined;
+        if(runtimeReport){
+          try{enforceBudget(runtimeReport);}catch(e){throw Error("Runtime budget: "+String(e)+(profile&&!matched&&!approvedTexturePlan?" Saved optimization profile needs review; use runtime warn mode to inspect a new plan.":""));}
+        }
+        const report:BudgetReport={...root.userData.performanceBudget,exported_cost:exportedCost,texture_plan:texturePlan,texture_plan_applied:!!effectivePlan,optimized_source_cost:optimizedCost,texture_identity:identityReports.get(root),runtime_report:runtimeReport,texture_inventory_sha256:signature,profile_status:profile?(matched?"matched":"stale"):"none"};
         onPlaced?.((root.userData.surfaceAttachments as SurfacePlacementReport[]).length,root.userData.collisionDiagnostics as CollisionReport,report);
         return new Uint8Array(data);
       }
-      if(approvedTexturePlan)throw Error("Approved optimized GLB exceeds 16 MiB; previous preview preserved. Reduce the texture budget or simplify components.");
+      if(effectivePlan)throw Error("Approved optimized GLB exceeds 16 MiB; previous preview preserved. Reduce the texture budget or simplify components.");
       if(maxTextureSize===512)throw Error("Preview GLB is "+(data.byteLength/1048576).toFixed(2)+" MiB even with 512 px textures; limit is 16 MiB. Remove a component or simplify its mesh.");
     }
     throw Error("Preview export failed.");

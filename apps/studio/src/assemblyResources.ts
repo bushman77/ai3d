@@ -129,6 +129,25 @@ export function inspectTextureIdentities(root:THREE.Object3D):TextureIdentityRep
     hashAvailable:!!globalThis.crypto?.subtle,truncated};
 }
 
+// Persistent approval is bound to the post-deduplication texture inventory,
+// exact encoded identity, supported state and versioned resolution plan.
+export async function textureInventoryFingerprint(root:THREE.Object3D,plan:unknown):Promise<string|undefined>{
+  const textures=new Set<THREE.Texture>();
+  root.traverse(o=>{
+    if(!(o instanceof THREE.Mesh))return;
+    for(const m of Array.isArray(o.material)?o.material:[o.material])
+      for(const t of Object.values(m))if(t instanceof THREE.Texture)textures.add(t);
+  });
+  const records:unknown[]=[];
+  for(const t of textures){
+    const hash=imageKeys.get(t.source),state=stateKey(t,textureFields);
+    if(!hash||state===undefined||textureEligibility(t).length)return;
+    records.push([hash,t.source.dataReady,state]);
+  }
+  const encoded=new TextEncoder().encode(JSON.stringify(["texture-profile-v1",records,plan]));
+  const key=await imageFingerprint(encoded.buffer,"application/json");
+  return key?.split(":")[1];
+}
 export function deduplicateAssemblyResources(root:THREE.Object3D){
   const meshes:THREE.Mesh[]=[];
   const materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>();

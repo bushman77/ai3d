@@ -11,7 +11,15 @@ pub struct Design {
     #[serde(default)] tuning:Tuning,
     #[serde(default)] components:Vec<super::asset_library::ShipComponent>,
     #[serde(default)] budget:GeometryBudget,
+    #[serde(default)] runtime_budget:Option<GeometryBudget>,
+    #[serde(default)] optimization_profile:Option<OptimizationProfile>,
 }
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OptimizationProfile{version:u32,inventory_sha256:String}
+impl OptimizationProfile{fn validate(&self)->Result<(),String>{
+    if self.version!=1||self.inventory_sha256.len()!=64||!self.inventory_sha256.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return Err("Invalid texture optimization profile.".into());}Ok(())
+}}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GeometryBudget{pub triangles:u64,pub materials:u32,pub textures:u32,pub texture_mib:u32,pub mode:String}
@@ -36,6 +44,8 @@ fn directory(root:&Path,project:&str)->Result<PathBuf,String>{
 }
 fn validate(d:&Design,project:&str)->Result<(),String>{
     d.tuning.validate()?;d.budget.validate()?;
+    if let Some(budget)=&d.runtime_budget{budget.validate()?;}
+    if let Some(profile)=&d.optimization_profile{profile.validate()?;}
     super::asset_library::validate_component_layout(&d.components)?;
     if d.schema!="ai3d.spacecraft_design.v1"||d.project_id!=project||!super::project_manager::valid_id(&d.id)||!super::project_manager::valid_id(&d.runtime_id){return Err("Invalid spacecraft identity.".into());}
     if d.name.trim().is_empty()||d.name.chars().count()>100||d.role.trim().is_empty()||d.role.chars().count()>100||d.name.chars().any(char::is_control)||d.role.chars().any(char::is_control)||d.prompt.trim().is_empty()||d.prompt.len()>16000||!(1..=10000).contains(&d.crew)||!(1..=128).contains(&d.engines)||!d.length_m.is_finite()||!d.width_m.is_finite()||!(0.1..=100000.0).contains(&d.length_m)||!(0.1..=100000.0).contains(&d.width_m){return Err("Invalid spacecraft specification.".into());}
@@ -100,8 +110,26 @@ pub async fn spacecraft_save(app:tauri::AppHandle,repository:String,project_id:S
 #[cfg(test)]
 mod tests{
     use super::*;
-    fn sample()->Design{Design{schema:"ai3d.spacecraft_design.v1".into(),id:"sunracer".into(),project_id:"spacenova".into(),name:"SunRacer".into(),runtime_id:"spacenova".into(),role:"Explorer".into(),crew:1,length_m:12.0,width_m:10.0,engines:2,prompt:"Design a blue scout.".into(),tuning:Tuning::default(),components:vec![],budget:GeometryBudget::default()}}
+    fn sample()->Design{Design{schema:"ai3d.spacecraft_design.v1".into(),id:"sunracer".into(),project_id:"spacenova".into(),name:"SunRacer".into(),runtime_id:"spacenova".into(),role:"Explorer".into(),crew:1,length_m:12.0,width_m:10.0,engines:2,prompt:"Design a blue scout.".into(),tuning:Tuning::default(),components:vec![],budget:GeometryBudget::default(),runtime_budget:None,optimization_profile:None}}
     #[test] fn legacy_design_defaults_budget(){let mut value=serde_json::to_value(sample()).unwrap();value.as_object_mut().unwrap().remove("budget");let d:Design=serde_json::from_value(value).unwrap();assert_eq!(d.budget.triangles,30000);assert_eq!(d.budget.mode,"warn");}
+    #[test] fn legacy_design_defaults_optional_runtime_profile(){
+        let mut value=serde_json::to_value(sample()).unwrap();
+        value.as_object_mut().unwrap().remove("runtime_budget");
+        value.as_object_mut().unwrap().remove("optimization_profile");
+        let d:Design=serde_json::from_value(value).unwrap();
+        assert!(d.runtime_budget.is_none());assert!(d.optimization_profile.is_none());
+    }
+    #[test] fn persists_profile_and_independent_runtime_budget(){
+        let dir=tempfile::tempdir().unwrap();let mut d=sample();
+        d.optimization_profile=Some(OptimizationProfile{version:1,inventory_sha256:"a".repeat(64)});
+        d.runtime_budget=Some(GeometryBudget{texture_mib:64,mode:"strict".into(),..GeometryBudget::default()});
+        save(dir.path(),"spacenova",d.clone(),false).unwrap();
+        let loaded=list(dir.path(),"spacenova").unwrap().remove(0);
+        assert_eq!(loaded.optimization_profile.unwrap().inventory_sha256,"a".repeat(64));
+        assert_eq!(loaded.runtime_budget.unwrap().texture_mib,64);assert_eq!(loaded.budget.texture_mib,128);
+        d.optimization_profile.as_mut().unwrap().version=2;assert!(save(dir.path(),"spacenova",d.clone(),true).is_err());
+        d.optimization_profile.as_mut().unwrap().version=1;d.optimization_profile.as_mut().unwrap().inventory_sha256="bad".into();assert!(save(dir.path(),"spacenova",d,true).is_err());
+    }
     #[test] fn spacecraft_create_edit_and_reload(){
         let dir=tempfile::tempdir().unwrap();let d=sample();
         save(dir.path(),"spacenova",d.clone(),false).unwrap();
