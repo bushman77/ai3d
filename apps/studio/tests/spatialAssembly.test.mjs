@@ -160,7 +160,7 @@ test("horizontal footprint rejects stacked and contained details",()=>{
 
 const resourceSource=await readFile(new URL("../src/assemblyResources.ts",import.meta.url),"utf8");
 const resourceJs=ts.transpileModule(resourceSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/from ["']three["']/g,"from "+JSON.stringify(import.meta.resolve("three")));
-const {deduplicateAssemblyResources,identifyTextureSource,imageFingerprint}=await import("data:text/javascript;base64,"+Buffer.from(resourceJs).toString("base64"));
+const {deduplicateAssemblyResources,identifyTextureSource,imageFingerprint,inspectTextureIdentities}=await import("data:text/javascript;base64,"+Buffer.from(resourceJs).toString("base64"));
 const tex=()=>new THREE.Texture({width:256,height:256});
 const pbr=t=>new THREE.MeshStandardMaterial({map:t,roughness:.6});
 const pair=(a,b)=>new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(),a),new THREE.Mesh(new THREE.BoxGeometry(),b));
@@ -265,4 +265,40 @@ test("OPT-002 shared textures retain highest priority and map usage",()=>{
 test("OPT-002 RGBA8 mip estimate matches assembly accounting",()=>{
   const t=new THREE.Texture({width:257,height:129});const root=pair(pbr(t),pbr(t));
   near(inventoryTexturePlan(root,128).beforeMiB,measureAssemblyCost(root).texture_mib);
+});
+
+test("OPT-003A reports exact equal fingerprints and compatible state",()=>{
+  const a=tex(),b=tex();a.name="trim";b.name="other label";identifyTextureSource(a,"image/png:same");identifyTextureSource(b,"image/png:same");
+  const root=pair(pbr(a),pbr(b)),report=inspectTextureIdentities(root);
+  assert.equal(report.fingerprinted,2);assert.equal(report.candidatePairs,1);assert.equal(report.mergeablePairs,1);
+  assert.deepEqual(report.pairs[0],{a:1,b:2,image:"same",stateDifferences:[],blocked:[],mergeable:true});
+  assert.equal(measureAssemblyCost(root).textures,2);
+  assert.equal(deduplicateAssemblyResources(root).textures_removed,1);
+});
+test("OPT-003A separates same-name distinct encoded images from missing fingerprints",()=>{
+  const a=tex(),b=tex(),c=tex();a.name=b.name=c.name="trim";
+  identifyTextureSource(a,"image/png:a");identifyTextureSource(b,"image/png:b");
+  const root=pair(pbr(a),pbr(b));root.add(new THREE.Mesh(new THREE.BoxGeometry(),pbr(c)));
+  const r=inspectTextureIdentities(root);
+  assert.equal(r.distinctNames,1);assert.equal(r.fingerprinted,2);assert.equal(r.candidatePairs,3);
+  assert.deepEqual(r.pairs.map(p=>p.image),["different","unverified","unverified"]);
+  assert.equal(r.mergeablePairs,0);
+});
+test("OPT-003A identifies incompatible sampler, UV, colour space and metadata",()=>{
+  const a=tex(),b=a.clone();b.wrapS=THREE.RepeatWrapping;b.offset.x=.5;b.colorSpace=THREE.SRGBColorSpace;b.userData={role:"custom"};
+  const r=inspectTextureIdentities(pair(pbr(a),pbr(b)));
+  assert.equal(r.pairs[0].image,"same");
+  for(const field of ["wrapS","offset","colorSpace"])assert.ok(r.pairs[0].stateDifferences.includes(field),field);
+  assert.ok(r.pairs[0].blocked.includes("userData"));assert.equal(r.mergeablePairs,0);
+});
+test("OPT-003A distinguishes shared source from independent unknown images",()=>{
+  const a=tex(),b=a.clone();a.name=b.name="trim";
+  const r=inspectTextureIdentities(pair(pbr(a),pbr(b)));
+  assert.equal(r.fingerprinted,0);assert.equal(r.entries[0].sourceGroup,r.entries[1].sourceGroup);
+  assert.equal(r.mergeablePairs,1);
+});
+test("OPT-003A names the exact unsupported enumerable property",()=>{
+  const a=tex(),b=a.clone();b.customState={nested:{x:1}};
+  const r=inspectTextureIdentities(pair(pbr(a),pbr(b)));
+  assert.ok(r.pairs[0].blocked.includes("customState"));assert.equal(r.mergeablePairs,0);
 });

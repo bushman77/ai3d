@@ -1,7 +1,8 @@
 // Original procedural geometry, independent of third-party kits.
 import * as THREE from "three";
 import {loadKitModel} from "./assetBrowser";
-import {deduplicateAssemblyResources} from "./assemblyResources";
+import {deduplicateAssemblyResources,inspectTextureIdentities,type TextureIdentityReport} from "./assemblyResources";
+const identityReports=new WeakMap<THREE.Object3D,TextureIdentityReport>();
 import {inventoryTexturePlan,applyTexturePlan,type TexturePlan} from "./textureOptimizer";
 import {defaultBudget,measureAssemblyCost,evaluateBudget,enforceBudget,type GeometryBudget,type BudgetReport} from "./assemblyBudget";
 import {inspectInterference,type MountIntent,type CollisionReport} from "./spatialCollision";
@@ -180,6 +181,7 @@ async function assembleShip(d:ShipSpec,repository:string,packing?:Packing){
   for(const child of root.children){if(child.name.startsWith("imported_"))mountsForDiagnostics.push({object:child,host:"",clearance:0,source:child.name});}
   const structures=root.children.filter(o=>!detailObjects.has(o)&&(o instanceof THREE.Mesh||o instanceof THREE.Group));
   const originalCost=measureAssemblyCost(root);
+  if(!packing)identityReports.set(root,inspectTextureIdentities(root));
   deduplicateAssemblyResources(root);
   const budgetReport:BudgetReport={...evaluateBudget(measureAssemblyCost(root),d.budget??defaultBudget),original_cost:originalCost};
   if(!packing)enforceBudget(budgetReport);
@@ -218,7 +220,7 @@ export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:n
         catch(e){throw Error("Generated GLB failed re-import validation: "+String(e));}
         let exportedCost;
         try{exportedCost=measureAssemblyCost(loaded.scene);}finally{disposeShip(loaded.scene);}
-        const report:BudgetReport={...root.userData.performanceBudget,exported_cost:exportedCost,texture_plan:texturePlan,texture_plan_applied:!!approvedTexturePlan,optimized_source_cost:optimizedCost};
+        const report:BudgetReport={...root.userData.performanceBudget,exported_cost:exportedCost,texture_plan:texturePlan,texture_plan_applied:!!approvedTexturePlan,optimized_source_cost:optimizedCost,texture_identity:identityReports.get(root)};
         onPlaced?.((root.userData.surfaceAttachments as SurfacePlacementReport[]).length,root.userData.collisionDiagnostics as CollisionReport,report);
         return new Uint8Array(data);
       }

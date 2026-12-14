@@ -35,14 +35,83 @@ function comparable(value:unknown):unknown{
   }
   throw Error("Unsupported resource state");
 }
+function inspectState(resource:THREE.Material|THREE.Texture,ignored:Set<string>){
+  const fields=new Map<string,string>(),blocked:string[]=[];
+  if(Object.getOwnPropertySymbols(resource).length)blocked.push("symbol properties");
+  if(Reflect.ownKeys(resource.userData).length)blocked.push("userData");
+  const record=resource as unknown as Record<string,unknown>;
+  for(const key of Object.keys(resource).filter(k=>!ignored.has(k)).sort()){
+    try{fields.set(key,JSON.stringify(comparable(record[key])));}catch{blocked.push(key);}
+  }
+  return {fields,blocked:[...new Set(blocked)]};
+}
 function stateKey(resource:THREE.Material|THREE.Texture,ignored:Set<string>):string|undefined{
-  try{
-    if(Object.getOwnPropertySymbols(resource).length||Reflect.ownKeys(resource.userData).length)return;
-    return JSON.stringify(Object.keys(resource).filter(k=>!ignored.has(k)).sort().map(k=>[k,comparable((resource as unknown as Record<string,unknown>)[k])]));
-  }catch{return undefined;}
+  const {fields,blocked}=inspectState(resource,ignored);
+  return blocked.length?undefined:JSON.stringify([...fields]);
 }
 const identityFields=new Set(["id","uuid","name","version"]);
 const textureFields=new Set([...identityFields,"source"]);
+function textureEligibility(t:THREE.Texture){
+  const reasons:string[]=[];
+  if(Object.getPrototypeOf(t)!==THREE.Texture.prototype)reasons.push("nonstandard texture type");
+  if(!t.source.data)reasons.push("missing image data");
+  if(t.isRenderTargetTexture)reasons.push("render target");
+  if(t.mipmaps?.length)reasons.push("explicit mipmaps");
+  return reasons;
+}
+export type TextureIdentityEntry={id:number;name:string;fingerprint:string|null;sourceGroup:number;maps:string[];hosts:string[];blocked:string[]};
+export type TextureIdentityPair={a:number;b:number;image:"same"|"different"|"unverified";stateDifferences:string[];blocked:string[];mergeable:boolean};
+export type TextureIdentityReport={entries:TextureIdentityEntry[];pairs:TextureIdentityPair[];fingerprinted:number;candidatePairs:number;mergeablePairs:number;distinctNames:number;hashAvailable:boolean;truncated:boolean};
+export function inspectTextureIdentities(root:THREE.Object3D):TextureIdentityReport{
+  const usage=new Map<THREE.Texture,{maps:Set<string>;hosts:Set<string>}>();
+  root.traverse(o=>{
+    if(!(o instanceof THREE.Mesh))return;
+    let host:THREE.Object3D=o;
+    while(host.parent&&host.parent!==root)host=host.parent;
+    for(const m of Array.isArray(o.material)?o.material:[o.material])for(const [map,t] of Object.entries(m)){
+      if(!(t instanceof THREE.Texture))continue;
+      let info=usage.get(t);
+      if(!info){info={maps:new Set(),hosts:new Set()};usage.set(t,info);}
+      info.maps.add(map);info.hosts.add(host.name||o.name||"Unnamed mesh");
+    }
+  });
+  const textures=[...usage.keys()],sourceIds=new Map<THREE.Source,number>();
+  const states=textures.map(t=>inspectState(t,textureFields));
+  const entries=textures.map((t,id):TextureIdentityEntry=>{
+    if(!sourceIds.has(t.source))sourceIds.set(t.source,sourceIds.size+1);
+    const info=usage.get(t)!;
+    return {id:id+1,name:t.name,fingerprint:imageKeys.get(t.source)??null,sourceGroup:sourceIds.get(t.source)!,
+      maps:[...info.maps].sort(),hosts:[...info.hosts].sort(),
+      blocked:[...textureEligibility(t),...states[id].blocked]};
+  });
+  const pairs:TextureIdentityPair[]=[];
+  let candidatePairs=0,mergeablePairs=0,truncated=false;
+  // Limit report size and work on unusually large scenes. Consider matching
+  // names, verified image hashes, and shared Source identity independently.
+  const maxCompared=200000,maxPairs=256;
+  let compared=0;
+  outer:for(let i=0;i<entries.length;i++)for(let j=i+1;j<entries.length;j++){
+    if(++compared>maxCompared){truncated=true;break outer;}
+    const a=entries[i],b=entries[j];
+    const shared=a.sourceGroup===b.sourceGroup;
+    const matchingHash=!!a.fingerprint&&a.fingerprint===b.fingerprint;
+    if(!(a.name&&a.name===b.name)&&!shared&&!matchingHash)continue;
+    candidatePairs++;
+    const image=shared||matchingHash?"same":a.fingerprint&&b.fingerprint?"different":"unverified";
+    const left=states[i].fields,right=states[j].fields;
+    const stateDifferences=[...new Set([...left.keys(),...right.keys()])].filter(k=>left.get(k)!==right.get(k));
+    if(textures[i].source.dataReady!==textures[j].source.dataReady)stateDifferences.push("source.dataReady");
+    const blocked=[...new Set([...a.blocked,...b.blocked])];
+    // Same predicate as interning, including the fingerprint-vs-source key.
+    const mergeable=image==="same"&&!stateDifferences.length&&!blocked.length;
+    if(mergeable)mergeablePairs++;
+    if(pairs.length<maxPairs)pairs.push({a:a.id,b:b.id,image,stateDifferences,blocked,mergeable});
+    else truncated=true;
+  }
+  return {entries,pairs,fingerprinted:entries.filter(t=>t.fingerprint!==null).length,candidatePairs,mergeablePairs,
+    distinctNames:new Set(entries.filter(t=>t.name).map(t=>t.name)).size,
+    hashAvailable:!!globalThis.crypto?.subtle,truncated};
+}
 
 export function deduplicateAssemblyResources(root:THREE.Object3D){
   const meshes:THREE.Mesh[]=[];
@@ -59,7 +128,7 @@ export function deduplicateAssemblyResources(root:THREE.Object3D){
   const canonicalTextures=new Map<string,THREE.Texture>(),textureReplacements=new Map<THREE.Texture,THREE.Texture>();
   for(const t of textures){
     // Only ordinary static 2D textures; no custom mipmaps or render targets.
-    if(Object.getPrototypeOf(t)!==THREE.Texture.prototype||!t.source.data||t.isRenderTargetTexture||t.mipmaps?.length)continue;
+    if(textureEligibility(t).length)continue;
     const state=stateKey(t,textureFields);if(state===undefined)continue;
     if(!sourceIds.has(t.source))sourceIds.set(t.source,sourceIds.size);
     const fingerprint=imageKeys.get(t.source);

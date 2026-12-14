@@ -1,10 +1,11 @@
 // GA-004: reusable assembly resource accounting, not GPU profiling.
 import * as THREE from "three";
 import type {TexturePlan} from "./textureOptimizer";
+import type {TextureIdentityReport} from "./assemblyResources";
 export type GeometryBudget={triangles:number;materials:number;textures:number;texture_mib:number;mode:"warn"|"strict"};
 export const defaultBudget:GeometryBudget={triangles:30000,materials:24,textures:16,texture_mib:128,mode:"warn"};
 export type AssemblyCost={triangles:number;meshes:number;materials:number;textures:number;texture_mib:number;unknown_textures:number};
-export type BudgetReport={budget:GeometryBudget;cost:AssemblyCost;violations:string[];unknown:string[];original_cost?:AssemblyCost;exported_cost?:AssemblyCost;texture_plan?:TexturePlan;texture_plan_applied?:boolean;optimized_source_cost?:AssemblyCost};
+export type BudgetReport={budget:GeometryBudget;cost:AssemblyCost;violations:string[];unknown:string[];original_cost?:AssemblyCost;exported_cost?:AssemblyCost;texture_plan?:TexturePlan;texture_plan_applied?:boolean;optimized_source_cost?:AssemblyCost;texture_identity?:TextureIdentityReport};
 export function measureAssemblyCost(root:THREE.Object3D):AssemblyCost{
   let triangles=0,meshes=0;
   const materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>();
