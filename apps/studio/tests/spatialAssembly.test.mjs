@@ -577,3 +577,104 @@ test("OPT-005C: the async search honours the candidate ceiling",async()=>{
     {...defaultCorrectionLimits,maxCandidates:5});
   assert.equal(calls,5);
 });
+
+// --- OPT-006B: runtime artifact manifest ---------------------------------
+const manifestSource=await readFile(new URL("../src/runtimeManifest.ts",import.meta.url),"utf8");
+const manifestJs=ts.transpileModule(manifestSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
+const {buildRuntimeManifest,evaluateCurrency,stableStringify,RUNTIME_MANIFEST_SCHEMA}=
+  await import("data:text/javascript;base64,"+Buffer.from(manifestJs).toString("base64"));
+
+// Deterministic stand-in for Web Crypto so manifests are reproducible in tests.
+const { createHash } = await import("node:crypto");
+const sha = async bytes => createHash("sha256").update(Buffer.from(bytes)).digest("hex");
+
+const cost=(patch={})=>({triangles:12036,meshes:58,materials:15,textures:13,texture_mib:256.34,unknown_textures:0,...patch});
+const collisionOf=(patch={})=>({checked_pairs:259,bounds_candidates:10,crossings:0,unresolved:9,confirmed:0,benign:3,findings:[],...patch});
+const design={id:"sunracer",runtime_id:"spacenova",engines:2,components:[]};
+const sources=[{kit_id:"megakit",path:"glTF/Props/Prop_Cable_3.gltf",kit_sha256:"aaa"}];
+const manifestInput=(patch={})=>({
+  project_id:"spacenova",design_id:"sunracer",runtime_id:"spacenova",
+  design,sources,glb:new Uint8Array([1,2,3,4]),
+  authoring_cost:cost(),runtime_cost:cost({texture_mib:65.33}),
+  runtime_budget:{triangles:30000,materials:24,textures:16,texture_mib:128,mode:"strict"},
+  runtime_report:{violations:[],unknown:[]},
+  optimization_profile:{version:1,inventory_sha256:"bbb"},
+  collision:collisionOf(),authorized:true,now:1765000000000,...patch,
+});
+
+test("OPT-006B: stable stringify ignores key order",()=>{
+  assert.equal(stableStringify({b:1,a:[2,{d:4,c:3}]}),stableStringify({a:[2,{c:3,d:4}],b:1}));
+});
+test("OPT-006B: a manifest identifies the artifact that was validated",async()=>{
+  const m=await buildRuntimeManifest(manifestInput(),sha);
+  assert.equal(m.schema,RUNTIME_MANIFEST_SCHEMA);
+  assert.equal(m.glb_bytes,4);
+  assert.equal(m.glb_sha256,await sha(new Uint8Array([1,2,3,4])));
+  assert.equal(m.revision,1);
+  assert.equal(m.validation.glb_reimport,"passed");
+  assert.equal(m.validation.runtime_budget,"satisfied");
+  assert.deepEqual(m.validation.spatial,{checked_pairs:259,confirmed:0,unresolved:9,benign:3});
+  assert.equal(m.provenance.authorized,true);
+});
+test("OPT-006B: an empty artifact is refused",async()=>{
+  await assert.rejects(()=>buildRuntimeManifest(manifestInput({glb:new Uint8Array()}),sha),/empty runtime artifact/);
+});
+test("OPT-006B: regenerating identical bytes keeps the revision",async()=>{
+  const first=await buildRuntimeManifest(manifestInput(),sha);
+  const again=await buildRuntimeManifest(manifestInput({previous:first}),sha);
+  assert.equal(again.revision,1);
+  const changed=await buildRuntimeManifest(manifestInput({previous:first,glb:new Uint8Array([9,9])}),sha);
+  assert.equal(changed.revision,2);
+});
+test("OPT-006B: an unconfigured runtime budget is reported as such, not as a pass",async()=>{
+  const m=await buildRuntimeManifest(manifestInput({runtime_budget:null,runtime_report:undefined}),sha);
+  assert.equal(m.validation.runtime_budget,"not_configured");
+});
+test("OPT-006A: an unchanged design and sources are current and publishable",async()=>{
+  const m=await buildRuntimeManifest(manifestInput(),sha);
+  const c=await evaluateCurrency(m,design,sources,new Uint8Array([1,2,3,4]),sha);
+  assert.deepEqual(c,{current:true,publishable:true,reasons:[]});
+});
+test("OPT-006A: a changed design makes the stored artifact stale",async()=>{
+  const m=await buildRuntimeManifest(manifestInput(),sha);
+  const c=await evaluateCurrency(m,{...design,engines:3},sources,new Uint8Array([1,2,3,4]),sha);
+  assert.equal(c.current,false);
+  assert.equal(c.publishable,false);
+  assert.match(c.reasons[0],/design has changed/);
+});
+test("OPT-006A: changed source kit content makes it stale",async()=>{
+  const m=await buildRuntimeManifest(manifestInput(),sha);
+  const c=await evaluateCurrency(m,design,[{...sources[0],kit_sha256:"zzz"}],new Uint8Array([1,2,3,4]),sha);
+  assert.equal(c.current,false);
+  assert.match(c.reasons.join(" "),/Source kit content changed/);
+});
+test("OPT-006A: a byte mismatch in the stored artifact is caught",async()=>{
+  const m=await buildRuntimeManifest(manifestInput(),sha);
+  const c=await evaluateCurrency(m,design,sources,new Uint8Array([1,2,3,5]),sha);
+  assert.equal(c.current,false);
+  assert.match(c.reasons.join(" "),/checksum does not match/);
+});
+test("OPT-006A: confirmed interference blocks publication even when current",async()=>{
+  const m=await buildRuntimeManifest(manifestInput({collision:collisionOf({confirmed:1})}),sha);
+  const c=await evaluateCurrency(m,design,sources,new Uint8Array([1,2,3,4]),sha);
+  assert.equal(c.current,true);
+  assert.equal(c.publishable,false);
+  assert.match(c.reasons.join(" "),/1 confirmed interference finding/);
+});
+test("OPT-006A: an unsatisfied strict runtime budget blocks publication",async()=>{
+  const m=await buildRuntimeManifest(manifestInput({runtime_report:{violations:["texture_mib: 200 exceeds 128"],unknown:[]}}),sha);
+  const c=await evaluateCurrency(m,design,sources,new Uint8Array([1,2,3,4]),sha);
+  assert.equal(c.publishable,false);
+  assert.match(c.reasons.join(" "),/Strict runtime budget was not satisfied/);
+});
+test("OPT-006A: a missing manifest is never publishable",async()=>{
+  const c=await evaluateCurrency(null,design,sources,null,sha);
+  assert.equal(c.publishable,false);
+  assert.match(c.reasons[0],/No runtime manifest/);
+});
+test("OPT-006A: a newly added source dependency is detected",async()=>{
+  const m=await buildRuntimeManifest(manifestInput(),sha);
+  const c=await evaluateCurrency(m,design,[...sources,{kit_id:"other",path:"a.gltf",kit_sha256:"ccc"}],null,sha);
+  assert.equal(c.current,false);
+  assert.match(c.reasons.join(" "),/gained a source dependency/);
+});

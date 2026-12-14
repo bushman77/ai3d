@@ -1,0 +1,59 @@
+# OPT-006A/B — runtime artifact identity and currency
+
+`runtimeManifest.ts` describes the artifact that was actually validated, not the
+design that was intended. Its purpose is to make a stale preview detectable, so
+publication can be bound to the bytes in hand.
+
+## Manifest
+
+Schema `ai3d.spacecraft_runtime_manifest.v1` records project, design and runtime
+model IDs, a revision, the generation time, the GLB's SHA-256 and byte length, a
+digest of the design, the sorted source dependencies with their kit digests, the
+authoring and runtime costs, the runtime budget, the optimization profile
+identity, the validation results (GLB re-import, runtime budget state, spatial
+confirmed/unresolved/benign counts) and the recorded authorization assertion.
+
+The design digest uses a key-sorted serialization, so reordering fields does not
+look like a change. A revision advances only when the GLB bytes actually differ:
+regenerating an unchanged design does not inflate the history.
+
+Authorization is carried as what it is — the user's recorded assertion of
+redistribution permission for the source kits. It is not a licence verification,
+and the manifest says so in its own text.
+
+## Currency and publishability
+
+`evaluateCurrency` separates two questions. *Current* asks whether the stored
+artifact still corresponds to the design and its sources: a changed design, a
+changed or missing source kit, a newly added dependency, or a size or checksum
+mismatch in the stored file each make it stale. *Publishable* additionally
+requires that the validated artifact had no confirmed interference and, under a
+strict runtime budget, satisfied it.
+
+A missing manifest is never publishable. An unknown schema is never publishable.
+A missing Web Crypto digest raises rather than passing silently: without an
+identity there is nothing to bind validation to.
+
+## Remaining step — persistence
+
+The manifest is composed and evaluated in TypeScript and is fully covered by
+tests, but it is **not yet written to disk**. Persisting it beside the preview
+needs a small addition to `spacecraft_store_preview` in
+`apps/studio/src-tauri/src/spacecraft.rs`, following the same atomic
+temp-file-then-persist pattern the preview itself uses, plus a command to read
+it back.
+
+That Rust was deliberately not written in this pass: the development environment
+used here has no `libwebkit2gtk-4.1-dev`, so the Tauri crate cannot be compiled
+or tested, and the project's rule is that a milestone is not finished with
+unverified code. Until persistence lands, currency cannot survive an application
+restart.
+
+## Tests
+
+`node --test tests/spatialAssembly.test.mjs` — 87 tests. Thirteen cover stable
+serialization, manifest composition, refusal of an empty artifact, revision
+behaviour, unconfigured runtime budgets, and each currency and publishability
+rule above.
+
+No installed-GUI verification has been performed.
