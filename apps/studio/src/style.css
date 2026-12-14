@@ -73,6 +73,11 @@ main{overflow:auto;padding:30px clamp(20px,4vw,55px);flex:1;min-height:0}
 .panel h2,.panel .section-head{margin-top:0}
 .notice{margin:0 0 13px;padding:12px 15px;font-size:13px;overflow-wrap:anywhere}
 .notice.error{border-color:#8c5355;background:#38272d;color:#f0bdbe}
+.notice.warn{border-color:#8a7336;background:#352f21;color:#ecd9a4}
+.notice.ok{border-color:#4a7a57;background:#24322a;color:#b6e2c2}
+progress.over::-moz-progress-bar{background:#c9656a}
+progress.over::-webkit-progress-value{background:#c9656a}
+.over{color:#f0bdbe;font-weight:600}
 .notice button{margin-left:8px;padding:4px 9px}
 .path{overflow-wrap:anywhere;user-select:text}
 .settings-panel form{display:grid;gap:10px;max-width:700px;margin-top:18px}

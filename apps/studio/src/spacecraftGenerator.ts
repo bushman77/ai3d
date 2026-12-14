@@ -230,7 +230,7 @@ export async function exportShip(d:ShipSpec,repository:string,onPlaced?:(count:n
         if(runtimeReport){
           try{enforceBudget(runtimeReport);}catch(e){throw Error("Runtime budget: "+String(e)+(profile&&!matched&&!approvedTexturePlan?" Saved optimization profile needs review; use runtime warn mode to inspect a new plan.":""));}
         }
-        const report:BudgetReport={...root.userData.performanceBudget,exported_cost:exportedCost,texture_plan:texturePlan,texture_plan_applied:!!effectivePlan,optimized_source_cost:optimizedCost,texture_identity:identityReports.get(root),runtime_report:runtimeReport,texture_inventory_sha256:signature,profile_status:profileStatus};
+        const report:BudgetReport={...root.userData.performanceBudget,exported_cost:exportedCost,texture_plan:texturePlan,texture_plan_applied:!!effectivePlan,optimized_source_cost:optimizedCost,texture_identity:identityReports.get(root),runtime_report:runtimeReport,texture_inventory_sha256:signature,profile_status:profileStatus,glb_bytes:data.byteLength};
         onPlaced?.((root.userData.surfaceAttachments as SurfacePlacementReport[]).length,root.userData.collisionDiagnostics as CollisionReport,report);
         return new Uint8Array(data);
       }

@@ -104,18 +104,61 @@ function textureInspector(r:BudgetReport){
     '<p class="muted">Primary surfaces: up to 1024 px; additive details: up to 512 px. Further reductions preserve primary colour/normal maps first. Resizing is lossy, does not reduce texture count, and never edits kit assets. Source and optional runtime budgets are evaluated separately. Saved matching profiles automatically reapply during regeneration and viewport edits.</p>'+
     (r.texture_plan_applied?'<p>Approved plan applied to this preview. Re-import cost is shown above.</p>':previewDirty?'<p>Save viewport edits before applying a texture plan.</p>':plan.changed?button("optimize-textures","Apply plan and regenerate preview"):'<p>No eligible resize proposed.</p>')+profilePanel(r)+'</section>';
 }
+// OPT-004B: authoring and runtime budgets are distinct measurements with
+// distinct consequences. A warn-mode authoring overage is not an error, and a
+// strict runtime violation is not a warning. Severity reflects the configured
+// mode, never the raw fact that a number is above a limit.
+type Severity="ok"|"warn"|"error"|"neutral";
+function severityOf(r:BudgetReport):Severity{
+  if(!r.violations.length&&!r.unknown.length)return "ok";
+  return r.budget.mode==="strict"?"error":"warn";
+}
+function noticeClass(level:Severity){return level==="ok"?"notice ok":level==="warn"?"notice warn":level==="error"?"notice error":"notice";}
+// Clamped fills made 128/128 and 256/128 look identical. Report the ratio too.
+function budgetMetric(label:string,cost:number,limit:number){
+  const over=cost>limit,pct=limit>0?Math.round((cost/limit)*100):0;
+  return '<p><strong>'+label+'</strong> · '+cost.toLocaleString(undefined,{maximumFractionDigits:2})+' / '+limit.toLocaleString()+
+    ' · <span class="'+(over?"over":"muted")+'">'+pct+'%'+(over?" — over limit":"")+'</span></p>'+
+    '<progress class="'+(over?"over":"")+'" style="width:100%" value="'+Math.min(cost,limit)+'" max="'+limit+'"></progress>';
+}
+function budgetFindings(r:BudgetReport,level:Severity){
+  const cls=noticeClass(level);
+  return r.violations.map(v=>'<p class="'+cls+'">'+esc(v)+'</p>').join("")+
+    r.unknown.map(v=>'<p class="notice warn">'+esc(v)+'</p>').join("");
+}
 function runtimeBudgetPanel(r:BudgetReport){
   const runtime=r.runtime_report;
-  if(!runtime)return '<p class="muted">Separate runtime budget not configured. Exported measurements are informational. Enable runtime budget in the design editor.</p>';
-  const metrics=[["Triangles","triangles"],["Materials","materials"],["Textures","textures"],["Estimated texture MiB","texture_mib"]] as const;
-  return '<h4>Runtime budget · '+esc(runtime.budget.mode)+'</h4>'+metrics.map(([label,key])=>'<p><strong>'+label+'</strong> · '+runtime.cost[key].toLocaleString(undefined,{maximumFractionDigits:2})+' / '+runtime.budget[key]+'</p>').join("")+
-    (runtime.violations.length||runtime.unknown.length?runtime.violations.concat(runtime.unknown).map(v=>'<p class="notice error">'+esc(v)+'</p>').join(""):'<p>All measured runtime limits satisfied.</p>');
+  const size=r.glb_bytes?(r.glb_bytes/1048576).toFixed(2)+' MiB':null;
+  const profile=r.profile_status==="matched"?["ok","Saved optimization profile matched and applied."]
+    :r.profile_status==="stale"?["warn","Saved optimization profile is stale; standard preview path used."]
+    :["neutral","No saved optimization profile."];
+  const head='<section class="panel"><h3>Runtime resource budget</h3>';
+  const shared='<p class="'+noticeClass(profile[0] as Severity)+'">'+esc(profile[1])+'</p>'+
+    (size?'<p><strong>GLB file size</strong> · '+size+'</p>':"")+
+    '<p class="notice ok">GLB re-import validation passed; measurements below come from the validated artifact.</p>'+
+    '<p class="muted">Runtime figures are RGBA8-equivalent estimates from the re-imported GLB, not measured GPU allocation.</p></section>';
+  if(!runtime)return head+'<p class="notice">Separate runtime budget not configured. Exported measurements below are informational only. Enable a runtime budget in the design editor.</p>'+
+    (r.exported_cost?'<p>'+r.exported_cost.triangles.toLocaleString()+' triangles · '+r.exported_cost.materials+' materials · '+r.exported_cost.textures+' textures · '+r.exported_cost.texture_mib.toFixed(2)+' MiB estimated</p>':"")+shared;
+  const level=severityOf(runtime);
+  const metrics=[["Runtime triangles","triangles"],["Runtime materials","materials"],["Runtime textures","textures"],["Estimated runtime texture MiB","texture_mib"]] as const;
+  return head+'<p class="'+noticeClass(level)+'">'+esc(runtime.budget.mode)+' mode · '+
+    (level==="ok"?"All measured runtime limits satisfied.":runtime.violations.length+" exceeded limit(s)"+(runtime.budget.mode==="strict"?" — strict enforcement blocks the preview.":" — advisory only."))+'</p>'+
+    metrics.map(([label,key])=>budgetMetric(label,runtime.cost[key],runtime.budget[key])).join("")+
+    budgetFindings(runtime,level)+shared;
 }
 function performancePanel(){
   const r=performanceReport;if(!r)return "";
+  const level=severityOf(r);
   const metrics=[["Triangles","triangles"],["Unique materials","materials"],["Unique textures","textures"],["Estimated source texture MiB (RGBA8 + mips)","texture_mib"]] as const;
-  return '<section class="panel"><h3>Assembly performance budget</h3><p>'+esc(r.budget.mode)+' mode · '+r.cost.meshes+' mesh instances · '+(r.violations.length?r.violations.length+' exceeded limits':'No measured limits exceeded')+'</p>'+metrics.map(([label,k])=>'<p><strong>'+label+'</strong> · '+r.cost[k].toLocaleString(undefined,{maximumFractionDigits:2})+' / '+r.budget[k].toLocaleString()+'</p><progress style="width:100%" value="'+Math.min(r.cost[k],r.budget[k])+'" max="'+r.budget[k]+'"></progress>').join("")+resourceSavings(r)+r.violations.map(v=>'<p class="notice error">'+esc(v)+'</p>').join("")+r.unknown.map(v=>'<p class="notice">'+esc(v)+'</p>').join("")+(r.exported_cost?'<h4>Re-imported preview cost</h4><p>'+r.exported_cost.triangles.toLocaleString()+' triangles · '+r.exported_cost.materials+' materials · '+r.exported_cost.textures+' textures · '+r.exported_cost.texture_mib.toFixed(2)+' MiB estimated texture memory'+(r.exported_cost.unknown_textures?' · '+r.exported_cost.unknown_textures+' unknown textures':'')+'</p>':'')+'<p class="muted">Source budget is evaluated before GLB texture resizing; runtime budget uses validated re-import measurements. Neither is measured GPU allocation.</p>'+runtimeBudgetPanel(r)+'</section>';
+  return '<section class="panel"><h3>Authoring resource budget</h3>'+
+    '<p class="'+noticeClass(level)+'">'+esc(r.budget.mode)+' mode · '+r.cost.meshes+' mesh instances · '+
+    (level==="ok"?"No measured limits exceeded.":r.violations.length+" exceeded limit(s)"+(r.budget.mode==="strict"?" — strict enforcement blocks the preview.":" — advisory; the optimized runtime artifact is budgeted separately below."))+'</p>'+
+    metrics.map(([label,k])=>budgetMetric(label,r.cost[k],r.budget[k])).join("")+
+    resourceSavings(r)+budgetFindings(r,level)+
+    '<p class="muted">Authoring cost is the high-resolution source assembly, measured before GLB texture resizing. It is an RGBA8-equivalent estimate, not measured GPU allocation.</p></section>'+
+    runtimeBudgetPanel(r);
 }
+
 function collisionPanel(){
   const r=collisionReport;if(!r)return "";
   return '<section class="panel"><h3>Assembly interference diagnostics</h3><p>'+r.checked_pairs+' pairs checked · '+r.crossings+' transverse crossings · '+r.unresolved+' unresolved overlaps</p><p class="muted">Review only: components are not moved or removed. A clear result does not certify solid-volume or runtime collision geometry.</p>'+(!r.findings.length?'<p>No interference detected in the checked imported component pairs.</p>':'<details open><summary>'+r.findings.length+' findings</summary>'+r.findings.map(f=>'<div class="hub-row"><div><strong>'+esc(f.kind.replace(/_/g," "))+' · '+esc(f.component)+' / '+esc(f.other)+'</strong><small>'+esc(f.source)+(f.host_contact?' · intended host':'')+'</small><p>'+esc(f.detail)+'</p><small>Bounding overlap (m): '+f.overlap_m.map(v=>v.toFixed(4)).join(" × ")+'</small></div></div>').join("")+'</details>')+'</section>';
