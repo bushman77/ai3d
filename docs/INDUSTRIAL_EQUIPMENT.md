@@ -55,7 +55,7 @@ Choose **+ Territorial Claim** from the design list or choose **Territorial Clai
 
 ## IE-003 — Standalone asset export
 
-After saving any industrial design, select **Export GLB + metadata…**. Studio
+From any industrial design, select **Export GLB + metadata…**. Saving is optional for export. Studio
 builds and reimports the model at its authored scale, checks the envelope, opens
 a native folder chooser and writes a new asset folder inside the selected
 location. The existing **Generate local GLB** button remains a project-local
@@ -75,7 +75,20 @@ must be self-contained. World placement remains unvalidated.
 This is the first format adapter. GLB is appropriate for standalone equipment;
 EQG remains a compiled world/zone format in the World Editor. OBJ, FBX, separate
 glTF, a centralized multi-format Export Center, and prompt-driven industrial
-generation remain future work. Native tests cover export, repeated exports,
-stale designs, external URIs and metadata. Desktop acceptance: select a custom
+generation remain future work. Native tests cover export, repeated exports, unsaved drafts, invalid designs, external URIs and metadata. Desktop acceptance: select a custom
 folder, inspect both files, open the GLB in an independent viewer, cancel an
 export, repeat the export and confirm previous bytes are unchanged.
+
+## UI-011 — Simplified workflow
+
+The primary sidebar has six destinations: Home, Projects, Create, Library,
+Export and System. Existing designer screens remain reachable via their group
+landing pages. Industrial Equipment is under Create. The editor's main action
+bar appears above the viewport; the local preview cache is an advanced option.
+Export directly from a valid draft without creating or updating a project design.
+The native command checks the active project and validates the supplied design
+and bytes, independently of saved state. Browser generation has a 45-second
+failure timeout; native folder selection has no timeout. Progress and errors
+are visible beside the top toolbar. This change does not add AI prompt-based
+geometry generation. Desktop dialog and end-to-end export still require manual
+verification.

@@ -3,20 +3,20 @@ import {exportIndustrial,mountIndustrial,type IndustrialDesign,type IndustrialKi
 
 const kinds:Record<IndustrialKind,string>={refinery:"Refinery",research_bench:"Research bench",fabricator:"Fabricator",equipment_locker:"Equipment locker",territorial_claim:"Territorial Claim (Deed)"};
 let scope="", rows:IndustrialDesign[]=[], draft:IndustrialDesign|null=null, saved:IndustrialDesign|null=null;
-let pending=false,loaded=false,error="",notice="",epoch=0;
+let pending=false,loaded=false,error="",notice="",epoch=0,pendingLabel="";
 const esc=(s:unknown)=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]!));
 const key=(r:string,p:string)=>r+"\n"+p;
 
 function reset(repository:string,project:string){
   const next=key(repository,project);
   if(scope===next)return;
-  scope=next;rows=[];draft=null;saved=null;pending=false;loaded=false;error="";notice="";epoch++;
+  scope=next;rows=[];draft=null;saved=null;pending=false;loaded=false;error="";notice="";pendingLabel="";epoch++;
 }
 
 export async function loadIndustrial(repository:string,project:string,render:()=>void){
   reset(repository,project);
   if(!project||pending)return;
-  const ticket=++epoch;pending=true;error="";render();
+  const ticket=++epoch;pending=true;pendingLabel="Loading designs…";error="";render();
   try{const result=await invoke<IndustrialDesign[]>("industrial_list",{repository,projectId:project});
     if(ticket===epoch){rows=result;loaded=true;}}
   catch(e){if(ticket===epoch)error=String(e);}
@@ -58,20 +58,20 @@ function readForm(root:ParentNode):IndustrialDesign|null{
 
 export function industrialView(repository:string,project:string){
   reset(repository,project);
-  const head='<h1>Industrial Equipment</h1><p class="lead">Project-owned interactive machine designs and local GLB previews.</p>';
+  const head='<h1>Industrial Equipment</h1><p class="lead">Design equipment and export portable 3D assets.</p>';
   if(!project)return head+'<section class="panel"><p>Open a game project first.</p><button data-page="Projects">Manage projects</button></section>';
-  const messages=(error?'<p class="notice error" role="alert">'+esc(error)+'</p>':"")+(notice?'<p class="notice" role="status">'+esc(notice)+'</p>':"")+(pending?'<p role="status">Working…</p>':"");
+  const messages=(error?'<p class="notice error" role="alert">'+esc(error)+'</p>':"")+(notice?'<p class="notice" role="status">'+esc(notice)+'</p>':"")+(pending?'<p class="notice" role="status" aria-live="polite">'+esc(pendingLabel||"Working…")+'</p>':"");
   if(!draft)return head+messages+'<section class="panel"><div class="section-head"><h2>Designs</h2><div class="actions">'+button("new","+ Create New")+button("new-claim","+ Territorial Claim")+button("refresh","Refresh")+'</div></div>'+
     (rows.length?'<div class="asset-card-grid">'+rows.map(d=>'<div class="panel"><h3>'+esc(d.name)+'</h3><p>'+esc(kinds[d.kind])+' · '+d.dimensions_m.join(" × ")+' m</p><p class="path">'+esc(d.runtime_id)+'</p>'+button("open","Open",'data-industrial-id="'+esc(d.id)+'"')+'</div>').join("")+'</div>':'<p class="muted">'+(loaded?"No industrial equipment designs yet.":"Load project designs.")+'</p>')+'</section>';
   const d=draft;
-  return head+messages+'<div class="actions">'+button("back","← Designs")+'</div><div class="asset-inspector"><div><div data-industrial-preview style="height:420px;min-height:300px;border:1px solid #344554;border-radius:8px;overflow:hidden"></div><p class="muted">Orbit and zoom · amber collision envelope · green interaction marker and range. Use Update preview to inspect edits before saving. The green ring is interaction range, not claim territory.</p></div><aside><form id="industrial-form" class="panel"><h3>Equipment specification</h3>'+
+  return head+'<div class="industrial-toolbar">'+button("back","← Designs")+button("preview","Update preview")+button("save","Save design")+button("export","Export GLB + metadata…",'class="primary"')+'</div>'+messages+'<div class="asset-inspector"><div><div data-industrial-preview style="height:420px;min-height:300px;border:1px solid #344554;border-radius:8px;overflow:hidden"></div><p class="muted">Orbit and zoom · amber collision envelope · green interaction marker and range. Use Update preview to inspect edits before saving. The green ring is interaction range, not claim territory.</p></div><aside><form id="industrial-form" class="panel" '+(pending?'inert':'')+'><h3>Equipment specification</h3>'+
     textField("Name","name",d.name)+textField("Design ID","id",d.id,!!saved)+textField("Runtime ID","runtime_id",d.runtime_id,!!saved)+
     '<label>Equipment type<select name="kind" '+(saved?'disabled':'')+'>'+Object.entries(kinds).map(([k,v])=>'<option value="'+k+'" '+(d.kind===k?'selected':'')+'>'+v+'</option>').join("")+'</select></label>'+
     (saved?'<input type="hidden" name="kind" value="'+esc(d.kind)+'">':"")+
     num("Width (X)",d.dimensions_m[0],.5,30)+num("Height (Y)",d.dimensions_m[1],.5,30)+num("Depth (Z)",d.dimensions_m[2],.5,30)+
     '<label>Primary colour<input type="color" name="color" value="'+esc(d.color)+'"></label><h3>Interaction anchor · local metres</h3>'+
     num("Anchor X",d.interaction_m[0],-15,15)+num("Anchor Y",d.interaction_m[1],0,30)+num("Anchor Z",d.interaction_m[2],0,20)+num("Interaction radius",d.interaction_radius_m,.25,5)+
-    '<p class="muted">Origin at floor centre; +Y up; +Z front. The interaction point must be outside the collider.</p></form><div class="actions">'+button("preview","Update preview")+button("save","Save design")+button("generate","Generate local GLB",saved?"":"disabled")+button("export","Export GLB + metadata…",saved?"":"disabled")+'</div><p class="muted">Export produces a standalone GLB and metadata in a folder you choose. No game installation or publication.</p></aside></div>';
+    '<p class="muted">Origin at floor centre; +Y up; +Z front. The interaction point must be outside the collider.</p></form><details class="industrial-advanced"><summary>Advanced · local preview files</summary>'+button("generate","Generate local GLB",saved?"":"disabled")+'<p class="muted">Optional project-local preview cache. Not required for export.</p></details><p class="muted">Export uses the current design, even if unsaved. Choose a destination folder; no game installation.</p></aside></div>';
 }
 
 export function mountIndustrialPreview(host:HTMLElement){
@@ -90,25 +90,37 @@ export async function industrialClick(target:HTMLElement,repository:string,proje
   if(action!=="save"&&action!=="generate"&&action!=="preview"&&action!=="export")return;
   const next=readForm(root);if(!next)return;
   if(action==="preview"){draft=next;notice="Unsaved preview updated. Save design before generating a GLB.";render();return;}
-  if((action==="generate"||action==="export")&&(!saved||JSON.stringify(next)!==JSON.stringify(saved))){
-    draft=next;error="Save changes before generating or exporting a GLB.";render();return;
+  if(action==="generate"&&(!saved||JSON.stringify(next)!==JSON.stringify(saved))){
+    draft=next;error="Save changes before generating a project-local preview, or use Export directly.";render();return;
   }
-  draft=next;const ticket=++epoch;pending=true;render();
+  draft=next;const ticket=++epoch;pending=true;
+  pendingLabel=action==="save"?"Saving design…":"Generating and checking GLB…";render();
   try{
     if(action==="save"){
       const result=await invoke<IndustrialDesign>("industrial_save",{repository,projectId:project,design:next,update:!!saved});
       if(ticket===epoch){saved=result;draft=structuredClone(result);rows=[...rows.filter(d=>d.id!==result.id),result].sort((a,b)=>a.name.localeCompare(b.name));notice="Design saved locally.";}
     }else{
-      const bytes=await exportIndustrial(next);
+      const bytes=await withTimeout(exportIndustrial(next),45_000,"GLB generation did not finish. Try exporting again; no files were written.");
       if(ticket!==epoch)return;
       if(action==="export"){
+        pendingLabel="Choose an export folder in the native dialog.";render();
         const result=await invoke<{directory:string;model:string;manifest:string;glb_bytes:number}|null>("industrial_export",{repository,projectId:project,design:next,bytes:Array.from(bytes)});
         if(ticket===epoch)notice=result?"Export complete: "+result.directory+" · "+result.glb_bytes.toLocaleString()+" bytes. GLB and asset JSON saved.":"Export cancelled. No files written.";
       }else{
+        pendingLabel="Writing local preview files…";render();
         const path=await invoke<string>("industrial_store_preview",{repository,projectId:project,design:next,bytes:Array.from(bytes)});
         if(ticket===epoch)notice="GLB and collision/interaction manifest saved: "+path;
       }
     }
-  }catch(e){if(ticket===epoch)error=String(e);}
-  finally{if(ticket===epoch){pending=false;render();}}
+  }catch(e){if(ticket===epoch)error="Action failed: "+String(e);}
+  finally{if(ticket===epoch){pending=false;pendingLabel="";render();}}
+}
+
+// Bound asynchronous browser-side GLB work; the native chooser is intentionally
+// not timed out while the user is deciding where to save.
+function withTimeout<T>(work:Promise<T>,ms:number,message:string):Promise<T>{
+  return new Promise((resolve,reject)=>{
+    const timer=window.setTimeout(()=>reject(new Error(message)),ms);
+    work.then(value=>{window.clearTimeout(timer);resolve(value);},error=>{window.clearTimeout(timer);reject(error);});
+  });
 }

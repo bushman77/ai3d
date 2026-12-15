@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
-    "test:spatial": "node --test tests/spatialAssembly.test.mjs tests/industrialModel.test.mjs"
+    "test:spatial": "node --test tests/spatialAssembly.test.mjs tests/industrialModel.test.mjs tests/workspaceNavigation.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
 import {loadIndustrial,industrialView,industrialClick,mountIndustrialPreview,industrialKindChange} from "./industrial";
+import {groups,groupFor,type Page} from "./workspaceNavigation";
 import {loadSpacecraft,spacecraftView,spacecraftClick,mountSpacecraftPreview} from "./spacecraft";
 import {activeProject,projectCount,projectManagerList,refreshProjectManager,renderProjectManager,projectManagerClick,projectManagerSubmit,outputArchived} from "./projectManager";
 import {renderPublishingSources,openPublishingSources,publishingAction,recordPublishingDraft,savePublishingSource} from "./publishingSources";
@@ -17,11 +18,6 @@ type Settings = { repository: string; last_project: string | null; performance: 
 type Project = { name: string; kind: string; detail: string; path: string; evidence: string; modified: number; has_preview:boolean; has_design:boolean; character_complete:boolean; viewer_available:boolean };
 type Runtime = { name: string; location: string | null; detail: string };
 type Inventory = { projects: Project[]; runtimes: Runtime[]; warnings: string[] };
-type Page = "Home" | "Projects" | "Characters" | "Architecture" | "Worlds" | "Spacecraft" | "Stations" | "Industrial Equipment" | "Materials" | "Asset library" | "Exports" | "Publishing Sources" | "Model Hub" | "Job manager" | "Settings";
-const navigation: [Page,string][] = [
-  ["Home","⌂"],["Projects","▤"],["Characters","♙"],["Architecture","▥"],["Worlds","◎"],
-  ["Spacecraft","◇"],["Stations","⊙"],["Industrial Equipment","⚙"],["Materials","▧"],["Asset library","▦"],["Exports","⇧"],["Publishing Sources","⇪"],["Model Hub","◈"],["Job manager","≡"],["Settings","⚒"]
-];
 const descriptions: Record<string,string> = {
   Spacecraft:"Shared hulls · propulsion · mechanical components",
   Stations:"Shared station structures · equipment · interiors",
@@ -339,6 +335,12 @@ const escape = (value: unknown): string => String(value ?? "").replace(/[&<>"']/
   ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"} as Record<string,string>)[char]);
 const symbol = (kind: string) => ({Characters:"♙",Architecture:"▥",Worlds:"◎",Exports:"⇧"} as Record<string,string>)[kind] || "▤";
 const label = (kind: string) => kind === "Exports" ? "Export center" : kind;
+const groupDescriptions:Record<string,string>={Create:"Choose a designer to create or assemble content.",Library:"Manage the reusable assets and materials used across designers.",Export:"Review exported content and optional publishing destinations.",System:"Configure AI models, jobs, hardware and Studio settings."};
+function workspaceGroupView(){
+  const group=groups.find(g=>g.id===page);
+  if(!group||!group.children.length)return null;
+  return `<h1>${escape(group.id)}</h1><p class="lead">${escape(groupDescriptions[group.id]||"")}</p><div class="quick-grid workspace-tools">${group.children.map(c=>`<button data-page="${c.id}"><span class="quick-icon">${c.icon}</span><span><strong>${escape(label(c.id))}</strong><small>${escape(c.detail)}</small></span><span aria-hidden="true">›</span></button>`).join("")}</div>`;
+}
 const projects = () => inventory?.projects || [];
 const webgl = (() => {
   try {
@@ -454,12 +456,13 @@ function home() {
   const active=activeProject(settings.repository), count=projectCount(settings.repository);
   return '<div class="eyebrow">YOUR DEVELOPMENT ENVIRONMENT</div><h1>Welcome to AI3D Studio.</h1><p class="lead">Create, reconstruct and export game worlds.</p>'+
     '<section class="panel"><h2>Game projects</h2><p>'+ (active?'Active project: <strong>'+escape(active.name)+'</strong>':'No active project')+'</p><p class="muted">'+(count===null?"Project registry not loaded":count+" registered game projects")+'</p><div class="actions"><button class="primary" data-page="Projects">Manage projects</button><button data-action="scan">Refresh inventory</button></div></section>'+
-    '<h2>Workspace-wide tools</h2><p class="muted">Generation and exports still use the existing workspace during PM-001.</p><div class="quick-grid">'+(["Characters","Architecture","Worlds","Exports"] as const).map(k=>'<button data-page="'+k+'"><span class="quick-icon">'+symbol(k)+'</span><span><strong>'+label(k)+'</strong><small>'+escape(descriptions[k])+'</small></span><span>›</span></button>').join("")+'</div>';
+    '<h2>Workspaces</h2><div class="quick-grid">'+(["Create","Library","Export","System"] as const).map(k=>'<button data-page="'+k+'"><span class="quick-icon">'+(groups.find(g=>g.id===k)?.icon||"▤")+'</span><span><strong>'+label(k)+'</strong><small>'+escape(groupDescriptions[k])+'</small></span><span>›</span></button>').join("")+'</div>';
 }
 function content() {
   if(selected)return `<section class="project-editor" data-editor-root="${escape(selected.path)}"></section>`;
   if (page==="Characters"&&characterEditorOpen&&characterRepository===settings.repository) return characterEditor();
   if (page==="Home") return home();
+  const category=workspaceGroupView();if(category!==null)return category;
   if(page==="Spacecraft")return spacecraftView(settings.repository,activeProject(settings.repository)?.id??"",workspaceAssetPanel);
   if(page==="Industrial Equipment")return industrialView(settings.repository,activeProject(settings.repository)?.id??"");
   if (page==="Projects") return renderProjectManager(settings.repository,inventory?.projects??null,path=>{const output=projects().find(p=>p.path===path);return output?card(output):"";});
@@ -490,12 +493,13 @@ function render() {
   app.innerHTML = `<div class="shell"><aside class="sidebar">
     <div class="brand"><span class="brand-mark">◇</span><div><strong>AI3D Studio</strong><small>DEVELOPMENT BUILD · 0.1</small></div></div>
     <div class="nav-label">WORKSPACES</div>
-    <nav>${navigation.map(([name,icon],i)=>`${name==="Model Hub"?'<div class="nav-label system">SYSTEM</div>':""}<button data-page="${name}" class="${page===name?"active":""}" ${page===name?'aria-current="page"':""}><span class="nav-icon">${icon}</span>${label(name)}</button>`).join("")}</nav>
+    <nav aria-label="Primary navigation">${groups.map(g=>`<button data-page="${g.id}" class="${groupFor(page)===g.id?"active":""}" ${page===g.id?'aria-current="page"':groupFor(page)===g.id?'aria-current="location"':""}><span class="nav-icon">${g.icon}</span>${g.id}</button>`).join("")}</nav>
     <div class="sidebar-bottom"><small>Active project</small><strong class="pm-active-name">${escape(activeProject(settings.repository)?.name||"None selected")}</strong><small>Local workspace</small><span class="path">${escape(settings.repository||"No checkout selected")}</span></div>
-    </aside><div class="main"><header><span>Workspace <span class="muted">/</span> ${escape(activeProject(settings.repository)?.name||"No active project")} <span class="muted">/</span> ${escape(label(page))}${selected?` / ${escape(selected.name)}`:""}</span><span class="muted">${busy?"Scanning…":"Local mode"}</span></header>
+    </aside><div class="main"><header><span>Workspace <span class="muted">/</span> ${escape(activeProject(settings.repository)?.name||"No active project")} <span class="muted">/</span> ${groupFor(page)!==page?escape(groupFor(page))+" / ":""}${escape(label(page))}${selected?` / ${escape(selected.name)}`:""}</span><span class="muted">${busy?"Scanning…":"Local mode"}</span></header>
     <main class="${selected?"editor-main":""}">${selected?"":error?`<div role="alert" class="notice error">${escape(error)} <button data-page="Settings">Settings</button></div>`:""}
     ${!selected&&message?`<div role="status" class="notice">${escape(message)}</div>`:""}
     ${selected?"":(inventory?.warnings||[]).map(w=>`<div class="notice">${escape(w)}</div>`).join("")}
+    ${!selected&&groupFor(page)!==page?`<div class="workspace-return"><button data-page="${groupFor(page)}">← ${groupFor(page)}</button></div>`:""}
     ${content()}</main><footer><span>${escape(webgl)}</span><span>PM-001 · Project manager</span></footer></div></div>`;
   if(selected){
     previewObserver?.disconnect();

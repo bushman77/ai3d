@@ -155,12 +155,17 @@ fn preview_artifact(dir: &Path, project: &str, design: &Design, bytes: &[u8]) ->
     validate(design, project)?;
     let saved = read(&dir.join(format!("{}.json", design.id)), project)?;
     if &saved != design { return Err("Saved design changed; regenerate the preview.".into()); }
+    artifact_for(project, &saved, bytes)
+}
+
+fn artifact_for(project: &str, saved: &Design, bytes: &[u8]) -> Result<Artifact, String> {
+    validate(saved, project)?;
     super::spacecraft::validate_preview_glb(bytes)?;
     let [w,h,l] = saved.dimensions_m;
     let manifest = Artifact {
         schema: "ai3d.industrial_preview.v1".into(), project_id: project.into(),
         design_id: saved.id.clone(), runtime_id: saved.runtime_id.clone(), facility_kind: saved.kind.clone(),
-        design_sha256: digest(&serde_json::to_vec(&saved).map_err(|e| e.to_string())?),
+        design_sha256: digest(&serde_json::to_vec(saved).map_err(|e| e.to_string())?),
         glb_sha256: digest(bytes), glb_bytes: bytes.len(),
         collision_center_m: [0.0,h/2.0,0.0], collision_size_m: [w,h,l],
         interaction_m: saved.interaction_m, interaction_radius_m: saved.interaction_radius_m,
@@ -271,8 +276,8 @@ fn self_contained_model(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn export_to(dir: &Path, project: &str, design: &Design, bytes: &[u8], parent: &Path) -> Result<ExportResult, String> {
-    let artifact = preview_artifact(dir, project, design, bytes)?;
+fn export_to(project: &str, design: &Design, bytes: &[u8], parent: &Path) -> Result<ExportResult, String> {
+    let artifact = artifact_for(project, design, bytes)?;
     self_contained_model(bytes)?;
     if !parent.is_absolute() || !parent.is_dir() {
         return Err("Choose an existing export directory.".into());
@@ -318,15 +323,18 @@ fn export_to(dir: &Path, project: &str, design: &Design, bytes: &[u8], parent: &
 #[tauri::command]
 pub async fn industrial_export(app: tauri::AppHandle, repository: String, project_id: String, design: Design, bytes: Vec<u8>) -> Result<Option<ExportResult>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        // Never hold the design lock while the user is choosing a destination.
+        // Validate the current draft and active project before opening the dialog.
+        // Export is independent of design persistence and never auto-saves.
+        super::project_manager::active_design_directory(&root(app.clone(), &repository)?, &project_id)?;
+        artifact_for(&project_id, &design, &bytes)?;
+        self_contained_model(&bytes)?;
         let Some(folder) = app.dialog().file().set_title("Choose asset export folder").blocking_pick_folder() else {
             return Ok(None);
         };
         let parent = folder.into_path().map_err(|e| e.to_string())?;
         let _guard = LOCK.lock().map_err(|_| "Industrial lock unavailable.")?;
-        let source = directory(&root(app, &repository)?, &project_id)?;
-        // Re-read the saved design after the dialog returns.
-        export_to(&source, &project_id, &design, &bytes, &parent).map(Some)
+        super::project_manager::active_design_directory(&root(app, &repository)?, &project_id)?;
+        export_to(&project_id, &design, &bytes, &parent).map(Some)
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -394,8 +402,8 @@ mod tests {
         let d = sample();
         save(source.path(), "spacenova", d.clone(), false).unwrap();
         let bytes = fixture_glb(false);
-        let one = export_to(source.path(), "spacenova", &d, &bytes, output.path()).unwrap();
-        let two = export_to(source.path(), "spacenova", &d, &bytes, output.path()).unwrap();
+        let one = export_to("spacenova", &d, &bytes, output.path()).unwrap();
+        let two = export_to("spacenova", &d, &bytes, output.path()).unwrap();
         assert_ne!(one.directory, two.directory);
         assert_eq!(fs::read(output.path().join("public-refinery/public-refinery.glb")).unwrap(), bytes);
         let manifest: serde_json::Value = serde_json::from_slice(&fs::read(output.path().join("public-refinery/public-refinery.asset.json")).unwrap()).unwrap();
@@ -407,15 +415,25 @@ mod tests {
         assert!(manifest.get("project_id").is_none());
     }
     #[test]
-    fn export_rejects_stale_or_external_assets_before_creating_output() {
+    fn export_rejects_invalid_or_external_assets_before_creating_output() {
         let source = tempfile::tempdir().unwrap();
         let output = tempfile::tempdir().unwrap();
         let mut d = sample();
         save(source.path(), "spacenova", d.clone(), false).unwrap();
-        assert!(export_to(source.path(), "spacenova", &d, &fixture_glb(true), output.path()).is_err());
-        d.name = "Unsaved".into();
-        assert!(export_to(source.path(), "spacenova", &d, &fixture_glb(false), output.path()).is_err());
+        assert!(export_to("spacenova", &d, &fixture_glb(true), output.path()).is_err());
+        d.interaction_m = [0.0, 0.0, 0.0];
+        assert!(export_to("spacenova", &d, &fixture_glb(false), output.path()).is_err());
         assert_eq!(fs::read_dir(output.path()).unwrap().count(), 0);
+    }
+    #[test]
+    fn exports_unsaved_draft_without_touching_project_storage() {
+        let output = tempfile::tempdir().unwrap();
+        let mut d = sample();
+        d.name = "Unsaved draft".into();
+        let result = export_to("spacenova", &d, &fixture_glb(false), output.path()).unwrap();
+        let manifest: serde_json::Value = serde_json::from_slice(&fs::read(result.manifest).unwrap()).unwrap();
+        assert_eq!(manifest["name"], "Unsaved draft");
+        assert!(export_to("different-project", &d, &fixture_glb(false), output.path()).is_err());
     }
     #[test]
     fn rejects_stale_design_and_invalid_glb() {
