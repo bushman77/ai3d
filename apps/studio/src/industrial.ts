@@ -46,7 +46,7 @@ export function industrialKindChange(target:HTMLSelectElement,render:()=>void){
   return true;
 }
 const button=(action:string,label:string,extra="")=>'<button type="button" data-industrial-action="'+action+'" '+extra+' '+(pending?'disabled':'')+'>'+label+'</button>';
-const num=(name:string,value:number,min:number,max:number)=>'<label>'+esc(name)+'<input type="number" name="'+esc(name)+'" value="'+value+'" step="0.01" min="'+min+'" max="'+max+'" required></label>';
+const num=(name:string,value:number,min:number,max:number)=>'<label>'+esc(name)+'<input type="number" name="'+esc(name)+'" value="'+value+'" step="any" min="'+min+'" max="'+max+'" required></label>';
 const textField=(label:string,name:string,value:string,disabled=false)=>'<label>'+esc(label)+'<input name="'+name+'" value="'+esc(value)+'" required maxlength="100" '+(disabled?"readonly":"")+'></label>';
 function readForm(root:ParentNode):IndustrialDesign|null{
   const form=root.querySelector<HTMLFormElement>("#industrial-form");
@@ -79,6 +79,8 @@ export function industrialView(repository:string,project:string){
 
 export function mountIndustrialPreview(host:HTMLElement){
   if(!draft)return ()=>{};
+  const prompt=host.parentElement?.querySelector<HTMLTextAreaElement>("#equipment-prompt");
+  if(prompt)prompt.oninput=()=>{instruction=prompt.value;};
   if(draft.kind==="custom"&&!draft.parts?.length){host.textContent="Describe an object above and generate its 3D model.";host.classList.add("equipment-empty-preview");return ()=>{};}
   try{return mountIndustrial(host,draft);}catch(e){host.textContent=String(e);return ()=>{};}
 }
