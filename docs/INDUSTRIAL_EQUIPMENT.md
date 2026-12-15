@@ -53,6 +53,29 @@ layer; local UI and native build execution are pending.
 
 Choose **+ Territorial Claim** from the design list or choose **Territorial Claim (Deed)** as the equipment type on a new design. Changing an unsaved type loads that type's preset, replacing the previous draft settings. Existing saved types remain immutable. The dedicated preset is a 0.65 × 1.25 × 0.55 m outdoor pedestal with a bolted ground mount, narrow service column, status strip and angled rugged touchscreen. It is a weather-sealed *visual design*, not a tested physical weatherproofing standard. Use **Update preview** for unsaved dimensional/colour changes. The green ring describes player interaction range, not the land claim boundary. Claim size, ownership, permissions and placement validation remain server-owned and unimplemented by this change. The manifest continues to use the existing facility_kind field with value territorial_claim. No publication or runtime commissioning.
 
-## Local SpaceNova inspection
+## IE-003 — Standalone asset export
 
-Save the Territorial Claim design, generate the preview, then run `python3 -m ai3d install-industrial /path/to/territorial-claim.json --spacenova ~/SpaceNova` from the AI3D checkout. It requires matching design/GLB/manifest and copies only to `tmp/industrial-preview` in the game checkout. This is a local diagnostic input, not published content or a commissioned claim.
+After saving any industrial design, select **Export GLB + metadata…**. Studio
+builds and reimports the model at its authored scale, checks the envelope, opens
+a native folder chooser and writes a new asset folder inside the selected
+location. The existing **Generate local GLB** button remains a project-local
+preview operation and is not required before export. Cancelling the folder picker
+writes nothing. Existing export folders are preserved; repeated exports create
+numbered sibling folders. No target game, repository, executable or game registry
+is required or modified.
+
+The standalone folder contains `<runtime-id>.glb` and `<runtime-id>.asset.json`
+(schema `ai3d.asset_export.v1`). The latter records the model filename, name,
+asset ID, equipment classification, format, byte size, SHA-256, source design
+digest, metre/axis convention, box collider and interaction anchor. It contains
+no project storage path or game-specific configuration. The metadata is written
+last; an incomplete folder without it is not a completed export. GLB resources
+must be self-contained. World placement remains unvalidated.
+
+This is the first format adapter. GLB is appropriate for standalone equipment;
+EQG remains a compiled world/zone format in the World Editor. OBJ, FBX, separate
+glTF, a centralized multi-format Export Center, and prompt-driven industrial
+generation remain future work. Native tests cover export, repeated exports,
+stale designs, external URIs and metadata. Desktop acceptance: select a custom
+folder, inspect both files, open the GLB in an independent viewer, cancel an
+export, repeat the export and confirm previous bytes are unchanged.

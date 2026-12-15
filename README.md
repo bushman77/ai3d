@@ -37,7 +37,7 @@ game integration require validation for the intended workflow.
 
 ## Industrial Equipment (IE-001)
 
-The project-scoped Industrial Equipment workspace authors local machine blockouts with collision envelopes, interaction anchors and GLB preview manifests. See [Industrial Equipment designer](docs/INDUSTRIAL_EQUIPMENT.md). No world commissioning or publication is implied.
+The project-scoped Industrial Equipment workspace authors local machine blockouts with collision envelopes, interaction anchors and GLB preview manifests. See [Industrial Equipment designer](docs/INDUSTRIAL_EQUIPMENT.md). Save a design and choose Export GLB + metadata to write a standalone asset to any selected directory. No game installation, world commissioning or publication is implied.
 
 ## AI3D Studio
 

@@ -17,8 +17,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     root.add_argument(
         "command", nargs="?",
-        choices=("make", "install-ship", "install-industrial", "generate", "inspect", "validate-blender", "character", "architecture", "eqemu"),
-        help="make (guided: views -> model -> rig -> SunRacer), install-ship / install-industrial (Studio preview -> game), generate (pipeline), "
+        choices=("make", "install-ship", "generate", "inspect", "validate-blender", "character", "architecture", "eqemu"),
+        help="make (guided: views -> model -> rig -> SunRacer), install-ship (Studio preview -> game), generate (pipeline), "
              "inspect / validate GLBs, character (legacy), architecture (static modules), eqemu (zone tools)",
     )
     if not args or args[0] in ("-h", "--help"):
@@ -39,10 +39,6 @@ def main(argv: list[str] | None = None) -> int:
         from ai3d.ship_install import main as install_ship
 
         return install_ship(args[1:])
-
-    if args[0] == "install-industrial":
-        from ai3d.industrial_install import main as install_industrial
-        return install_industrial(args[1:])
 
     if args[0] == "make":
         from ai3d.make import main as make

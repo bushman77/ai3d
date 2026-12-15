@@ -71,7 +71,7 @@ export function industrialView(repository:string,project:string){
     num("Width (X)",d.dimensions_m[0],.5,30)+num("Height (Y)",d.dimensions_m[1],.5,30)+num("Depth (Z)",d.dimensions_m[2],.5,30)+
     '<label>Primary colour<input type="color" name="color" value="'+esc(d.color)+'"></label><h3>Interaction anchor · local metres</h3>'+
     num("Anchor X",d.interaction_m[0],-15,15)+num("Anchor Y",d.interaction_m[1],0,30)+num("Anchor Z",d.interaction_m[2],0,20)+num("Interaction radius",d.interaction_radius_m,.25,5)+
-    '<p class="muted">Origin at floor centre; +Y up; +Z front. The interaction point must be outside the collider.</p></form><div class="actions">'+button("preview","Update preview")+button("save","Save design")+button("generate","Generate local GLB",saved?"":"disabled")+'</div><p class="muted">Local draft only. No world placement, commissioning, gameplay configuration or publishing.</p></aside></div>';
+    '<p class="muted">Origin at floor centre; +Y up; +Z front. The interaction point must be outside the collider.</p></form><div class="actions">'+button("preview","Update preview")+button("save","Save design")+button("generate","Generate local GLB",saved?"":"disabled")+button("export","Export GLB + metadata…",saved?"":"disabled")+'</div><p class="muted">Export produces a standalone GLB and metadata in a folder you choose. No game installation or publication.</p></aside></div>';
 }
 
 export function mountIndustrialPreview(host:HTMLElement){
@@ -87,11 +87,11 @@ export async function industrialClick(target:HTMLElement,repository:string,proje
   if(action==="new"||action==="new-claim"){draft=newDesign(project,action==="new-claim"?"territorial_claim":"refinery");saved=null;render();return;}
   if(action==="back"){draft=null;saved=null;render();return;}
   if(action==="open"){saved=rows.find(d=>d.id===target.dataset.industrialId)??null;draft=saved?structuredClone(saved):null;render();return;}
-  if(action!=="save"&&action!=="generate"&&action!=="preview")return;
+  if(action!=="save"&&action!=="generate"&&action!=="preview"&&action!=="export")return;
   const next=readForm(root);if(!next)return;
   if(action==="preview"){draft=next;notice="Unsaved preview updated. Save design before generating a GLB.";render();return;}
-  if(action==="generate"&&(!saved||JSON.stringify(next)!==JSON.stringify(saved))){
-    draft=next;error="Save changes before generating a GLB.";render();return;
+  if((action==="generate"||action==="export")&&(!saved||JSON.stringify(next)!==JSON.stringify(saved))){
+    draft=next;error="Save changes before generating or exporting a GLB.";render();return;
   }
   draft=next;const ticket=++epoch;pending=true;render();
   try{
@@ -101,8 +101,13 @@ export async function industrialClick(target:HTMLElement,repository:string,proje
     }else{
       const bytes=await exportIndustrial(next);
       if(ticket!==epoch)return;
-      const path=await invoke<string>("industrial_store_preview",{repository,projectId:project,design:next,bytes:Array.from(bytes)});
-      if(ticket===epoch)notice="GLB and collision/interaction manifest saved: "+path;
+      if(action==="export"){
+        const result=await invoke<{directory:string;model:string;manifest:string;glb_bytes:number}|null>("industrial_export",{repository,projectId:project,design:next,bytes:Array.from(bytes)});
+        if(ticket===epoch)notice=result?"Export complete: "+result.directory+" · "+result.glb_bytes.toLocaleString()+" bytes. GLB and asset JSON saved.":"Export cancelled. No files written.";
+      }else{
+        const path=await invoke<string>("industrial_store_preview",{repository,projectId:project,design:next,bytes:Array.from(bytes)});
+        if(ticket===epoch)notice="GLB and collision/interaction manifest saved: "+path;
+      }
     }
   }catch(e){if(ticket===epoch)error=String(e);}
   finally{if(ticket===epoch){pending=false;render();}}
