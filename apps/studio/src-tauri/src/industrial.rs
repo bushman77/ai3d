@@ -45,6 +45,22 @@ struct EquipmentPlan {
     parts: Vec<Part>,
 }
 
+// Use the same conservative XYZ-rotated primitive bounds for fitting and validation.
+fn part_half_extents(p: &Part) -> Result<[f64;3], String> {
+    if p.name.trim().is_empty() || p.name.len() > 80 || p.name.chars().any(char::is_control)
+        || !matches!(p.shape.as_str(), "box" | "cylinder" | "sphere" | "cone")
+        || p.color.len()!=7 || !p.color.starts_with('#') || !p.color.as_bytes()[1..].iter().all(|b| b.is_ascii_hexdigit())
+        || !p.size_m.iter().all(|x| (0.002..=30.0).contains(x))
+        || !p.center_m.iter().all(|x| x.is_finite() && x.abs() <= 60.0)
+        || !p.rotation_deg.iter().all(|x| (-180.0..=180.0).contains(x)) {
+        return Err("Invalid generated geometry part.".into());
+    }
+    let [x,y,z] = p.rotation_deg.map(f64::to_radians);
+    let (a,b) = (x.cos(),x.sin()); let (c,e) = (y.cos(),y.sin()); let (f,g) = (z.cos(),z.sin());
+    let r = [[c*f,-c*g,e],[a*g+b*f*e,a*f-b*g*e,-b*c],[b*g-a*f*e,b*f+a*g*e,a*c]];
+    Ok(std::array::from_fn(|i| (0..3).map(|j| r[i][j].abs()*p.size_m[j]/2.0).sum::<f64>()))
+}
+
 fn validate_parts(d: &Design) -> Result<(), String> {
     if d.prompt.len() > 4000 || d.parts.len() > 24 || (d.kind == "custom" && d.parts.is_empty()) {
         return Err("Generate a custom model first; maximum 24 parts and 4000 prompt bytes.".into());
@@ -52,23 +68,48 @@ fn validate_parts(d: &Design) -> Result<(), String> {
     let [w,h,l] = d.dimensions_m;
     let limits = [w/2.0,h/2.0,l/2.0];
     for p in &d.parts {
-        if p.name.trim().is_empty() || p.name.len() > 80 || p.name.chars().any(char::is_control)
-            || !matches!(p.shape.as_str(), "box" | "cylinder" | "sphere" | "cone")
-            || p.color.len()!=7 || !p.color.starts_with('#') || !p.color.as_bytes()[1..].iter().all(|b| b.is_ascii_hexdigit())
-            || !p.size_m.iter().all(|x| (0.002..=30.0).contains(x))
-            || !p.center_m.iter().all(|x| x.is_finite()) || !p.rotation_deg.iter().all(|x| (-180.0..=180.0).contains(x)) {
-            return Err("Invalid generated geometry part.".into());
-        }
-        // Conservative rotated box bounds in Three.js Euler XYZ convention.
-        let [x,y,z] = p.rotation_deg.map(f64::to_radians);
-        let (a,b) = (x.cos(),x.sin()); let (c,e) = (y.cos(),y.sin()); let (f,g) = (z.cos(),z.sin());
-        let r = [[c*f,-c*g,e],[a*g+b*f*e,a*f-b*g*e,-b*c],[b*g-a*f*e,b*f+a*g*e,a*c]];
+        let half = part_half_extents(p)?;
         for i in 0..3 {
-            let half = (0..3).map(|j| r[i][j].abs()*p.size_m[j]/2.0).sum::<f64>();
             let center = p.center_m[i] - if i==1 {h/2.0} else {0.0};
-            if center.abs()+half > limits[i]+0.0001 {
+            if center.abs()+half[i] > limits[i]+0.0001 {
                 return Err(format!("Part {} exceeds the declared model envelope on axis {}.",p.name,i));
             }
+        }
+    }
+    Ok(())
+}
+
+// The LLM supplies an assembly, not trusted geometry calculations. Fit the
+// complete assembly as one rigidly translated, uniformly scaled group.
+// Never clamp individual pieces, which would alter their relative placement.
+fn fit_generated_parts(dimensions: [f64;3], parts: &mut [Part]) -> Result<(), String> {
+    if !dimensions.iter().all(|v| (0.05..=30.0).contains(v)) || parts.is_empty() || parts.len()>24 {
+        return Err("Invalid generated dimensions or part count.".into());
+    }
+    let mut min = [f64::INFINITY;3];
+    let mut max = [f64::NEG_INFINITY;3];
+    for p in parts.iter() {
+        let half = part_half_extents(p)?;
+        for i in 0..3 {
+            min[i] = min[i].min(p.center_m[i]-half[i]);
+            max[i] = max[i].max(p.center_m[i]+half[i]);
+        }
+    }
+    let span: [f64;3] = std::array::from_fn(|i| max[i]-min[i]);
+    if span.iter().any(|v| !v.is_finite() || *v<=0.0) {
+        return Err("Invalid generated assembly bounds.".into());
+    }
+    // Preserve the requested envelope; only shrink when needed. A large
+    // mismatch indicates a malformed plan, not a reasonable fit correction.
+    let scale = (0..3).map(|i| dimensions[i]/span[i]).fold(1.0_f64,f64::min);
+    if !scale.is_finite() || scale < 0.25 {
+        return Err("Generated geometry is more than four times the requested envelope; regenerate.".into());
+    }
+    let origin = [(min[0]+max[0])/2.0,min[1],(min[2]+max[2])/2.0];
+    for p in parts.iter_mut() {
+        for i in 0..3 {
+            p.center_m[i] = (p.center_m[i]-origin[i])*scale;
+            p.size_m[i] *= scale;
         }
     }
     Ok(())
@@ -402,6 +443,7 @@ fn apply_plan(mut d: Design, project: &str, instruction: &str, content: &str) ->
     d.interaction_radius_m = 0.75;
     d.prompt = instruction.to_owned();
     d.parts = plan.parts;
+    fit_generated_parts(d.dimensions_m, &mut d.parts)?;
     validate(&d,project)?;
     Ok(d)
 }
@@ -440,10 +482,40 @@ mod tests {
         assert_eq!(generated.parts.len(),1);
         assert_eq!(generated.name,"Portable scanner");
         assert_eq!(generated.prompt,"portable scanner");
-        assert!(apply_plan(d,"spacenova","invalid", &json.replace("0,0.15,0","3,0.15,0")).is_err());
+        assert!(apply_plan(d,"spacenova","invalid", &json.replace("\"shape\":\"box\"","\"shape\":\"unknown\"")).is_err());
         let encoded=serde_json::to_string(&generated).unwrap();
         assert_eq!(serde_json::from_str::<Design>(&encoded).unwrap(),generated);
     }
+    #[test]
+    fn repairs_pedestal_height_overflow_without_distorting_assembly() {
+        let mut d=sample(); d.kind="custom".into();
+        let json=r##"{"name":"Territorial Claim","dimensions_m":[0.65,1.25,0.55],"parts":[{"name":"base","shape":"box","size_m":[0.6,0.08,0.5],"center_m":[0,0.04,0],"rotation_deg":[0,0,0],"color":"#333333"},{"name":"pedestal","shape":"box","size_m":[0.2,1.25,0.2],"center_m":[0,0.75,0],"rotation_deg":[0,0,0],"color":"#555555"},{"name":"tablet","shape":"box","size_m":[0.5,0.06,0.4],"center_m":[0,1.4,0],"rotation_deg":[25,0,0],"color":"#227766"}]}"##;
+        let result=apply_plan(d,"spacenova","1.25 metre terminal",json).unwrap();
+        assert_eq!(result.dimensions_m,[0.65,1.25,0.55]);
+        let scale=result.parts[1].size_m[1]/1.25;
+        assert!(scale<1.0 && scale>0.7);
+        assert!((result.parts[2].size_m[0]/0.5-scale).abs()<1e-10);
+        assert!((result.parts[2].center_m[1]-result.parts[1].center_m[1]-0.65*scale).abs()<1e-10);
+        assert_eq!(result.parts[2].rotation_deg,[25.0,0.0,0.0]);
+        assert!((result.parts[0].center_m[1]-result.parts[0].size_m[1]/2.0).abs()<1e-10);
+        assert!(validate(&result,"spacenova").is_ok());
+        let mut bad=result.clone();
+        bad.parts[2].center_m[1]=5.0;
+        assert!(validate(&bad,"spacenova").is_err());
+    }
+
+    #[test]
+    fn rejects_extreme_spread_or_invalid_parts() {
+        let mut parts=vec![
+            Part{name:"a".into(),shape:"box".into(),size_m:[0.1;3],center_m:[0.0,0.05,0.0],rotation_deg:[0.0;3],color:"#445566".into()},
+            Part{name:"b".into(),shape:"box".into(),size_m:[0.1;3],center_m:[10.0,0.05,0.0],rotation_deg:[0.0;3],color:"#445566".into()}
+        ];
+        assert!(fit_generated_parts([0.5;3],&mut parts).is_err());
+        parts[1].center_m=[0.0,0.05,0.0];
+        parts[1].size_m[0]=-0.1;
+        assert!(fit_generated_parts([0.5;3],&mut parts).is_err());
+    }
+
     #[test]
     fn persists_and_reloads_project_design_without_replacing_identity() {
         let dir = tempfile::tempdir().unwrap();

@@ -101,7 +101,7 @@ export async function industrialClick(target:HTMLElement,repository:string,proje
     const ticket=++epoch;pending=true;pendingLabel="Reasoning model is designing geometry…";render();
     try{
       const result=await invoke<IndustrialDesign>("industrial_ai_plan",{repository,projectId:project,design:current,instruction:instruction.trim()});
-      if(ticket===epoch){draft=result;notice="AI generated "+(result.parts?.length??0)+" geometry parts. Inspect the model, then save or export.";}
+      if(ticket===epoch){draft=result;notice="AI generated "+(result.parts?.length??0)+" geometry parts, fitted to the declared envelope. Inspect the model, then save or export.";}
     }catch(e){if(ticket===epoch)error=String(e);}
     finally{if(ticket===epoch){pending=false;pendingLabel="";render();}}
     return;
