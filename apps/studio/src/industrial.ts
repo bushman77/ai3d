@@ -58,10 +58,10 @@ function readForm(root:ParentNode):IndustrialDesign|null{
 
 export function industrialView(repository:string,project:string){
   reset(repository,project);
-  const head='<h1>Industrial Equipment</h1><p class="lead">Design equipment and export portable 3D assets.</p>';
+  const head='<h1>Equipment</h1><p class="lead">Design equipment, tools and props. Export portable 3D assets.</p>';
   if(!project)return head+'<section class="panel"><p>Open a game project first.</p><button data-page="Projects">Manage projects</button></section>';
   const messages=(error?'<p class="notice error" role="alert">'+esc(error)+'</p>':"")+(notice?'<p class="notice" role="status">'+esc(notice)+'</p>':"")+(pending?'<p class="notice" role="status" aria-live="polite">'+esc(pendingLabel||"Working…")+'</p>':"");
-  if(!draft)return head+messages+'<section class="panel"><div class="section-head"><h2>Designs</h2><div class="actions">'+button("new","+ Create New")+button("new-claim","+ Territorial Claim")+button("refresh","Refresh")+'</div></div>'+
+  if(!draft)return head+messages+'<section class="panel"><div class="section-head"><h2>Designs</h2><div class="actions">'+button("new","+ Create New")+button("refresh","Refresh")+'</div></div>'+
     (rows.length?'<div class="asset-card-grid">'+rows.map(d=>'<div class="panel"><h3>'+esc(d.name)+'</h3><p>'+esc(kinds[d.kind])+' · '+d.dimensions_m.join(" × ")+' m</p><p class="path">'+esc(d.runtime_id)+'</p>'+button("open","Open",'data-industrial-id="'+esc(d.id)+'"')+'</div>').join("")+'</div>':'<p class="muted">'+(loaded?"No industrial equipment designs yet.":"Load project designs.")+'</p>')+'</section>';
   const d=draft;
   return head+'<div class="industrial-toolbar">'+button("back","← Designs")+button("preview","Update preview")+button("save","Save design")+button("export","Export GLB + metadata…",'class="primary"')+'</div>'+messages+'<div class="asset-inspector"><div><div data-industrial-preview style="height:420px;min-height:300px;border:1px solid #344554;border-radius:8px;overflow:hidden"></div><p class="muted">Orbit and zoom · amber collision envelope · green interaction marker and range. Use Update preview to inspect edits before saving. The green ring is interaction range, not claim territory.</p></div><aside><form id="industrial-form" class="panel" '+(pending?'inert':'')+'><h3>Equipment specification</h3>'+
@@ -84,7 +84,7 @@ export async function industrialClick(target:HTMLElement,repository:string,proje
   const action=target.dataset.industrialAction;
   error="";notice="";
   if(action==="refresh"){await loadIndustrial(repository,project,render);return;}
-  if(action==="new"||action==="new-claim"){draft=newDesign(project,action==="new-claim"?"territorial_claim":"refinery");saved=null;render();return;}
+  if(action==="new"){draft=newDesign(project);saved=null;render();return;}
   if(action==="back"){draft=null;saved=null;render();return;}
   if(action==="open"){saved=rows.find(d=>d.id===target.dataset.industrialId)??null;draft=saved?structuredClone(saved):null;render();return;}
   if(action!=="save"&&action!=="generate"&&action!=="preview"&&action!=="export")return;

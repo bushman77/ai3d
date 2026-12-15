@@ -83,7 +83,7 @@ export, repeat the export and confirm previous bytes are unchanged.
 
 The primary sidebar has six destinations: Home, Projects, Create, Library,
 Export and System. Existing designer screens remain reachable via their group
-landing pages. Industrial Equipment is under Create. The editor's main action
+landing pages. Equipment (the existing industrial designer) is under Create. The editor's main action
 bar appears above the viewport; the local preview cache is an advanced option.
 Export directly from a valid draft without creating or updating a project design.
 The native command checks the active project and validates the supplied design
@@ -92,3 +92,16 @@ failure timeout; native folder selection has no timeout. Progress and errors
 are visible beside the top toolbar. This change does not add AI prompt-based
 geometry generation. Desktop dialog and end-to-end export still require manual
 verification.
+
+## UI-012 — Generalized creation categories
+
+Create now offers Characters, Vehicles, Equipment, Structures and Worlds.
+Vehicles contains the existing Spacecraft editor; Structures contains the
+existing Architecture and Stations editors. Equipment is the user-visible
+name of the existing industrial editor. Its project storage, schemas, native
+commands and export format are unchanged. Territorial Claim is a selectable
+preset within Create New rather than a dedicated creation shortcut. New asset
+types belong inside a suitable workflow, not in the primary navigation.
+Prompt-based equipment generation and additional vehicle workflows are not
+implemented by this change. Navigation tests cover the category hierarchy,
+editor reachability and breadcrumbs. Native GUI verification remains pending.
