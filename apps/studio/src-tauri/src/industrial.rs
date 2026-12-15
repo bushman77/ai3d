@@ -29,6 +29,8 @@ pub struct Design {
     mesh_sha256: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     concept_sha256: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    textured_mesh_sha256: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -71,7 +73,9 @@ fn validate_parts(d: &Design) -> Result<(), String> {
         return Err("Generate a custom model first; maximum 24 parts and 4000 prompt bytes.".into());
     }
     if (!d.mesh_sha256.is_empty() && (!valid_digest(&d.mesh_sha256) || !d.parts.is_empty()))
-        || (!d.concept_sha256.is_empty() && !valid_digest(&d.concept_sha256)) {
+        || (!d.concept_sha256.is_empty() && !valid_digest(&d.concept_sha256))
+        || (!d.textured_mesh_sha256.is_empty() && (!valid_digest(&d.textured_mesh_sha256)
+            || d.mesh_sha256.is_empty() || d.concept_sha256.is_empty())) {
         return Err("Invalid generated mesh or reference identity.".into());
     }
     let [w,h,l] = d.dimensions_m;
@@ -237,6 +241,7 @@ fn save(dir: &Path, project: &str, d: Design, update: bool) -> Result<Design, St
     validate(&d, project)?;
     if !d.mesh_sha256.is_empty(){media_bytes(dir,&d.mesh_sha256,"glb")?;}
     if !d.concept_sha256.is_empty(){media_bytes(dir,&d.concept_sha256,"png")?;}
+    if !d.textured_mesh_sha256.is_empty(){require_textured_glb(&media_bytes(dir,&d.textured_mesh_sha256,"glb")?)?;}
     let path = dir.join(format!("{}.json", d.id));
     if update {
         let previous = read(&path, project)?;
@@ -265,6 +270,7 @@ fn preview_artifact(dir: &Path, project: &str, design: &Design, bytes: &[u8]) ->
 fn artifact_for(project: &str, saved: &Design, bytes: &[u8]) -> Result<Artifact, String> {
     validate(saved, project)?;
     super::spacecraft::validate_preview_glb(bytes)?;
+    if !saved.textured_mesh_sha256.is_empty(){require_textured_glb(bytes)?;}
     let [w,h,l] = saved.dimensions_m;
     let manifest = Artifact {
         schema: "ai3d.industrial_preview.v1".into(), project_id: project.into(),
@@ -377,6 +383,31 @@ fn self_contained_model(bytes: &[u8]) -> Result<(), String> {
             }
         }
     }
+    Ok(())
+}
+
+// Require an embedded base-colour texture on a UV-mapped primitive. This
+// structural gate supplements the renderer's actual decoded-texture check.
+fn require_textured_glb(bytes:&[u8])->Result<(),String>{
+    super::spacecraft::validate_preview_glb(bytes)?;
+    self_contained_model(bytes)?;
+    let len=u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let doc:serde_json::Value=serde_json::from_slice(&bytes[20..20+len]).map_err(|e|e.to_string())?;
+    let lookup=|key:&str,index:&serde_json::Value| -> Option<&serde_json::Value>{
+        doc.get(key)?.as_array()?.get(usize::try_from(index.as_u64()?).ok()?)
+    };
+    let found=doc["meshes"].as_array().into_iter().flatten()
+        .flat_map(|m|m["primitives"].as_array().into_iter().flatten())
+        .any(|p|{
+            let Some(m)=lookup("materials",&p["material"])else{return false;};
+            let info=&m["pbrMetallicRoughness"]["baseColorTexture"];
+            let Some(t)=lookup("textures",&info["index"])else{return false;};
+            let Some(image)=lookup("images",&t["source"])else{return false;};
+            let uv=format!("TEXCOORD_{}",info["texCoord"].as_u64().unwrap_or(0));
+            lookup("accessors",&p["attributes"][uv.as_str()]).is_some()
+                && lookup("bufferViews",&image["bufferView"]).is_some()
+        });
+    if !found{return Err("Textured equipment GLB has no embedded base-colour texture on a UV-mapped primitive.".into());}
     Ok(())
 }
 
@@ -597,6 +628,30 @@ pub async fn industrial_mesh(app:tauri::AppHandle,repository:String,project_id:S
 }
 
 #[tauri::command]
+pub async fn industrial_texture(app:tauri::AppHandle,repository:String,project_id:String,design:Design)->Result<EquipmentMedia,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        validate(&design,&project_id)?;
+        let workspace=root(app.clone(),&repository)?;
+        let dir=directory(&workspace,&project_id)?;
+        let image=media_bytes(&dir,&design.concept_sha256,"png")?;
+        let mesh=media_bytes(&dir,&design.mesh_sha256,"glb")?;
+        super::spacecraft::validate_preview_glb(&mesh)?;
+        self_contained_model(&mesh)?;
+        let work=tempfile::Builder::new().prefix("equipment-work-").tempdir_in(media_directory(&dir)?).map_err(|e|e.to_string())?;
+        fs::write(work.path().join("input.png"),image).map_err(|e|e.to_string())?;
+        fs::write(work.path().join("input.glb"),mesh).map_err(|e|e.to_string())?;
+        run_media_stage(&app,&workspace,work.path(),"texture")?;
+        let bytes=read_media_file(&work.path().join("textured.glb"))?;
+        require_textured_glb(&bytes)?;
+        let _guard=LOCK.lock().map_err(|_|"Industrial lock unavailable.")?;
+        let current=directory(&root(app,&repository)?,&project_id)?;
+        if current!=dir{return Err("Project changed during texture generation.".into());}
+        let sha=store_media(&dir,&bytes,"glb")?;
+        Ok(media_response(sha,&bytes))
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
 pub async fn industrial_media(app:tauri::AppHandle,repository:String,project_id:String,sha256:String,format:String)->Result<EquipmentMedia,String>{
     tauri::async_runtime::spawn_blocking(move||{
         let _guard=LOCK.lock().map_err(|_|"Industrial lock unavailable.")?;
@@ -619,6 +674,7 @@ fn apply_plan(mut d: Design, project: &str, instruction: &str, content: &str) ->
     d.prompt = instruction.to_owned();
     d.mesh_sha256.clear();
     d.concept_sha256.clear();
+    d.textured_mesh_sha256.clear();
     d.parts = plan.parts;
     fit_generated_parts(d.dimensions_m, &mut d.parts)?;
     validate(&d,project)?;
@@ -649,7 +705,7 @@ mod tests {
         Design { schema: "ai3d.industrial_design.v1".into(), id: "public-refinery".into(),
             project_id: "spacenova".into(), runtime_id: "public-refinery".into(), name: "Public refinery".into(),
             kind: "refinery".into(), dimensions_m: [4.0,3.0,3.0], interaction_m: [0.0,0.0,2.5],
-            interaction_radius_m: 1.0, color: "#607d8b".into(), prompt: String::new(), parts: Vec::new(), mesh_sha256: String::new(), concept_sha256: String::new() }
+            interaction_radius_m: 1.0, color: "#607d8b".into(), prompt: String::new(), parts: Vec::new(), mesh_sha256: String::new(), concept_sha256: String::new(), textured_mesh_sha256: String::new() }
     }
     #[test]
     fn generated_geometry_is_not_bound_to_presets_and_rejects_outside_parts() {
@@ -679,6 +735,18 @@ mod tests {
         let mut bad=result.clone();
         bad.parts[2].center_m[1]=5.0;
         assert!(validate(&bad,"spacenova").is_err());
+    }
+
+    #[test]
+    fn texture_identity_requires_original_mesh_and_concept() {
+        let mut d=sample();
+        d.textured_mesh_sha256="a".repeat(64);
+        assert!(validate(&d,"spacenova").is_err());
+        d.mesh_sha256="b".repeat(64);
+        d.concept_sha256="c".repeat(64);
+        assert!(validate(&d,"spacenova").is_ok());
+        assert!(require_textured_glb(&fixture_glb(false)).is_err());
+        assert!(artifact_for("spacenova",&d,&fixture_glb(false)).is_err());
     }
 
     #[test]

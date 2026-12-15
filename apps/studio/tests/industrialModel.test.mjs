@@ -5,7 +5,7 @@ import ts from "typescript";
 import * as THREE from "three";
 const source=await readFile(new URL("../src/industrialModel.ts",import.meta.url),"utf8");
 const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/from ["'](three(?:\/[^"']*)?)["']/g,(_,specifier)=>"from "+JSON.stringify(import.meta.resolve(specifier)));
-const {buildIndustrial,disposeIndustrial,fitEquipmentMesh}=await import("data:text/javascript;base64,"+Buffer.from(js).toString("base64"));
+const {buildIndustrial,disposeIndustrial,fitEquipmentMesh,applyEquipmentAppearance,hasEquipmentBaseColor}=await import("data:text/javascript;base64,"+Buffer.from(js).toString("base64"));
 const design=(dimensions)=>({schema:"ai3d.industrial_design.v1",id:"territorial-claim",runtime_id:"territorial-claim",project_id:"spacenova",name:"Territorial Claim",kind:"territorial_claim",dimensions_m:dimensions,interaction_m:[0,0,.85],interaction_radius_m:.75,color:"#607d8b"});
 test("territorial claim is a pedestal with an angled sealed screen, not refinery geometry",()=>{
   const model=buildIndustrial(design([.65,1.25,.55]));
@@ -45,4 +45,21 @@ test("image reconstructed mesh fits physical dimensions without distortion",()=>
     assert.ok(Math.abs(span.x-.55)<1e-9);assert.ok(Math.abs(span.y/span.x-2)<1e-9);
     assert.ok(span.y<=1.25+1e-9);
   }finally{disposeIndustrial(root);}
+});
+
+test("textured equipment retains the baked material instead of placeholder colour",()=>{
+  const d={...design([1,1,1]),mesh_sha256:"a".repeat(64),concept_sha256:"b".repeat(64),textured_mesh_sha256:"c".repeat(64)};
+  const texture=new THREE.DataTexture(new Uint8Array([30,50,70,255]),1,1);
+  const material=new THREE.MeshStandardMaterial({map:texture});
+  const mesh=new THREE.Mesh(new THREE.BoxGeometry(.5,.5,.5),material);
+  let disposed=0;texture.addEventListener("dispose",()=>disposed++);
+  try{
+    applyEquipmentAppearance(d,mesh);
+    assert.equal(mesh.material,material);
+    assert.equal(mesh.material.map,texture);
+    assert.equal(hasEquipmentBaseColor(mesh),true);
+    const missing=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial());
+    try{assert.throws(()=>applyEquipmentAppearance(d,missing),/base-colour/);}finally{disposeIndustrial(missing);}
+  }finally{disposeIndustrial(mesh);}
+  assert.equal(disposed,1);
 });

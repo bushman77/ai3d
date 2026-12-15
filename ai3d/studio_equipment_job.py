@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import subprocess
 from pathlib import Path
 
 from ai3d.studio_model_hub import catalogue, read_registry
@@ -37,7 +38,7 @@ def build_args(root, work, stage, runtimes, generation):
         for key in ("width", "height", "steps", "cfg_scale"):
             setting("reference." + key, generation[key])
         args.extend(["--prompt-file", str(work / "prompt.txt")])
-    else:
+    elif stage == "mesh":
         files = assigned_files(root, "geometry", "hunyuan-mini")
         checkpoint = Path(files["hunyuan-mini-checkpoint"])
         model = checkpoint.parent.parent
@@ -49,7 +50,47 @@ def build_args(root, work, stage, runtimes, generation):
         setting("shape.low_vram", True)
         setting("paint_mesh.target_faces", 40000)
         args.extend(["--image", str(work / "input.png")])
+    else:
+        raise ValueError("Only reference and mesh use the reconstruction pipeline")
     return args
+
+
+def texture_commands(work, plan):
+    """Paint the existing reduced mesh; never invoke shape generation again."""
+    from pipelines.image_to_3d import CUTOUT_SCRIPT
+    from ai3d.textures.paint3d import build_texture_command
+    cutout = work / "cutout.png"
+    return [
+        ("cutout", [str(plan.hy_python), str(CUTOUT_SCRIPT),
+                    str(work / "input.png"), str(cutout), "auto"], plan.hunyuan),
+        ("paint", build_texture_command(plan.paint_python, work / "input.glb",
+                    cutout, work / "textured.glb", category="prop", quality="fast",
+                    max_views=2, view_resolution=256, render_size=512,
+                    texture_size=1024, bake_exp=6), plan.kit),
+    ]
+
+
+def paint_existing(work, unit, runtimes, performance):
+    from ai3d.config import load_profile
+    from pipelines.image_to_3d import Plan
+    overrides = ["paths." + key + "=" + json.dumps(runtimes[role])
+                 for key, role in (("hunyuan_python", "hunyuan"), ("paint_python", "paint"))
+                 if runtimes.get(role)]
+    plan = Plan(None, load_profile(overrides=overrides))
+    readable_glb(work / "input.glb")
+    validate_png(work / "input.png")
+    for label, python in (("Cutout", plan.hy_python), ("Paint3D", plan.paint_python)):
+        if not python.is_file():
+            raise RuntimeError(f"{label} runtime missing: {python}. Configure it in Studio Settings.")
+    env = os.environ.copy()
+    env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    for stage, command, cwd in texture_commands(work, plan):
+        print("[EQUIPMENT STAGE] " + stage, flush=True)
+        apply_stage_limits(unit, stage, performance)
+        subprocess.run(command, cwd=cwd, env=env, check=True)
+        if stage == "cutout":
+            validate_png(work / "cutout.png")
+    readable_glb(work / "textured.glb", need_texture=True)
 
 
 def run(root, work, stage, unit, runtimes, performance, generation):
@@ -62,6 +103,13 @@ def run(root, work, stage, unit, runtimes, performance, generation):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError("Another Studio generation job owns this workspace.")
+        if stage == "texture":
+            os.environ["AI3D_STUDIO_MANAGED_SCOPE"] = "1"
+            try:
+                paint_existing(work, unit, runtimes, performance)
+            finally:
+                os.environ.pop("AI3D_STUDIO_MANAGED_SCOPE", None)
+            return
         args = build_args(root, work, stage, runtimes, generation)
         stages = ["reference"] if stage == "reference" else ["cutout", "shape", "paint-mesh"]
         os.environ["AI3D_STUDIO_MANAGED_SCOPE"] = "1"
@@ -85,7 +133,7 @@ def run(root, work, stage, unit, runtimes, performance, generation):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--stage", choices=("reference", "mesh"), required=True)
+    p.add_argument("--stage", choices=("reference", "mesh", "texture"), required=True)
     p.add_argument("--workdir", type=Path, required=True)
     p.add_argument("--unit", required=True)
     for name in ("runtimes", "performance", "generation"):

@@ -117,3 +117,28 @@ Before validating a generated plan, calculate the conservative rotated bounds of
 ## IE-005 — Reviewed image-to-mesh equipment generation
 
 The primary Equipment workflow is now Generate concept image (assigned Qwen Image recipe), review the image, and Build 3D mesh (assigned Hunyuan3D-2mini recipe, background cutout and Blender prepaint reduction to 40,000 target triangles). Both stages use the existing Linux systemd resource governor and workspace generation lock; they are mutually exclusive with managed character and reasoning operations. The first implementation is single-view, untextured geometry, not a fully textured game asset. Use the physical dimension fields to define the maximum envelope; the reconstructed geometry is uniformly scaled and floor-centred without stretching. The original concept and reduced mesh are stored by SHA-256 within project-local industrial/media, and a saved design references these immutable files. Existing blockout designs remain supported. Export uses the generated mesh rather than regenerating primitives, with the existing folder picker and metadata. The optional reasoning blockout workflow remains under Advanced. Linux only; the existing character Job Manager does not display these direct operations, and manual cancellation from the equipment editor is not implemented. End-to-end local inference still requires verification.
+
+## IE-006 — Concept-guided equipment texturing
+
+Open an existing saved image-to-mesh design, or reconstruct a new one, then
+select **Apply textures**. The worker uses the exact concept and original
+reduced mesh referenced by that design (not a newly generated concept or a
+previous painted result). It cuts out the background and runs the existing
+Paint3D texture backend with its prop preset, fast quality, two views and
+1024-pixel textures. It does not rerun Qwen or Hunyuan shape inference. The
+existing resource governor and workspace inference lock are used. Paint3D and
+cutout runtimes must already be configured; no automatic installation or model
+assignment is performed (the Paint3D recipe is runtime-managed).
+
+The result is validated for embedded UV/base-colour textures and stored as
+a new immutable media file. The original concept and mesh stay unchanged.
+The design's optional textured_mesh_sha256 selects the painted result.
+Reopening a saved design restores its textured mesh. Export reimports the
+GLB and checks that textures survive; it retains the existing folder picker
+and asset metadata. Regenerating geometry clears the painted-result reference;
+repainting always starts from the original geometry. Existing saved designs
+without this new field remain compatible. Save before upgrading Studio to
+retain the current unsaved draft. The first pass provides base-colour
+appearance; faithful unseen surfaces, PBR roughness/metallic/normal/emissive
+maps, and final mesh optimization are not guaranteed. The 16 MiB GLB limit
+still applies. Linux local Paint3D generation requires end-to-end testing.

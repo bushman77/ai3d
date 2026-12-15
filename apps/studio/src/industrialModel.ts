@@ -9,7 +9,7 @@ export type EquipmentPart = {name:string;shape:"box"|"cylinder"|"sphere"|"cone";
 export type IndustrialDesign = {
   schema: "ai3d.industrial_design.v1"; id:string; project_id:string; runtime_id:string;
   name:string; kind:IndustrialKind; dimensions_m:Vec3; interaction_m:Vec3;
-  interaction_radius_m:number; color:string; prompt?:string; parts?:EquipmentPart[]; mesh_sha256?:string; concept_sha256?:string;
+  interaction_radius_m:number; color:string; prompt?:string; parts?:EquipmentPart[]; mesh_sha256?:string; concept_sha256?:string; textured_mesh_sha256?:string;
 };
 
 // Generator-local space: metres, +Y up, +Z front, origin at floor center.
@@ -103,11 +103,11 @@ export function buildIndustrial(d:IndustrialDesign):THREE.Group {
 }
 
 export function disposeIndustrial(root:THREE.Object3D){
-  const mats=new Set<THREE.Material>(), geos=new Set<THREE.BufferGeometry>();
+  const mats=new Set<THREE.Material>(), geos=new Set<THREE.BufferGeometry>(),textures=new Set<THREE.Texture>();
   root.traverse(o=>{if(o instanceof THREE.Mesh||o instanceof THREE.LineSegments){
     geos.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material])mats.add(m);
   }});
-  geos.forEach(g=>g.dispose());mats.forEach(m=>m.dispose());
+  geos.forEach(g=>g.dispose());mats.forEach(m=>{for(const v of Object.values(m))if(v instanceof THREE.Texture)textures.add(v);m.dispose();});textures.forEach(t=>t.dispose());
 }
 
 // Keep the generated mesh's proportions; the specification is its maximum
@@ -123,21 +123,36 @@ export function fitEquipmentMesh(d:IndustrialDesign,source:THREE.Object3D):THREE
   const root=new THREE.Group();root.name=d.runtime_id;root.add(fit);
   return root;
 }
+export function hasEquipmentBaseColor(root:THREE.Object3D):boolean{
+  let found=false;
+  root.traverse(o=>{if(o instanceof THREE.Mesh){
+    for(const m of Array.isArray(o.material)?o.material:[o.material]){
+      if(m instanceof THREE.MeshStandardMaterial&&m.map&&m.map.image&&o.geometry.hasAttribute(m.map.channel===0?"uv":"uv"+m.map.channel))found=true;
+    }
+  }});
+  return found;
+}
+export function applyEquipmentAppearance(d:IndustrialDesign,root:THREE.Object3D){
+  if(d.textured_mesh_sha256){
+    if(!hasEquipmentBaseColor(root))throw Error("Generated textured mesh has no usable base-colour map.");
+    return; // preserve the actual baked material and UV mapping
+  }
+  const original=new Set<THREE.Material>(),textures=new Set<THREE.Texture>();
+  const material=new THREE.MeshStandardMaterial({color:d.color,metalness:.35,roughness:.6});
+  let count=0;
+  root.traverse(o=>{if(o instanceof THREE.Mesh){
+    for(const m of Array.isArray(o.material)?o.material:[o.material])original.add(m);
+    o.material=material;count++;
+  }});
+  original.forEach(m=>{for(const v of Object.values(m))if(v instanceof THREE.Texture)textures.add(v);m.dispose();});
+  textures.forEach(t=>t.dispose());
+  if(!count){material.dispose();throw Error("Generated asset contains no mesh.");}
+}
 export async function loadEquipmentMesh(d:IndustrialDesign,base64:string):Promise<THREE.Group>{
   const data=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
   const gltf=await new GLTFLoader().parseAsync(data.buffer,"");
   try{
-    // The current reconstruction pipeline deliberately produces an untextured
-    // mesh; apply a preview/export material rather than claiming baked texture.
-    const original=new Set<THREE.Material>();
-    const material=new THREE.MeshStandardMaterial({color:d.color,metalness:.35,roughness:.6});
-    let count=0;
-    gltf.scene.traverse(o=>{if(o instanceof THREE.Mesh){
-      for(const m of Array.isArray(o.material)?o.material:[o.material])original.add(m);
-      o.material=material;count++;
-    }});
-    original.forEach(m=>m.dispose());
-    if(!count){material.dispose();throw Error("Generated asset contains no mesh.");}
+    applyEquipmentAppearance(d,gltf.scene);
     return fitEquipmentMesh(d,gltf.scene);
   }catch(e){disposeIndustrial(gltf.scene);throw e;}
 }
@@ -148,6 +163,7 @@ export async function exportIndustrial(d:IndustrialDesign,generated?:THREE.Group
     if(!(result instanceof ArrayBuffer))throw Error("Expected a binary glTF preview.");
     const parsed=await new GLTFLoader().parseAsync(result,"");
     try {
+      if(d.textured_mesh_sha256&&!hasEquipmentBaseColor(parsed.scene))throw Error("Export lost the generated base-colour texture.");
       const bounds=new THREE.Box3().setFromObject(parsed.scene);
       const [w,h,l]=d.dimensions_m, eps=.001;
       if(bounds.isEmpty()||bounds.min.x < -w/2-eps||bounds.max.x>w/2+eps||

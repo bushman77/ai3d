@@ -2,8 +2,9 @@ import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 
-from ai3d.studio_equipment_job import build_args, assigned_files
+from ai3d.studio_equipment_job import build_args, assigned_files, texture_commands
 
 
 class EquipmentWorkerTests(unittest.TestCase):
@@ -33,3 +34,17 @@ class EquipmentWorkerTests(unittest.TestCase):
         with patch("ai3d.studio_equipment_job.read_registry",return_value={"assignments":{}}):
             with self.assertRaisesRegex(RuntimeError,"Model Hub"):
                 assigned_files(Path("/workspace"),"image","qwen-image")
+
+    def test_texture_uses_existing_mesh_and_prop_profile(self):
+        plan=SimpleNamespace(hy_python=Path("/tools/hunyuan"),hunyuan=Path("/runtime/hunyuan"),
+                             paint_python=Path("/tools/paint"),kit=Path("/runtime/kit"))
+        stages=texture_commands(Path("/work"),plan)
+        self.assertEqual([s[0] for s in stages],["cutout","paint"])
+        self.assertIn("/work/input.png",stages[0][1])
+        self.assertIn("/work/cutout.png",stages[0][1])
+        cmd=stages[1][1]
+        self.assertIn("/work/input.glb",cmd)
+        self.assertIn("/work/cutout.png",cmd)
+        self.assertIn("/work/textured.glb",cmd)
+        self.assertEqual(cmd[cmd.index("--category")+1],"prop")
+        self.assertEqual(cmd[cmd.index("--texture-size")+1],"1024")

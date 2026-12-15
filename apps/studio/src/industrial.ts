@@ -15,7 +15,7 @@ async function media(repository:string,project:string,sha256:string,format:"png"
 }
 async function generatedModel(d:IndustrialDesign,repository:string,project:string){
   if(!d.mesh_sha256)return undefined;
-  const source=await media(repository,project,d.mesh_sha256,"glb");
+  const source=await media(repository,project,d.textured_mesh_sha256||d.mesh_sha256,"glb");
   return loadEquipmentMesh(d,source.base64);
 }
 const esc=(s:unknown)=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]!));
@@ -80,8 +80,8 @@ export function industrialView(repository:string,project:string){
   if(!draft)return head+messages+'<section class="panel"><div class="section-head"><h2>Designs</h2><div class="actions">'+button("new","+ Create New")+button("refresh","Refresh")+'</div></div>'+
     (rows.length?'<div class="asset-card-grid">'+rows.map(d=>'<div class="panel"><h3>'+esc(d.name)+'</h3><p>'+esc(kinds[d.kind])+' · '+d.dimensions_m.join(" × ")+' m</p><p class="path">'+esc(d.runtime_id)+'</p>'+button("open","Open",'data-industrial-id="'+esc(d.id)+'"')+'</div>').join("")+'</div>':'<p class="muted">'+(loaded?"No equipment designs yet.":"Load project designs.")+'</p>')+'</section>';
   const d=draft,hasGeometry=d.kind!=="custom"||!!d.parts?.length||!!d.mesh_sha256;
-  const promptPanel='<section class="panel equipment-prompt"><h2>AI design prompt</h2><p class="muted">Generate a reference image with Qwen Image, inspect it, then reconstruct a 3D mesh with Hunyuan3D-2mini. Use your chosen physical dimensions for the resulting model.</p><textarea id="equipment-prompt" rows="4" maxlength="4000" '+(pending?'disabled':'')+' placeholder="Describe the object, its form, materials, dimensions and distinctive details…">'+esc(instruction)+'</textarea><div class="actions">'+button("concept","Generate concept image",'class="primary"')+button("mesh","Build 3D mesh",concept?'class="primary"':"disabled")+'<button data-page="Model Hub">Model Hub</button></div>'+
-    (concept?'<figure class="equipment-concept"><img alt="Generated equipment concept for review" src="data:image/png;base64,'+esc(concept.base64)+'"><figcaption>Review the concept before building its mesh. Generated mesh is untextured in this version.</figcaption></figure>':"")+
+  const promptPanel='<section class="panel equipment-prompt"><h2>AI design prompt</h2><p class="muted">Generate a concept with Qwen Image, reconstruct it with Hunyuan3D, then apply textures with Paint3D. Use your chosen physical dimensions for the resulting model.</p><textarea id="equipment-prompt" rows="4" maxlength="4000" '+(pending?'disabled':'')+' placeholder="Describe the object, its form, materials, dimensions and distinctive details…">'+esc(instruction)+'</textarea><div class="actions">'+button("concept","Generate concept image",'class="primary"')+button("mesh","Build 3D mesh",concept?'class="primary"':"disabled")+button("texture",d.textured_mesh_sha256?"Regenerate textures":"Apply textures",d.mesh_sha256&&d.concept_sha256?'class="primary"':"disabled")+'<button data-page="Model Hub">Model Hub</button></div>'+
+    (concept?'<figure class="equipment-concept"><img alt="Generated equipment concept for review" src="data:image/png;base64,'+esc(concept.base64)+'"><figcaption>Review the concept before building its mesh. Apply textures uses the reference linked to the reconstructed mesh.</figcaption></figure>':"")+
     '<details class="industrial-advanced"><summary>Optional · fast procedural blockout</summary>'+button("ai","Generate / refine blockout")+'<p class="muted">Reasoning LLM only; not the image-to-mesh pipeline.</p></details></section>';
 
   return head+'<div class="industrial-toolbar">'+button("back","← Designs")+button("preview","Update preview",hasGeometry?"":"disabled")+button("save","Save design",hasGeometry?"":"disabled")+button("export","Export GLB + metadata…",hasGeometry?'class="primary"':"disabled")+'</div>'+messages+'<div class="asset-inspector"><div>'+promptPanel+'<div data-industrial-preview style="height:420px;min-height:300px;border:1px solid #344554;border-radius:8px;overflow:hidden"></div><p class="muted">Orbit and zoom · amber collision envelope · green interaction marker and range. Use Update preview to inspect edits before saving. The green ring is interaction range, not claim territory.</p></div><aside><form id="industrial-form" class="panel" '+(pending?'inert':'')+'><h3>Equipment specification</h3>'+
@@ -89,7 +89,7 @@ export function industrialView(repository:string,project:string){
     '<label>Equipment type<select name="kind" '+(saved?'disabled':'')+'>'+Object.entries(kinds).map(([k,v])=>'<option value="'+k+'" '+(d.kind===k?'selected':'')+'>'+v+'</option>').join("")+'</select></label>'+
     (saved?'<input type="hidden" name="kind" value="'+esc(d.kind)+'">':"")+
     num("Width (X)",d.dimensions_m[0],.05,30)+num("Height (Y)",d.dimensions_m[1],.05,30)+num("Depth (Z)",d.dimensions_m[2],.05,30)+
-    '<label>Primary colour<input type="color" name="color" value="'+esc(d.color)+'"></label><h3>Interaction anchor · local metres</h3>'+
+    '<label>Untextured preview colour<input type="color" name="color" value="'+esc(d.color)+'"></label><h3>Interaction anchor · local metres</h3>'+
     num("Anchor X",d.interaction_m[0],-15,15)+num("Anchor Y",d.interaction_m[1],0,30)+num("Anchor Z",d.interaction_m[2],0,20)+num("Interaction radius",d.interaction_radius_m,.25,5)+
     '<p class="muted">Dimensions are maximum mesh bounds in metres. Generated meshes are fitted uniformly. Origin at floor centre; +Y up; +Z front. Interaction must be outside the collider.</p></form><details class="industrial-advanced"><summary>Advanced · local preview files</summary>'+button("generate","Generate local GLB",saved?"":"disabled")+'<p class="muted">Optional project-local preview cache. Not required for export.</p></details><p class="muted">Export uses the current design, even if unsaved. Choose a destination folder; no game installation.</p></aside></div>';
 }
@@ -133,23 +133,31 @@ export async function industrialClick(target:HTMLElement,repository:string,proje
     return;
   }
   instruction=root.querySelector<HTMLTextAreaElement>("#equipment-prompt")?.value??instruction;
-  if(action==="concept"||action==="mesh"){
+  if(action==="concept"||action==="mesh"||action==="texture"){
     if(!draft)return;
     if(action==="concept"&&!instruction.trim()){error="Enter an object description first.";render();return;}
     if(action==="mesh"&&!concept){error="Generate and review a concept image first.";render();return;}
     const current=readForm(root);if(!current)return;
+    if(action==="texture"&&(!current.mesh_sha256||!current.concept_sha256)){error="Build a mesh from a concept first.";render();return;}
     const ticket=++epoch,description=instruction.trim(),reference=concept;
-    pending=true;pendingLabel=action==="concept"?"Qwen Image is generating the concept…":"Hunyuan3D and Blender are reconstructing the mesh…";render();
+    pending=true;pendingLabel=action==="concept"?"Qwen Image is generating the concept…":action==="texture"?"Paint3D is applying concept-guided textures…":"Hunyuan3D and Blender are reconstructing the mesh…";render();
     try{
       if(action==="concept"){
         const result=await invoke<EquipmentMedia>("industrial_concept",{repository,projectId:project,instruction:description});
         if(ticket===epoch){concept=result;conceptPrompt=description;draft=current;notice="Concept ready. Inspect the reference, then select Build 3D mesh.";}
+      }else if(action==="texture"){
+        const result=await invoke<EquipmentMedia>("industrial_texture",{repository,projectId:project,design:current});
+        if(ticket===epoch){
+          const next:IndustrialDesign={...current,textured_mesh_sha256:result.sha256};
+          const check=await loadEquipmentMesh(next,result.base64);disposeIndustrial(check);
+          if(ticket===epoch){meshCache=result;draft=next;notice="Textures applied. Inspect the result, then save or export. Original mesh and concept preserved.";}
+        }
       }else if(reference){
         const result=await invoke<EquipmentMedia>("industrial_mesh",{repository,projectId:project,conceptSha256:reference.sha256});
         if(ticket===epoch){
-          const next:IndustrialDesign={...current,mesh_sha256:result.sha256,concept_sha256:reference.sha256,prompt:conceptPrompt,parts:[]};
+          const next:IndustrialDesign={...current,mesh_sha256:result.sha256,concept_sha256:reference.sha256,textured_mesh_sha256:undefined,prompt:conceptPrompt,parts:[]};
           const check=await loadEquipmentMesh(next,result.base64);disposeIndustrial(check);
-          if(ticket===epoch){meshCache=result;draft=next;notice="Reconstructed mesh ready. Inspect scale and orientation, then save or export.";}
+          if(ticket===epoch){meshCache=result;draft=next;notice="Reconstructed mesh ready. Inspect scale and orientation, then Apply textures.";}
         }
       }
     }catch(e){if(ticket===epoch)error=String(e);}
