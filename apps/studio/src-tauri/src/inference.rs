@@ -413,7 +413,7 @@ fn parse_ship_proposal(content:&str)->Result<ShipModelPlan,String>{
     proposal.tuning.validate()?;
     Ok(proposal)
 }
-fn reasoning_json(app:&tauri::AppHandle,root:&std::path::Path,messages:Value)->Result<String,String>{
+pub(crate) fn reasoning_json(app:&tauri::AppHandle,root:&std::path::Path,messages:Value)->Result<String,String>{
     let _lock=TEST_LOCK.try_lock().map_err(|_|"Another Studio inference request is running.")?;
     let _resource=super::inference_queue::reserve_reasoning(app,root)?;
     let p=read(app)?;

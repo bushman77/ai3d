@@ -26,3 +26,10 @@ test("claim geometry stays inside the declared collision envelope across allowed
     }finally{disposeIndustrial(model);}
   }
 });
+
+test("prompt-generated equipment uses arbitrary geometry, not the preset fallback",()=>{
+  const d={...design([.5,.5,.5]),kind:"custom",parts:[{name:"scanner",shape:"sphere",size_m:[.2,.2,.2],center_m:[0,.2,0],rotation_deg:[0,0,0],color:"#112233"}]};
+  const root=buildIndustrial(d);
+  try{assert.equal(root.children.length,1);assert.equal(root.children[0].name,"scanner");assert.ok(root.children[0].geometry instanceof THREE.SphereGeometry);}
+  finally{disposeIndustrial(root);}
+});

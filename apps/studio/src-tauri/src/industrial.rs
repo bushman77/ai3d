@@ -20,6 +20,58 @@ pub struct Design {
     interaction_m: [f64; 3],
     interaction_radius_m: f64,
     color: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    prompt: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    parts: Vec<Part>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Part {
+    name: String,
+    shape: String,
+    size_m: [f64; 3],
+    center_m: [f64; 3],
+    rotation_deg: [f64; 3],
+    color: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EquipmentPlan {
+    name: String,
+    dimensions_m: [f64; 3],
+    parts: Vec<Part>,
+}
+
+fn validate_parts(d: &Design) -> Result<(), String> {
+    if d.prompt.len() > 4000 || d.parts.len() > 24 || (d.kind == "custom" && d.parts.is_empty()) {
+        return Err("Generate a custom model first; maximum 24 parts and 4000 prompt bytes.".into());
+    }
+    let [w,h,l] = d.dimensions_m;
+    let limits = [w/2.0,h/2.0,l/2.0];
+    for p in &d.parts {
+        if p.name.trim().is_empty() || p.name.len() > 80 || p.name.chars().any(char::is_control)
+            || !matches!(p.shape.as_str(), "box" | "cylinder" | "sphere" | "cone")
+            || p.color.len()!=7 || !p.color.starts_with('#') || !p.color.as_bytes()[1..].iter().all(|b| b.is_ascii_hexdigit())
+            || !p.size_m.iter().all(|x| (0.002..=30.0).contains(x))
+            || !p.center_m.iter().all(|x| x.is_finite()) || !p.rotation_deg.iter().all(|x| (-180.0..=180.0).contains(x)) {
+            return Err("Invalid generated geometry part.".into());
+        }
+        // Conservative rotated box bounds in Three.js Euler XYZ convention.
+        let [x,y,z] = p.rotation_deg.map(f64::to_radians);
+        let (a,b) = (x.cos(),x.sin()); let (c,e) = (y.cos(),y.sin()); let (f,g) = (z.cos(),z.sin());
+        let r = [[c*f,-c*g,e],[a*g+b*f*e,a*f-b*g*e,-b*c],[b*g-a*f*e,b*f+a*g*e,a*c]];
+        for i in 0..3 {
+            let half = (0..3).map(|j| r[i][j].abs()*p.size_m[j]/2.0).sum::<f64>();
+            let center = p.center_m[i] - if i==1 {h/2.0} else {0.0};
+            if center.abs()+half > limits[i]+0.0001 {
+                return Err(format!("Part {} exceeds the declared model envelope on axis {}.",p.name,i));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -44,10 +96,10 @@ fn validate(d: &Design, project: &str) -> Result<(), String> {
     if d.schema != "ai3d.industrial_design.v1" || d.project_id != project
         || !super::project_manager::valid_id(&d.id)
         || !super::project_manager::valid_id(&d.runtime_id)
-        || !matches!(d.kind.as_str(), "refinery" | "research_bench" | "fabricator" | "equipment_locker" | "territorial_claim")
+        || !matches!(d.kind.as_str(), "refinery" | "research_bench" | "fabricator" | "equipment_locker" | "territorial_claim" | "custom")
         || d.name.trim().is_empty() || d.name.chars().count() > 100
         || d.name.chars().any(char::is_control)
-        || !d.dimensions_m.iter().all(|v| (0.5..=30.0).contains(v))
+        || !d.dimensions_m.iter().all(|v| (0.05..=30.0).contains(v))
         || !(0.25..=5.0).contains(&d.interaction_radius_m)
         || d.color.len() != 7 || !d.color.starts_with('#')
         || !d.color.as_bytes()[1..].iter().all(|b| b.is_ascii_hexdigit())
@@ -63,7 +115,7 @@ fn validate(d: &Design, project: &str) -> Result<(), String> {
         || z < l / 2.0 + 0.1 || z > l / 2.0 + 5.0 {
         return Err("Interaction point must be in front of the machine, outside its collision envelope.".into());
     }
-    Ok(())
+    validate_parts(d)
 }
 
 fn directory(root: &Path, project: &str) -> Result<PathBuf, String> {
@@ -338,6 +390,39 @@ pub async fn industrial_export(app: tauri::AppHandle, repository: String, projec
     }).await.map_err(|e| e.to_string())?
 }
 
+
+fn apply_plan(mut d: Design, project: &str, instruction: &str, content: &str) -> Result<Design, String> {
+    let trimmed = content.trim();
+    let json = trimmed.strip_prefix("```json").and_then(|v| v.strip_suffix("```")).unwrap_or(trimmed).trim();
+    let plan: EquipmentPlan = serde_json::from_str(json).map_err(|e| format!("Model returned invalid equipment JSON: {e}"))?;
+    if plan.parts.is_empty() { return Err("Model returned no geometry parts.".into()); }
+    d.name = plan.name;
+    d.dimensions_m = plan.dimensions_m;
+    d.interaction_m = [0.0,0.0,d.dimensions_m[2]/2.0+0.45];
+    d.interaction_radius_m = 0.75;
+    d.prompt = instruction.to_owned();
+    d.parts = plan.parts;
+    validate(&d,project)?;
+    Ok(d)
+}
+
+#[tauri::command]
+pub async fn industrial_ai_plan(app: tauri::AppHandle, repository: String, project_id: String, design: Design, instruction: String) -> Result<Design, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let workspace = root(app.clone(), &repository)?;
+        super::project_manager::active_design_directory(&workspace, &project_id)?;
+        if instruction.trim().is_empty() || instruction.len()>4000 || design.project_id!=project_id
+            || !super::project_manager::valid_id(&design.id) || !super::project_manager::valid_id(&design.runtime_id) {
+            return Err("Enter a design prompt (up to 4000 bytes) and valid asset IDs.".into());
+        }
+        let system = "You are a 3D equipment designer. Return ONLY compact JSON with name (string), dimensions_m [width,height,depth], and parts (3 to 10 objects). Each part has name, shape (box,cylinder,sphere,cone), size_m [width,height,depth], center_m [x,y,z], rotation_deg [x,y,z], color (#RRGGBB). All dimensions in metres, ground at Y=0, origin floor centre, front +Z. Use dimensions between 0.05 and 30. Each rotated part's entire bounding box must fit inside X +/-width/2, Y 0 to height, Z +/-depth/2. Leave generous clearance, especially for angled pieces. Cylinder and cone axis +Y before rotation. Compose recognizable objects using actual distinct parts; avoid generic cuboids when not appropriate. Use concise names. No code, URLs, markdown or prose. Respect the user's prompt. If refining, preserve useful existing parts unless asked otherwise.";
+        let current = if design.parts.is_empty() {serde_json::Value::Null} else {serde_json::to_value(&design).map_err(|e|e.to_string())?};
+        let messages = serde_json::json!([{"role":"system","content":system},{"role":"user","content":serde_json::json!({"instruction":&instruction,"current":current}).to_string()}]);
+        let content = super::inference::reasoning_json(&app,&workspace,messages)?;
+        apply_plan(design,&project_id,&instruction,&content).map_err(|e|format!("AI geometry rejected: {e}. No changes applied; try a simpler prompt or specify dimensions."))
+    }).await.map_err(|e|e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,7 +430,19 @@ mod tests {
         Design { schema: "ai3d.industrial_design.v1".into(), id: "public-refinery".into(),
             project_id: "spacenova".into(), runtime_id: "public-refinery".into(), name: "Public refinery".into(),
             kind: "refinery".into(), dimensions_m: [4.0,3.0,3.0], interaction_m: [0.0,0.0,2.5],
-            interaction_radius_m: 1.0, color: "#607d8b".into() }
+            interaction_radius_m: 1.0, color: "#607d8b".into(), prompt: String::new(), parts: Vec::new() }
+    }
+    #[test]
+    fn generated_geometry_is_not_bound_to_presets_and_rejects_outside_parts() {
+        let mut d = sample(); d.kind = "custom".into();
+        let json = r##"{"name":"Portable scanner","dimensions_m":[0.4,0.3,0.2],"parts":[{"name":"body","shape":"box","size_m":[0.3,0.2,0.15],"center_m":[0,0.15,0],"rotation_deg":[0,0,0],"color":"#445566"}]}"##;
+        let generated=apply_plan(d.clone(),"spacenova","portable scanner",json).unwrap();
+        assert_eq!(generated.parts.len(),1);
+        assert_eq!(generated.name,"Portable scanner");
+        assert_eq!(generated.prompt,"portable scanner");
+        assert!(apply_plan(d,"spacenova","invalid", &json.replace("0,0.15,0","3,0.15,0")).is_err());
+        let encoded=serde_json::to_string(&generated).unwrap();
+        assert_eq!(serde_json::from_str::<Design>(&encoded).unwrap(),generated);
     }
     #[test]
     fn persists_and_reloads_project_design_without_replacing_identity() {

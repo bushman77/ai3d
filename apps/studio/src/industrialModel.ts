@@ -3,12 +3,13 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-export type IndustrialKind = "refinery" | "research_bench" | "fabricator" | "equipment_locker" | "territorial_claim";
+export type IndustrialKind = "refinery" | "research_bench" | "fabricator" | "equipment_locker" | "territorial_claim" | "custom";
 export type Vec3 = [number, number, number];
+export type EquipmentPart = {name:string;shape:"box"|"cylinder"|"sphere"|"cone";size_m:Vec3;center_m:Vec3;rotation_deg:Vec3;color:string};
 export type IndustrialDesign = {
   schema: "ai3d.industrial_design.v1"; id:string; project_id:string; runtime_id:string;
   name:string; kind:IndustrialKind; dimensions_m:Vec3; interaction_m:Vec3;
-  interaction_radius_m:number; color:string;
+  interaction_radius_m:number; color:string; prompt?:string; parts?:EquipmentPart[];
 };
 
 // Generator-local space: metres, +Y up, +Z front, origin at floor center.
@@ -16,6 +17,19 @@ export type IndustrialDesign = {
 export function buildIndustrial(d:IndustrialDesign):THREE.Group {
   const root=new THREE.Group();root.name=d.runtime_id;
   const [w,h,l]=d.dimensions_m;
+  if(d.parts?.length){
+    for(const part of d.parts){
+      const geometry=part.shape==="box"?new THREE.BoxGeometry(1,1,1):
+        part.shape==="sphere"?new THREE.SphereGeometry(.5,24,16):
+        part.shape==="cone"?new THREE.ConeGeometry(.5,1,24):new THREE.CylinderGeometry(.5,.5,1,24);
+      const mesh=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color:part.color,metalness:.35,roughness:.6}));
+      mesh.name=part.name;mesh.scale.set(...part.size_m);mesh.position.set(...part.center_m);
+      mesh.rotation.set(...(part.rotation_deg.map(v=>THREE.MathUtils.degToRad(v)) as Vec3));
+      root.add(mesh);
+    }
+    return root;
+  }
+  if(d.kind==="custom")return root;
   const material=(color:string,metalness=.45,roughness=.65)=>new THREE.MeshStandardMaterial({color,metalness,roughness});
   const shell=material(d.color), dark=material("#26323a"), metal=material("#9ba7aa",.8,.4), accent=material("#e0a34a");
   const screen=new THREE.MeshStandardMaterial({color:"#163946",emissive:"#36a9bc",emissiveIntensity:.65,roughness:.4});

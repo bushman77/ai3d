@@ -105,3 +105,7 @@ types belong inside a suitable workflow, not in the primary navigation.
 Prompt-based equipment generation and additional vehicle workflows are not
 implemented by this change. Navigation tests cover the category hierarchy,
 editor reachability and breadcrumbs. Native GUI verification remains pending.
+
+## IE-004 — Prompt-driven Equipment
+
+Create New starts with an empty custom design, not a refinery. Enter a natural-language object description and click Generate 3D model. The assigned local reasoning model in Model Hub produces a bounded list of colored, positioned, rotated primitives (box, cylinder, sphere, cone). Native validation rejects invalid or out-of-envelope parts; no generated code is executed. Successful plans update the viewport and can be saved or exported as standalone GLB and metadata. Existing presets remain optional and legacy saved designs deserialize unchanged. Refinement sends the existing generated plan and the new instruction. Model failures are visible and never silently replaced by a preset. This first prompt pipeline is procedural blockout generation, not image-to-3D, textured mesh generation, rigging, or modular library assembly. Model output and GUI end-to-end verification remain pending.
