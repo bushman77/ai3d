@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
+import {loadIndustrial,industrialView,industrialClick,mountIndustrialPreview} from "./industrial";
 import {loadSpacecraft,spacecraftView,spacecraftClick,mountSpacecraftPreview} from "./spacecraft";
 import {activeProject,projectCount,projectManagerList,refreshProjectManager,renderProjectManager,projectManagerClick,projectManagerSubmit,outputArchived} from "./projectManager";
 import {renderPublishingSources,openPublishingSources,publishingAction,recordPublishingDraft,savePublishingSource} from "./publishingSources";
@@ -16,14 +17,15 @@ type Settings = { repository: string; last_project: string | null; performance: 
 type Project = { name: string; kind: string; detail: string; path: string; evidence: string; modified: number; has_preview:boolean; has_design:boolean; character_complete:boolean; viewer_available:boolean };
 type Runtime = { name: string; location: string | null; detail: string };
 type Inventory = { projects: Project[]; runtimes: Runtime[]; warnings: string[] };
-type Page = "Home" | "Projects" | "Characters" | "Architecture" | "Worlds" | "Spacecraft" | "Stations" | "Materials" | "Asset library" | "Exports" | "Publishing Sources" | "Model Hub" | "Job manager" | "Settings";
+type Page = "Home" | "Projects" | "Characters" | "Architecture" | "Worlds" | "Spacecraft" | "Stations" | "Industrial Equipment" | "Materials" | "Asset library" | "Exports" | "Publishing Sources" | "Model Hub" | "Job manager" | "Settings";
 const navigation: [Page,string][] = [
   ["Home","⌂"],["Projects","▤"],["Characters","♙"],["Architecture","▥"],["Worlds","◎"],
-  ["Spacecraft","◇"],["Stations","⊙"],["Materials","▧"],["Asset library","▦"],["Exports","⇧"],["Publishing Sources","⇪"],["Model Hub","◈"],["Job manager","≡"],["Settings","⚒"]
+  ["Spacecraft","◇"],["Stations","⊙"],["Industrial Equipment","⚙"],["Materials","▧"],["Asset library","▦"],["Exports","⇧"],["Publishing Sources","⇪"],["Model Hub","◈"],["Job manager","≡"],["Settings","⚒"]
 ];
 const descriptions: Record<string,string> = {
   Spacecraft:"Shared hulls · propulsion · mechanical components",
   Stations:"Shared station structures · equipment · interiors",
+  "Industrial Equipment":"Interactive industrial machines · collision · interaction anchors",
   Materials:"Material-related model sources · material extraction pending",
   Characters:"Reference generation · multiview · shape · texture · rigging",
   Architecture:"Modular kits · building families · settlements · game packs",
@@ -347,7 +349,7 @@ const webgl = (() => {
   } catch { return "WebGL2 unavailable"; }
 })();
 function leaveEditor(){unmountEditor?.();unmountEditor=null;selected=null;}
-function navigate(next: Page) { if(next==="Projects")projectManagerList(); navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Asset library"||awarePages.includes(next))void refreshAssetLibrary(); if(next==="Spacecraft")void loadSpacecraft(settings.repository,activeProject(settings.repository)?.id??"",()=>{if(page==="Spacecraft"&&!selected)render();}); if(next==="Publishing Sources")void openPublishingSources(()=>{if(page==="Publishing Sources")render();}); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
+function navigate(next: Page) { if(next==="Projects")projectManagerList(); navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Asset library"||awarePages.includes(next))void refreshAssetLibrary(); if(next==="Spacecraft")void loadSpacecraft(settings.repository,activeProject(settings.repository)?.id??"",()=>{if(page==="Spacecraft"&&!selected)render();}); if(next==="Industrial Equipment")void loadIndustrial(settings.repository,activeProject(settings.repository)?.id??"",()=>{if(page==="Industrial Equipment"&&!selected)render();}); if(next==="Publishing Sources")void openPublishingSources(()=>{if(page==="Publishing Sources")render();}); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
 const previewFailures=new Map<string,string>();
 function art(p:Project){
   if(isDraft(p))return '<span class="project-art draft-art"><span aria-hidden="true">▤</span><small>Draft</small><span class="preview-state">Not generated</span></span>';
@@ -459,6 +461,7 @@ function content() {
   if (page==="Characters"&&characterEditorOpen&&characterRepository===settings.repository) return characterEditor();
   if (page==="Home") return home();
   if(page==="Spacecraft")return spacecraftView(settings.repository,activeProject(settings.repository)?.id??"",workspaceAssetPanel);
+  if(page==="Industrial Equipment")return industrialView(settings.repository,activeProject(settings.repository)?.id??"");
   if (page==="Projects") return renderProjectManager(settings.repository,inventory?.projects??null,path=>{const output=projects().find(p=>p.path===path);return output?card(output):"";});
   if (page==="Model Hub") return renderModelHub();
   if (page==="Publishing Sources") return renderPublishingSources();
@@ -476,8 +479,10 @@ function content() {
     <p class="muted">${rows.length} matching ${page==="Characters"?(characterFilter==="drafts"?(rows.length===1?"draft":"drafts"):(rows.length===1?"character":"characters")):"output"+(rows.length===1?"":"s")}</p>${cards(rows,emptyMessage)}${workspaceAssetPanel()}${page==="Worlds"?worldArchivePanel():""}`;
 }
 let cleanupSpacecraftPreview:(()=>void)|null=null;
+let cleanupIndustrialPreview:(()=>void)|null=null;
 function render() {
   cleanupSpacecraftPreview?.();cleanupSpacecraftPreview=null;
+  cleanupIndustrialPreview?.();cleanupIndustrialPreview=null;
   // The editor owns its viewport lifecycle. Do not tear it down because
   // a preview, hardware probe or unrelated async operation finishes.
   if(selected&&app.querySelector<HTMLElement>("[data-editor-root]")?.dataset.editorRoot===selected.path)return;
@@ -499,6 +504,7 @@ function render() {
     return;
   }
   const scHost=app.querySelector<HTMLElement>("[data-sc-preview]");if(scHost)cleanupSpacecraftPreview=mountSpacecraftPreview(scHost,settings.repository,()=>{if(page==="Spacecraft"&&!selected)render();});
+  const industrialHost=app.querySelector<HTMLElement>("[data-industrial-preview]");if(industrialHost)cleanupIndustrialPreview=mountIndustrialPreview(industrialHost);
   hydratePreviews();
   if(page==="Asset library"&&assetTab==="kits"){const kit=selectedKit(),asset=selectedAsset(),host=app.querySelector<HTMLElement>(".asset-inspector");if(kit&&asset&&host)assetInspectorCleanup=mountAssetInspector(host,settings.repository,kit,asset);else hydrateAssetThumbnails(app,settings.repository);}else if(awarePages.includes(page))hydrateAssetThumbnails(app,settings.repository);
   const kitInput=document.querySelector<HTMLInputElement>("#asset-kit-search");
@@ -696,6 +702,7 @@ async function scan() {
 app.addEventListener("click",async event=>{
   const target=(event.target as Element).closest<HTMLElement>("button");if(!target)return;
   if(starting)return;
+  if(target.dataset.industrialAction&&page==="Industrial Equipment"&&!selected){await industrialClick(target,settings.repository,activeProject(settings.repository)?.id??"",app,()=>{if(page==="Industrial Equipment"&&!selected)render();});return;}
   if(target.dataset.scAction&&page==="Spacecraft"&&!selected){await spacecraftClick(target,settings.repository,activeProject(settings.repository)?.id??"",app,()=>{if(page==="Spacecraft"&&!selected)render();});return;}
   if(target.dataset.pmAction&&page==="Projects"&&!selected){if(!busy)await projectManagerClick(target,settings.repository,app,()=>{if(page==="Projects"&&!selected)render();});return;}
   if(target.dataset.publishAction&&page==="Publishing Sources"){await publishingAction(target,()=>{if(page==="Publishing Sources")render();});return;}
@@ -913,6 +920,7 @@ app.addEventListener("toggle",event=>{
 app.addEventListener("submit",async event=>{
   const form=event.target as HTMLFormElement;
   if(starting){event.preventDefault();return;}
+  if(form.id==="industrial-form"){event.preventDefault();return;}
   if(form.id==="spacecraft-form"){event.preventDefault();return;}
   if(form.id==="game-project-form"){event.preventDefault();if(page==="Projects"&&!busy&&!selected)await projectManagerSubmit(settings.repository,app,()=>{if(page==="Projects"&&!selected)render();});return;}
   if(form.id==="publishing-source-form"){event.preventDefault();await savePublishingSource(form,()=>{if(page==="Publishing Sources")render();});return;}

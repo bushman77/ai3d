@@ -1,0 +1,107 @@
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+
+export type IndustrialKind = "refinery" | "research_bench" | "fabricator" | "equipment_locker";
+export type Vec3 = [number, number, number];
+export type IndustrialDesign = {
+  schema: "ai3d.industrial_design.v1"; id:string; project_id:string; runtime_id:string;
+  name:string; kind:IndustrialKind; dimensions_m:Vec3; interaction_m:Vec3;
+  interaction_radius_m:number; color:string;
+};
+
+// Generator-local space: metres, +Y up, +Z front, origin at floor center.
+// All geometry stays within the authored conservative collision envelope.
+export function buildIndustrial(d:IndustrialDesign):THREE.Group {
+  const root=new THREE.Group();root.name=d.runtime_id;
+  const [w,h,l]=d.dimensions_m;
+  const material=(color:string,metalness=.45,roughness=.65)=>new THREE.MeshStandardMaterial({color,metalness,roughness});
+  const shell=material(d.color), dark=material("#26323a"), metal=material("#9ba7aa",.8,.4), accent=material("#e0a34a");
+  const screen=new THREE.MeshStandardMaterial({color:"#163946",emissive:"#36a9bc",emissiveIntensity:.65,roughness:.4});
+  function box(name:string,size:Vec3,pos:Vec3,mat:THREE.Material){
+    const m=new THREE.Mesh(new THREE.BoxGeometry(...size),mat);m.name=name;m.position.set(...pos);root.add(m);return m;
+  }
+  function cylinder(name:string,r:number,height:number,pos:Vec3,mat:THREE.Material){
+    const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,height,20),mat);m.name=name;m.position.set(...pos);root.add(m);return m;
+  }
+  box("base",[w,h*.12,l],[0,h*.06,0],dark);
+  if(d.kind==="refinery"){
+    box("main-housing",[w*.53,h*.65,l*.76],[-w*.19,h*.445,-l*.06],shell);
+    const r=Math.min(w*.16,l*.31);
+    cylinder("processing-vessel",r,h*.68,[w*.27,h*.46,-l*.05],metal);
+    cylinder("vessel-cap",r*.85,h*.08,[w*.27,h*.84,-l*.05],dark);
+    box("feed-hopper",[w*.35,h*.18,l*.45],[-w*.19,h*.86,-l*.06],metal);
+    box("output-bin",[w*.31,h*.22,l*.29],[w*.27,h*.23,l*.34],dark);
+    for(let i=0;i<4;i++)box("vent-"+i,[w*.32,h*.025,l*.025],[-w*.19,h*(.30+i*.065),l*.33],metal);
+  } else if(d.kind==="research_bench"){
+    box("worktop",[w*.9,h*.08,l*.8],[0,h*.58,0],metal);
+    for(const x of [-.36,.36])box("support",[w*.12,h*.44,l*.65],[x*w,h*.34,0],shell);
+    box("analysis-unit",[w*.38,h*.32,l*.43],[-w*.22,h*.79,-l*.12],dark);
+    cylinder("sample-chamber",Math.min(w*.13,l*.2),h*.24,[w*.23,h*.74,-l*.08],metal);
+  } else if(d.kind==="fabricator"){
+    box("machine-frame",[w*.92,h*.8,l*.85],[0,h*.52,-l*.025],shell);
+    box("chamber-door",[w*.64,h*.48,l*.04],[-w*.10,h*.53,l*.42],dark);
+    box("inspection-window",[w*.43,h*.28,l*.025],[-w*.10,h*.55,l*.449],screen);
+    box("output-drawer",[w*.62,h*.10,l*.04],[-w*.1,h*.22,l*.44],metal);
+  } else {
+    box("cabinet",[w*.90,h*.84,l*.85],[0,h*.54,-l*.025],shell);
+    for(const x of [-.22,.22]){
+      box("locker-door",[w*.40,h*.69,l*.04],[w*x,h*.53,l*.42],dark);
+      box("handle",[w*.035,h*.16,l*.04],[w*(x+.12),h*.50,l*.46],metal);
+    }
+  }
+  box("control-panel",[w*.23,h*.15,l*.08],[w*.31,h*.64,l*.42],dark);
+  box("control-screen",[w*.15,h*.08,l*.025],[w*.31,h*.66,l*.473],screen);
+  box("warning-stripe",[w*.85,h*.035,l*.02],[0,h*.14,l*.49],accent);
+  return root;
+}
+
+function dispose(root:THREE.Object3D){
+  const mats=new Set<THREE.Material>(), geos=new Set<THREE.BufferGeometry>();
+  root.traverse(o=>{if(o instanceof THREE.Mesh||o instanceof THREE.LineSegments){
+    geos.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material])mats.add(m);
+  }});
+  geos.forEach(g=>g.dispose());mats.forEach(m=>m.dispose());
+}
+
+export async function exportIndustrial(d:IndustrialDesign):Promise<Uint8Array>{
+  const model=buildIndustrial(d);
+  try {
+    const result=await new GLTFExporter().parseAsync(model,{binary:true});
+    if(!(result instanceof ArrayBuffer))throw Error("Expected a binary glTF preview.");
+    const parsed=await new GLTFLoader().parseAsync(result,"");
+    try {
+      const bounds=new THREE.Box3().setFromObject(parsed.scene);
+      const [w,h,l]=d.dimensions_m, eps=.001;
+      if(bounds.isEmpty()||bounds.min.x < -w/2-eps||bounds.max.x>w/2+eps||
+        bounds.min.y < -eps||bounds.max.y>h+eps||bounds.min.z< -l/2-eps||bounds.max.z>l/2+eps)
+        throw Error("Re-imported preview exceeds the authored collision envelope.");
+    } finally {dispose(parsed.scene);}
+    return new Uint8Array(result);
+  } finally {dispose(model);}
+}
+
+export function mountIndustrial(host:HTMLElement,d:IndustrialDesign):()=>void{
+  const scene=new THREE.Scene();scene.background=new THREE.Color("#17212b");
+  const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+  host.appendChild(renderer.domElement);
+  const [w,h,l]=d.dimensions_m,size=Math.max(w,h,l,1);
+  const camera=new THREE.PerspectiveCamera(45,1,.01,Math.max(100,size*20));
+  camera.position.set(size*1.7,size*1.2,size*2.1);
+  const controls=new OrbitControls(camera,renderer.domElement);controls.target.set(0,h*.45,0);controls.enableDamping=true;
+  const model=buildIndustrial(d);scene.add(model);
+  scene.add(new THREE.HemisphereLight(0xe6f3ff,0x293443,2));
+  const light=new THREE.DirectionalLight(0xffffff,3);light.position.set(size,2*size,2*size);scene.add(light);
+  const grid=new THREE.GridHelper(size*4,20,0x637b8c,0x354452);scene.add(grid);
+  const collider=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w,h,l)),new THREE.LineBasicMaterial({color:0xf5b94e}));
+  collider.position.y=h/2;scene.add(collider);
+  const marker=new THREE.Mesh(new THREE.SphereGeometry(size*.045,16,12),new THREE.MeshBasicMaterial({color:0x4ce2ab}));
+  marker.position.set(...d.interaction_m);scene.add(marker);
+  const ring=new THREE.Mesh(new THREE.RingGeometry(d.interaction_radius_m*.97,d.interaction_radius_m,40),new THREE.MeshBasicMaterial({color:0x4ce2ab,side:THREE.DoubleSide}));
+  ring.rotation.x=-Math.PI/2;ring.position.set(d.interaction_m[0],.015,d.interaction_m[2]);scene.add(ring);
+  const resize=()=>{const width=Math.max(host.clientWidth,1),height=Math.max(host.clientHeight,1);renderer.setSize(width,height);camera.aspect=width/height;camera.updateProjectionMatrix();};
+  const observer=new ResizeObserver(resize);observer.observe(host);resize();
+  renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera);});
+  return ()=>{renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();dispose(scene);grid.geometry.dispose();(grid.material as THREE.Material).dispose();renderer.dispose();renderer.domElement.remove();};
+}

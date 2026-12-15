@@ -240,7 +240,7 @@ pub async fn spacecraft_ai_plan(app:tauri::AppHandle,repository:String,project_i
 }
 
 const PREVIEW_LIMIT:usize=16*1024*1024;
-fn validate_preview_glb(bytes:&[u8])->Result<(),String>{
+pub(crate) fn validate_preview_glb(bytes:&[u8])->Result<(),String>{
     if bytes.len()>PREVIEW_LIMIT{return Err(format!("Preview GLB is {:.2} MiB; limit is 16 MiB. Reduce component or texture complexity.",bytes.len() as f64/1048576.0));}
     if bytes.len()<20{return Err(format!("GLB header truncated: {} bytes.",bytes.len()));}
     if &bytes[..4]!=b"glTF"{return Err("GLB magic header is invalid.".into());}

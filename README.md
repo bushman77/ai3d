@@ -35,6 +35,10 @@ They do not require a language model simply to inspect or assemble existing
 assets. Collision, material fidelity, placement, coordinate calibration and
 game integration require validation for the intended workflow.
 
+## Industrial Equipment (IE-001)
+
+The project-scoped Industrial Equipment workspace authors local machine blockouts with collision envelopes, interaction anchors and GLB preview manifests. See [Industrial Equipment designer](docs/INDUSTRIAL_EQUIPMENT.md). No world commissioning or publication is implied.
+
 ## AI3D Studio
 
 Studio uses Tauri 2, Rust and a TypeScript/Vite frontend.
