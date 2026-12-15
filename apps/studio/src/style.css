@@ -361,3 +361,12 @@ main.editor-main{padding:0;display:flex;flex-direction:column;overflow:hidden}
 .spacecraft-card-shell>.project-card{width:100%;flex:1}
 .spacecraft-card-delete{align-self:flex-end;color:#ff9c9c;background:#232c37;font-size:12px;padding:5px 9px}
 .spacecraft-card-delete:hover:not(:disabled),.spacecraft-card-delete:focus-visible{background:#4a292e}
+
+/* IE-002: industrial editor fields, scoped to this workspace. */
+#industrial-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+#industrial-form h3,#industrial-form p,#industrial-form label:has(select){grid-column:1/-1;margin:0}
+#industrial-form label{display:flex;flex-direction:column;gap:5px;min-width:0;color:#c2ccda;font-size:12px}
+#industrial-form input,#industrial-form select{font:inherit;width:100%;min-width:0;box-sizing:border-box;background:#151b24;border:1px solid #475469;border-radius:6px;padding:8px;color:inherit}
+#industrial-form input[type=color]{height:38px;padding:3px}
+#industrial-form input[readonly]{opacity:.75}
+@media(max-width:1100px){#industrial-form{grid-template-columns:1fr}}

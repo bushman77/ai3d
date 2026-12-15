@@ -43,7 +43,7 @@ fn validate(d: &Design, project: &str) -> Result<(), String> {
     if d.schema != "ai3d.industrial_design.v1" || d.project_id != project
         || !super::project_manager::valid_id(&d.id)
         || !super::project_manager::valid_id(&d.runtime_id)
-        || !matches!(d.kind.as_str(), "refinery" | "research_bench" | "fabricator" | "equipment_locker")
+        || !matches!(d.kind.as_str(), "refinery" | "research_bench" | "fabricator" | "equipment_locker" | "territorial_claim")
         || d.name.trim().is_empty() || d.name.chars().count() > 100
         || d.name.chars().any(char::is_control)
         || !d.dimensions_m.iter().all(|v| (0.5..=30.0).contains(v))
@@ -233,6 +233,20 @@ mod tests {
         d.interaction_m = [0.0,0.0,0.0];
         assert!(validate(&d, "spacenova").is_err());
         assert!(validate(&sample(), "other").is_err());
+    }
+    #[test]
+    fn territorial_claim_preset_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = sample();
+        d.kind = "territorial_claim".into();
+        d.id = "territorial-claim".into();
+        d.runtime_id = d.id.clone();
+        d.name = "Territorial Claim".into();
+        d.dimensions_m = [0.65,1.25,0.55];
+        d.interaction_m = [0.0,0.0,0.85];
+        d.interaction_radius_m = 0.75;
+        save(dir.path(), "spacenova", d.clone(), false).unwrap();
+        assert_eq!(list(dir.path(), "spacenova").unwrap(), vec![d]);
     }
     #[test]
     fn rejects_stale_design_and_invalid_glb() {

@@ -1,0 +1,28 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import ts from "typescript";
+import * as THREE from "three";
+const source=await readFile(new URL("../src/industrialModel.ts",import.meta.url),"utf8");
+const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/from ["'](three(?:\/[^"']*)?)["']/g,(_,specifier)=>"from "+JSON.stringify(import.meta.resolve(specifier)));
+const {buildIndustrial,disposeIndustrial}=await import("data:text/javascript;base64,"+Buffer.from(js).toString("base64"));
+const design=(dimensions)=>({schema:"ai3d.industrial_design.v1",id:"territorial-claim",runtime_id:"territorial-claim",project_id:"spacenova",name:"Territorial Claim",kind:"territorial_claim",dimensions_m:dimensions,interaction_m:[0,0,.85],interaction_radius_m:.75,color:"#607d8b"});
+test("territorial claim is a pedestal with an angled sealed screen, not refinery geometry",()=>{
+  const model=buildIndustrial(design([.65,1.25,.55]));
+  try{
+    assert.ok(model.getObjectByName("ground-mounting-plate"));
+    assert.ok(model.getObjectByName("weather-sealed-pedestal"));
+    assert.ok(model.getObjectByName("sealed-touchscreen"));
+    assert.ok(model.getObjectByName("angled-weatherproof-terminal").rotation.x>0);
+    assert.equal(model.getObjectByName("processing-vessel"),undefined);
+  }finally{disposeIndustrial(model);}
+});
+test("claim geometry stays inside the declared collision envelope across allowed dimensions",()=>{
+  for(const w of [.5,.65,30])for(const h of [.5,1.25,30])for(const l of [.5,.55,30]){
+    const model=buildIndustrial(design([w,h,l]));
+    try{
+      const b=new THREE.Box3().setFromObject(model),e=.001;
+      assert.ok(b.min.x>=-w/2-e&&b.max.x<=w/2+e&&b.min.y>=-e&&b.max.y<=h+e&&b.min.z>=-l/2-e&&b.max.z<=l/2+e,JSON.stringify({w,h,l,min:b.min,max:b.max}));
+    }finally{disposeIndustrial(model);}
+  }
+});

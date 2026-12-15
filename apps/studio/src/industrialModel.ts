@@ -3,7 +3,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-export type IndustrialKind = "refinery" | "research_bench" | "fabricator" | "equipment_locker";
+export type IndustrialKind = "refinery" | "research_bench" | "fabricator" | "equipment_locker" | "territorial_claim";
 export type Vec3 = [number, number, number];
 export type IndustrialDesign = {
   schema: "ai3d.industrial_design.v1"; id:string; project_id:string; runtime_id:string;
@@ -24,6 +24,36 @@ export function buildIndustrial(d:IndustrialDesign):THREE.Group {
   }
   function cylinder(name:string,r:number,height:number,pos:Vec3,mat:THREE.Material){
     const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,height,20),mat);m.name=name;m.position.set(...pos);root.add(m);return m;
+  }
+  if(d.kind==="territorial_claim"){
+    // A compact outdoor pedestal, not a repurposed industrial cabinet.
+    const bolt=Math.min(w,l)*.027;
+    box("ground-mounting-plate",[w*.96,h*.055,l*.96],[0,h*.0275,0],dark);
+    box("raised-mount",[w*.54,h*.065,l*.55],[0,h*.0875,0],metal);
+    for(const x of [-.37,.37])for(const z of [-.37,.37]){
+      cylinder("foundation-bolt-"+x+"-"+z,bolt,h*.022,[x*w,h*.066,z*l],metal);
+    }
+    box("weather-sealed-pedestal",[w*.31,h*.67,l*.30],[0,h*.455,-l*.045],shell);
+    box("front-service-panel",[w*.23,h*.30,l*.025],[0,h*.43,l*.116],dark);
+    box("service-panel-latch",[w*.09,h*.025,l*.02],[0,h*.49,l*.138],metal);
+    box("status-strip",[w*.19,h*.022,l*.022],[0,h*.66,l*.118],screen);
+    box("terminal-neck",[w*.4,h*.08,l*.32],[0,h*.77,-l*.025],dark);
+    const terminal=new THREE.Group();terminal.name="angled-weatherproof-terminal";
+    terminal.position.set(0,h*.85,0);terminal.rotation.x=.45;root.add(terminal);
+    const depth=Math.min(l*.78,h*.42),thickness=Math.min(h*.06,l*.12);
+    function tabletPart(name:string,size:Vec3,pos:Vec3,mat:THREE.Material){
+      const mesh=new THREE.Mesh(new THREE.BoxGeometry(...size),mat);mesh.name=name;
+      mesh.position.set(...pos);terminal.add(mesh);
+    }
+    tabletPart("rugged-tablet-housing",[w*.88,thickness,depth],[0,0,0],shell);
+    tabletPart("rubber-weather-seal",[w*.79,thickness*.18,depth*.88],[0,thickness*.55,0],dark);
+    tabletPart("sealed-touchscreen",[w*.69,thickness*.09,depth*.73],[0,thickness*.68,0],screen);
+    tabletPart("screen-header",[w*.61,thickness*.035,depth*.08],[0,thickness*.74,-depth*.27],metal);
+    tabletPart("claim-status-line",[w*.28,thickness*.035,depth*.045],[-w*.13,thickness*.74,-depth*.13],accent);
+    for(const x of [-.34,.34]){
+      tabletPart("protective-corner-"+x,[w*.075,thickness*.35,depth*.12],[x*w,thickness*.62,depth*.39],dark);
+    }
+    return root;
   }
   box("base",[w,h*.12,l],[0,h*.06,0],dark);
   if(d.kind==="refinery"){
@@ -57,7 +87,7 @@ export function buildIndustrial(d:IndustrialDesign):THREE.Group {
   return root;
 }
 
-function dispose(root:THREE.Object3D){
+export function disposeIndustrial(root:THREE.Object3D){
   const mats=new Set<THREE.Material>(), geos=new Set<THREE.BufferGeometry>();
   root.traverse(o=>{if(o instanceof THREE.Mesh||o instanceof THREE.LineSegments){
     geos.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material])mats.add(m);
@@ -77,9 +107,9 @@ export async function exportIndustrial(d:IndustrialDesign):Promise<Uint8Array>{
       if(bounds.isEmpty()||bounds.min.x < -w/2-eps||bounds.max.x>w/2+eps||
         bounds.min.y < -eps||bounds.max.y>h+eps||bounds.min.z< -l/2-eps||bounds.max.z>l/2+eps)
         throw Error("Re-imported preview exceeds the authored collision envelope.");
-    } finally {dispose(parsed.scene);}
+    } finally {disposeIndustrial(parsed.scene);}
     return new Uint8Array(result);
-  } finally {dispose(model);}
+  } finally {disposeIndustrial(model);}
 }
 
 export function mountIndustrial(host:HTMLElement,d:IndustrialDesign):()=>void{
@@ -103,5 +133,5 @@ export function mountIndustrial(host:HTMLElement,d:IndustrialDesign):()=>void{
   const resize=()=>{const width=Math.max(host.clientWidth,1),height=Math.max(host.clientHeight,1);renderer.setSize(width,height);camera.aspect=width/height;camera.updateProjectionMatrix();};
   const observer=new ResizeObserver(resize);observer.observe(host);resize();
   renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera);});
-  return ()=>{renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();dispose(scene);grid.geometry.dispose();(grid.material as THREE.Material).dispose();renderer.dispose();renderer.domElement.remove();};
+  return ()=>{renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();disposeIndustrial(scene);grid.geometry.dispose();(grid.material as THREE.Material).dispose();renderer.dispose();renderer.domElement.remove();};
 }

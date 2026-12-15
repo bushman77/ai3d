@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
-import {loadIndustrial,industrialView,industrialClick,mountIndustrialPreview} from "./industrial";
+import {loadIndustrial,industrialView,industrialClick,mountIndustrialPreview,industrialKindChange} from "./industrial";
 import {loadSpacecraft,spacecraftView,spacecraftClick,mountSpacecraftPreview} from "./spacecraft";
 import {activeProject,projectCount,projectManagerList,refreshProjectManager,renderProjectManager,projectManagerClick,projectManagerSubmit,outputArchived} from "./projectManager";
 import {renderPublishingSources,openPublishingSources,publishingAction,recordPublishingDraft,savePublishingSource} from "./publishingSources";
@@ -903,6 +903,7 @@ app.addEventListener("change",event=>{
   const target=event.target;
   if(target instanceof Element&&target.closest("[data-editor-root]"))return;
   if(target instanceof HTMLSelectElement){
+    if(page==="Industrial Equipment"&&industrialKindChange(target,render))return;
     if(target.id==="character-job-mode"){setJobMode(target.value);refreshJobPanels();return;}
     if(target.id==="character-job-image"){setJobImage(target.value);void pollCurrentJobs();return;}
     if(target.id==="dependency-filter"){setDependencyFilter(target.value,render);return;}

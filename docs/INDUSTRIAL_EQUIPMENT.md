@@ -2,7 +2,7 @@
 
 Status: first implementation, local preview only. Open an existing game project
 (e.g. SpaceNova), then choose **Industrial Equipment** in Studio. Create a design,
-choose refinery, research bench, fabricator or equipment locker, edit its
+choose refinery, research bench, fabricator, equipment locker or Territorial Claim, edit its
 dimensions, colour and front interaction anchor, save, and generate a local GLB.
 The viewport uses orbit controls and shows the conservative collider in amber
 and interaction point/range in green. The deterministic primitive models are
@@ -48,3 +48,7 @@ duplicate runtime IDs and GLB generation. Confirm the generated manifest
 is uncommissioned and the GLB opens in Blender. Verify existing spacecraft
 and project views are unchanged. Native tests accompany the persistence
 layer; local UI and native build execution are pending.
+
+## IE-002 — Territorial Claim (Deed) preset
+
+Choose **+ Territorial Claim** from the design list or choose **Territorial Claim (Deed)** as the equipment type on a new design. Changing an unsaved type loads that type's preset, replacing the previous draft settings. Existing saved types remain immutable. The dedicated preset is a 0.65 × 1.25 × 0.55 m outdoor pedestal with a bolted ground mount, narrow service column, status strip and angled rugged touchscreen. It is a weather-sealed *visual design*, not a tested physical weatherproofing standard. Use **Update preview** for unsaved dimensional/colour changes. The green ring describes player interaction range, not the land claim boundary. Claim size, ownership, permissions and placement validation remain server-owned and unimplemented by this change. The manifest continues to use the existing facility_kind field with value territorial_claim. No publication or runtime commissioning.
