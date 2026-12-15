@@ -9,12 +9,13 @@ export type EquipmentPart = {name:string;shape:"box"|"cylinder"|"sphere"|"cone";
 export type IndustrialDesign = {
   schema: "ai3d.industrial_design.v1"; id:string; project_id:string; runtime_id:string;
   name:string; kind:IndustrialKind; dimensions_m:Vec3; interaction_m:Vec3;
-  interaction_radius_m:number; color:string; prompt?:string; parts?:EquipmentPart[];
+  interaction_radius_m:number; color:string; prompt?:string; parts?:EquipmentPart[]; mesh_sha256?:string; concept_sha256?:string;
 };
 
 // Generator-local space: metres, +Y up, +Z front, origin at floor center.
 // All geometry stays within the authored conservative collision envelope.
 export function buildIndustrial(d:IndustrialDesign):THREE.Group {
+  if(d.mesh_sha256)throw Error("Load the generated equipment mesh before rendering.");
   const root=new THREE.Group();root.name=d.runtime_id;
   const [w,h,l]=d.dimensions_m;
   if(d.parts?.length){
@@ -109,8 +110,39 @@ export function disposeIndustrial(root:THREE.Object3D){
   geos.forEach(g=>g.dispose());mats.forEach(m=>m.dispose());
 }
 
-export async function exportIndustrial(d:IndustrialDesign):Promise<Uint8Array>{
-  const model=buildIndustrial(d);
+// Keep the generated mesh's proportions; the specification is its maximum
+// physical envelope in metres, not a nonuniform stretch target.
+export function fitEquipmentMesh(d:IndustrialDesign,source:THREE.Object3D):THREE.Group{
+  const bounds=new THREE.Box3().setFromObject(source),span=bounds.getSize(new THREE.Vector3());
+  if(bounds.isEmpty()||![span.x,span.y,span.z].every(v=>Number.isFinite(v)&&v>1e-7))throw Error("Generated mesh has invalid dimensions.");
+  const scale=Math.min(d.dimensions_m[0]/span.x,d.dimensions_m[1]/span.y,d.dimensions_m[2]/span.z);
+  if(!Number.isFinite(scale)||scale<=0)throw Error("Invalid equipment envelope.");
+  const fit=new THREE.Group();fit.scale.setScalar(scale);
+  fit.position.set(-(bounds.min.x+bounds.max.x)*.5*scale,-bounds.min.y*scale,-(bounds.min.z+bounds.max.z)*.5*scale);
+  fit.add(source);
+  const root=new THREE.Group();root.name=d.runtime_id;root.add(fit);
+  return root;
+}
+export async function loadEquipmentMesh(d:IndustrialDesign,base64:string):Promise<THREE.Group>{
+  const data=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
+  const gltf=await new GLTFLoader().parseAsync(data.buffer,"");
+  try{
+    // The current reconstruction pipeline deliberately produces an untextured
+    // mesh; apply a preview/export material rather than claiming baked texture.
+    const original=new Set<THREE.Material>();
+    const material=new THREE.MeshStandardMaterial({color:d.color,metalness:.35,roughness:.6});
+    let count=0;
+    gltf.scene.traverse(o=>{if(o instanceof THREE.Mesh){
+      for(const m of Array.isArray(o.material)?o.material:[o.material])original.add(m);
+      o.material=material;count++;
+    }});
+    original.forEach(m=>m.dispose());
+    if(!count){material.dispose();throw Error("Generated asset contains no mesh.");}
+    return fitEquipmentMesh(d,gltf.scene);
+  }catch(e){disposeIndustrial(gltf.scene);throw e;}
+}
+export async function exportIndustrial(d:IndustrialDesign,generated?:THREE.Group):Promise<Uint8Array>{
+  const model=generated??buildIndustrial(d);
   try {
     const result=await new GLTFExporter().parseAsync(model,{binary:true});
     if(!(result instanceof ArrayBuffer))throw Error("Expected a binary glTF preview.");
@@ -126,7 +158,7 @@ export async function exportIndustrial(d:IndustrialDesign):Promise<Uint8Array>{
   } finally {disposeIndustrial(model);}
 }
 
-export function mountIndustrial(host:HTMLElement,d:IndustrialDesign):()=>void{
+export function mountIndustrial(host:HTMLElement,d:IndustrialDesign,generated?:THREE.Group):()=>void{
   const scene=new THREE.Scene();scene.background=new THREE.Color("#17212b");
   const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
   host.appendChild(renderer.domElement);
@@ -134,7 +166,7 @@ export function mountIndustrial(host:HTMLElement,d:IndustrialDesign):()=>void{
   const camera=new THREE.PerspectiveCamera(45,1,.01,Math.max(100,size*20));
   camera.position.set(size*1.7,size*1.2,size*2.1);
   const controls=new OrbitControls(camera,renderer.domElement);controls.target.set(0,h*.45,0);controls.enableDamping=true;
-  const model=buildIndustrial(d);scene.add(model);
+  const model=generated??buildIndustrial(d);scene.add(model);
   scene.add(new THREE.HemisphereLight(0xe6f3ff,0x293443,2));
   const light=new THREE.DirectionalLight(0xffffff,3);light.position.set(size,2*size,2*size);scene.add(light);
   const grid=new THREE.GridHelper(size*4,20,0x637b8c,0x354452);scene.add(grid);

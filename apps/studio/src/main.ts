@@ -508,7 +508,7 @@ function render() {
     return;
   }
   const scHost=app.querySelector<HTMLElement>("[data-sc-preview]");if(scHost)cleanupSpacecraftPreview=mountSpacecraftPreview(scHost,settings.repository,()=>{if(page==="Spacecraft"&&!selected)render();});
-  const industrialHost=app.querySelector<HTMLElement>("[data-industrial-preview]");if(industrialHost)cleanupIndustrialPreview=mountIndustrialPreview(industrialHost);
+  const industrialHost=app.querySelector<HTMLElement>("[data-industrial-preview]");if(industrialHost)cleanupIndustrialPreview=mountIndustrialPreview(industrialHost,settings.repository,activeProject(settings.repository)?.id??"");
   hydratePreviews();
   if(page==="Asset library"&&assetTab==="kits"){const kit=selectedKit(),asset=selectedAsset(),host=app.querySelector<HTMLElement>(".asset-inspector");if(kit&&asset&&host)assetInspectorCleanup=mountAssetInspector(host,settings.repository,kit,asset);else hydrateAssetThumbnails(app,settings.repository);}else if(awarePages.includes(page))hydrateAssetThumbnails(app,settings.repository);
   const kitInput=document.querySelector<HTMLInputElement>("#asset-kit-search");

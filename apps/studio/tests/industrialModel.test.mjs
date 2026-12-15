@@ -5,7 +5,7 @@ import ts from "typescript";
 import * as THREE from "three";
 const source=await readFile(new URL("../src/industrialModel.ts",import.meta.url),"utf8");
 const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/from ["'](three(?:\/[^"']*)?)["']/g,(_,specifier)=>"from "+JSON.stringify(import.meta.resolve(specifier)));
-const {buildIndustrial,disposeIndustrial}=await import("data:text/javascript;base64,"+Buffer.from(js).toString("base64"));
+const {buildIndustrial,disposeIndustrial,fitEquipmentMesh}=await import("data:text/javascript;base64,"+Buffer.from(js).toString("base64"));
 const design=(dimensions)=>({schema:"ai3d.industrial_design.v1",id:"territorial-claim",runtime_id:"territorial-claim",project_id:"spacenova",name:"Territorial Claim",kind:"territorial_claim",dimensions_m:dimensions,interaction_m:[0,0,.85],interaction_radius_m:.75,color:"#607d8b"});
 test("territorial claim is a pedestal with an angled sealed screen, not refinery geometry",()=>{
   const model=buildIndustrial(design([.65,1.25,.55]));
@@ -32,4 +32,17 @@ test("prompt-generated equipment uses arbitrary geometry, not the preset fallbac
   const root=buildIndustrial(d);
   try{assert.equal(root.children.length,1);assert.equal(root.children[0].name,"scanner");assert.ok(root.children[0].geometry instanceof THREE.SphereGeometry);}
   finally{disposeIndustrial(root);}
+});
+
+test("image reconstructed mesh fits physical dimensions without distortion",()=>{
+  const d={...design([.65,1.25,.55]),kind:"custom",mesh_sha256:"a".repeat(64)};
+  const source=new THREE.Mesh(new THREE.BoxGeometry(1,2,1),new THREE.MeshStandardMaterial());
+  source.position.set(3,4,5);
+  const root=fitEquipmentMesh(d,source);
+  try{
+    const b=new THREE.Box3().setFromObject(root),span=b.getSize(new THREE.Vector3());
+    assert.ok(Math.abs(b.min.y)<1e-9);assert.ok(Math.abs(b.min.x+b.max.x)<1e-9);
+    assert.ok(Math.abs(span.x-.55)<1e-9);assert.ok(Math.abs(span.y/span.x-2)<1e-9);
+    assert.ok(span.y<=1.25+1e-9);
+  }finally{disposeIndustrial(root);}
 });

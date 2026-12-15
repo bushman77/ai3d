@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri_plugin_dialog::DialogExt;
+use base64::Engine;
 use std::{fs, io::{Read, Write}, path::{Path, PathBuf}, sync::Mutex};
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -24,6 +25,10 @@ pub struct Design {
     prompt: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     parts: Vec<Part>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    mesh_sha256: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    concept_sha256: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -62,8 +67,12 @@ fn part_half_extents(p: &Part) -> Result<[f64;3], String> {
 }
 
 fn validate_parts(d: &Design) -> Result<(), String> {
-    if d.prompt.len() > 4000 || d.parts.len() > 24 || (d.kind == "custom" && d.parts.is_empty()) {
+    if d.prompt.len() > 4000 || d.parts.len() > 24 || (d.kind == "custom" && d.parts.is_empty() && d.mesh_sha256.is_empty()) {
         return Err("Generate a custom model first; maximum 24 parts and 4000 prompt bytes.".into());
+    }
+    if (!d.mesh_sha256.is_empty() && (!valid_digest(&d.mesh_sha256) || !d.parts.is_empty()))
+        || (!d.concept_sha256.is_empty() && !valid_digest(&d.concept_sha256)) {
+        return Err("Invalid generated mesh or reference identity.".into());
     }
     let [w,h,l] = d.dimensions_m;
     let limits = [w/2.0,h/2.0,l/2.0];
@@ -226,6 +235,8 @@ fn write_atomic(path: &Path, bytes: &[u8], update: bool) -> Result<(), String> {
 
 fn save(dir: &Path, project: &str, d: Design, update: bool) -> Result<Design, String> {
     validate(&d, project)?;
+    if !d.mesh_sha256.is_empty(){media_bytes(dir,&d.mesh_sha256,"glb")?;}
+    if !d.concept_sha256.is_empty(){media_bytes(dir,&d.concept_sha256,"png")?;}
     let path = dir.join(format!("{}.json", d.id));
     if update {
         let previous = read(&path, project)?;
@@ -432,6 +443,170 @@ pub async fn industrial_export(app: tauri::AppHandle, repository: String, projec
 }
 
 
+
+const MEDIA_LIMIT: u64 = 16 * 1024 * 1024;
+static EQUIPMENT_SCOPE: Mutex<Option<String>> = Mutex::new(None);
+
+fn valid_digest(value: &str) -> bool {
+    value.len()==64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn media_directory(dir: &Path) -> Result<PathBuf, String> {
+    let path=dir.join("media");
+    match fs::create_dir(&path) {
+        Ok(())=>(),
+        Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>(),
+        Err(e)=>return Err(e.to_string()),
+    }
+    let meta=fs::symlink_metadata(&path).map_err(|e|e.to_string())?;
+    if !meta.is_dir() || meta.file_type().is_symlink() || path.canonicalize().map_err(|e|e.to_string())? != path {
+        return Err("Unsafe equipment media directory.".into());
+    }
+    Ok(path)
+}
+
+fn read_media_file(path:&Path) -> Result<Vec<u8>,String> {
+    let meta=fs::symlink_metadata(path).map_err(|e|e.to_string())?;
+    if !meta.is_file() || meta.file_type().is_symlink() || meta.len()==0 || meta.len()>MEDIA_LIMIT {
+        return Err("Equipment media is missing, unsafe, empty or exceeds 16 MiB.".into());
+    }
+    let mut bytes=Vec::new();
+    fs::File::open(path).map_err(|e|e.to_string())?.take(MEDIA_LIMIT+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+    if bytes.is_empty() || bytes.len() as u64>MEDIA_LIMIT {return Err("Invalid equipment media length.".into());}
+    Ok(bytes)
+}
+
+fn media_bytes(dir:&Path, sha:&str, ext:&str)->Result<Vec<u8>,String>{
+    if !valid_digest(sha) || !matches!(ext,"png"|"glb"){return Err("Invalid equipment media identifier.".into());}
+    let bytes=read_media_file(&media_directory(dir)?.join(format!("{sha}.{ext}")))?;
+    if digest(&bytes)!=sha{return Err("Equipment media checksum mismatch.".into());}
+    Ok(bytes)
+}
+
+fn store_media(dir:&Path, bytes:&[u8], ext:&str)->Result<String,String>{
+    let sha=digest(bytes);
+    let path=media_directory(dir)?.join(format!("{sha}.{ext}"));
+    if path.exists() {media_bytes(dir,&sha,ext)?;}else{write_atomic(&path,bytes,false)?;}
+    Ok(sha)
+}
+
+#[derive(Serialize)]
+pub struct EquipmentMedia { sha256:String, base64:String }
+
+fn media_response(sha256:String,bytes:&[u8])->EquipmentMedia{
+    EquipmentMedia{sha256,base64:base64::engine::general_purpose::STANDARD.encode(bytes)}
+}
+
+pub(crate) fn stop_on_exit(){
+    if let Ok(slot)=EQUIPMENT_SCOPE.lock(){
+        if let Some(unit)=slot.as_ref(){
+            let _=std::process::Command::new("systemctl").args(["--user","stop",unit]).status();
+        }
+    }
+}
+
+fn run_media_stage(app:&tauri::AppHandle, workspace:&Path, work:&Path, stage:&str)->Result<(),String>{
+    use std::process::{Command,Stdio};
+    if !cfg!(target_os="linux"){return Err("Managed equipment inference currently requires Linux.".into());}
+    let _resource=super::inference_queue::reserve_reasoning(app,workspace)?;
+    let settings=super::load_settings(app.clone())?;
+    settings.performance.validate()?;
+    settings.image_generation.validate()?;
+    let python=super::dependencies::model_hub_python(app,workspace)?;
+    let runtimes=serde_json::to_string(&super::dependencies::character_runtime_paths(app,workspace)?).map_err(|e|e.to_string())?;
+    let performance=serde_json::to_string(&settings.performance).map_err(|e|e.to_string())?;
+    let generation=serde_json::to_string(&settings.image_generation).map_err(|e|e.to_string())?;
+    let hardware=serde_json::to_value(super::hardware::snapshot()).map_err(|e|e.to_string())?;
+    let total=hardware["total_ram_bytes"].as_u64().ok_or("Physical RAM detection unavailable.")?;
+    let available=hardware["available_ram_bytes"].as_u64().ok_or("Available RAM detection unavailable.")?.min(total);
+    let reserve=(settings.performance.system_ram_reserve_gib*1073741824.0) as u64;
+    let envelope=if settings.performance.hardware_clamp{available.saturating_sub(reserve)}else{total};
+    let requested=settings.performance.ram_budget_gib.map(|v|(v*1073741824.0) as u64).unwrap_or(total);
+    let bootstrap=envelope.min(requested).min(2*1073741824);
+    if bootstrap<1073741824{return Err("Insufficient available RAM for equipment generation controller.".into());}
+    let memory=format!("MemoryMax={bootstrap}");
+    let nanos=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_nanos();
+    // Use the shared managed-scope namespace so restarted Studio instances
+    // and the existing queue can detect this GPU job.
+    let unit=format!("ai3d-character-{}-{nanos}.scope",std::process::id());
+    let log_path=work.join("worker.log");
+    let log=fs::File::create(&log_path).map_err(|e|e.to_string())?;
+    let err=log.try_clone().map_err(|e|e.to_string())?;
+    {
+        let mut slot=EQUIPMENT_SCOPE.lock().map_err(|_|"Equipment scope lock unavailable.")?;
+        if slot.is_some(){return Err("Equipment generation is already running.".into());}
+        *slot=Some(unit.clone());
+    }
+    let result=Command::new("systemd-run").args(["--user","--scope","--unit",unit.as_str(),"-p",memory.as_str(),"-p","MemorySwapMax=0"])
+        .arg(python).args(["-u","-X","utf8","-m","ai3d.studio_equipment_job","--stage",stage,"--workdir"])
+        .arg(work).args(["--unit",unit.as_str(),"--runtimes",runtimes.as_str(),"--performance",performance.as_str(),"--generation",generation.as_str()])
+        .current_dir(workspace).stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(err)).status();
+    if let Ok(mut slot)=EQUIPMENT_SCOPE.lock(){*slot=None;}
+    let status=result.map_err(|e|format!("Cannot launch equipment worker: {e}"))?;
+    if !status.success(){
+        use std::io::{Seek,SeekFrom};
+        let mut tail=Vec::new();
+        if let Ok(mut f)=fs::File::open(&log_path){
+            let n=f.metadata().map(|m|m.len()).unwrap_or(0);
+            let _=f.seek(SeekFrom::Start(n.saturating_sub(3500)));
+            let _=f.take(3500).read_to_end(&mut tail);
+        }
+        return Err(format!("Equipment {stage} worker exited {status}: {}",String::from_utf8_lossy(&tail)));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn industrial_concept(app:tauri::AppHandle,repository:String,project_id:String,instruction:String)->Result<EquipmentMedia,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        if instruction.trim().is_empty()||instruction.len()>4000{return Err("Enter a design prompt of up to 4000 bytes.".into());}
+        let workspace=root(app.clone(),&repository)?;
+        let dir=directory(&workspace,&project_id)?;
+        let work=tempfile::Builder::new().prefix("equipment-work-").tempdir_in(media_directory(&dir)?).map_err(|e|e.to_string())?;
+        let prompt=format!("{}\nSingle isolated complete object, three-quarter product view, plain neutral background, fully visible including base, realistic industrial materials, no extra objects or text.\n\nNegative prompt:\n cropped object, people, scenery, collage, multiple objects, labels\n",instruction.trim());
+        fs::write(work.path().join("prompt.txt"),prompt).map_err(|e|e.to_string())?;
+        run_media_stage(&app,&workspace,work.path(),"reference")?;
+        let bytes=read_media_file(&work.path().join("equipment/01_reference.png"))?;
+        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n"){return Err("Generated concept is not PNG.".into());}
+        let _guard=LOCK.lock().map_err(|_|"Industrial lock unavailable.")?;
+        let current=directory(&root(app,&repository)?,&project_id)?;
+        if current!=dir{return Err("Project changed during concept generation.".into());}
+        let sha=store_media(&dir,&bytes,"png")?;
+        Ok(media_response(sha,&bytes))
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+pub async fn industrial_mesh(app:tauri::AppHandle,repository:String,project_id:String,concept_sha256:String)->Result<EquipmentMedia,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let workspace=root(app.clone(),&repository)?;
+        let dir=directory(&workspace,&project_id)?;
+        let image=media_bytes(&dir,&concept_sha256,"png")?;
+        let work=tempfile::Builder::new().prefix("equipment-work-").tempdir_in(media_directory(&dir)?).map_err(|e|e.to_string())?;
+        fs::write(work.path().join("input.png"),image).map_err(|e|e.to_string())?;
+        run_media_stage(&app,&workspace,work.path(),"mesh")?;
+        let bytes=read_media_file(&work.path().join("equipment/04_paint_mesh.glb"))?;
+        super::spacecraft::validate_preview_glb(&bytes)?;
+        self_contained_model(&bytes)?;
+        let _guard=LOCK.lock().map_err(|_|"Industrial lock unavailable.")?;
+        let current=directory(&root(app,&repository)?,&project_id)?;
+        if current!=dir{return Err("Project changed during mesh generation.".into());}
+        let sha=store_media(&dir,&bytes,"glb")?;
+        Ok(media_response(sha,&bytes))
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+pub async fn industrial_media(app:tauri::AppHandle,repository:String,project_id:String,sha256:String,format:String)->Result<EquipmentMedia,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let _guard=LOCK.lock().map_err(|_|"Industrial lock unavailable.")?;
+        let dir=directory(&root(app,&repository)?,&project_id)?;
+        let bytes=media_bytes(&dir,&sha256,&format)?;
+        if format=="glb"{super::spacecraft::validate_preview_glb(&bytes)?;self_contained_model(&bytes)?;}
+        Ok(media_response(sha256,&bytes))
+    }).await.map_err(|e|e.to_string())?
+}
+
 fn apply_plan(mut d: Design, project: &str, instruction: &str, content: &str) -> Result<Design, String> {
     let trimmed = content.trim();
     let json = trimmed.strip_prefix("```json").and_then(|v| v.strip_suffix("```")).unwrap_or(trimmed).trim();
@@ -442,6 +617,8 @@ fn apply_plan(mut d: Design, project: &str, instruction: &str, content: &str) ->
     d.interaction_m = [0.0,0.0,d.dimensions_m[2]/2.0+0.45];
     d.interaction_radius_m = 0.75;
     d.prompt = instruction.to_owned();
+    d.mesh_sha256.clear();
+    d.concept_sha256.clear();
     d.parts = plan.parts;
     fit_generated_parts(d.dimensions_m, &mut d.parts)?;
     validate(&d,project)?;
@@ -472,7 +649,7 @@ mod tests {
         Design { schema: "ai3d.industrial_design.v1".into(), id: "public-refinery".into(),
             project_id: "spacenova".into(), runtime_id: "public-refinery".into(), name: "Public refinery".into(),
             kind: "refinery".into(), dimensions_m: [4.0,3.0,3.0], interaction_m: [0.0,0.0,2.5],
-            interaction_radius_m: 1.0, color: "#607d8b".into(), prompt: String::new(), parts: Vec::new() }
+            interaction_radius_m: 1.0, color: "#607d8b".into(), prompt: String::new(), parts: Vec::new(), mesh_sha256: String::new(), concept_sha256: String::new() }
     }
     #[test]
     fn generated_geometry_is_not_bound_to_presets_and_rejects_outside_parts() {
@@ -502,6 +679,17 @@ mod tests {
         let mut bad=result.clone();
         bad.parts[2].center_m[1]=5.0;
         assert!(validate(&bad,"spacenova").is_err());
+    }
+
+    #[test]
+    fn content_addressed_equipment_media_is_verified() {
+        let dir=tempfile::tempdir().unwrap();
+        let bytes=b"sample";
+        let sha=store_media(dir.path(),bytes,"png").unwrap();
+        assert_eq!(media_bytes(dir.path(),&sha,"png").unwrap(),bytes);
+        assert!(media_bytes(dir.path(),"../escape","png").is_err());
+        fs::write(dir.path().join("media").join(format!("{sha}.png")),b"corrupt").unwrap();
+        assert!(media_bytes(dir.path(),&sha,"png").is_err());
     }
 
     #[test]

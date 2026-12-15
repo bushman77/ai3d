@@ -1,16 +1,30 @@
 import {invoke} from "@tauri-apps/api/core";
-import {exportIndustrial,mountIndustrial,type IndustrialDesign,type IndustrialKind,type Vec3} from "./industrialModel";
+import {exportIndustrial,mountIndustrial,loadEquipmentMesh,disposeIndustrial,type IndustrialDesign,type IndustrialKind,type Vec3} from "./industrialModel";
 
 const kinds:Record<IndustrialKind,string>={custom:"Prompt-generated",refinery:"Refinery",research_bench:"Research bench",fabricator:"Fabricator",equipment_locker:"Equipment locker",territorial_claim:"Territorial Claim (Deed)"};
 let scope="", rows:IndustrialDesign[]=[], draft:IndustrialDesign|null=null, saved:IndustrialDesign|null=null;
+type EquipmentMedia={sha256:string;base64:string};
+let concept:EquipmentMedia|null=null,conceptPrompt="",meshCache:EquipmentMedia|null=null;
 let pending=false,loaded=false,error="",notice="",epoch=0,pendingLabel="",instruction="";
+async function media(repository:string,project:string,sha256:string,format:"png"|"glb"){
+  if(format==="glb"&&meshCache?.sha256===sha256)return meshCache;
+  const result=await invoke<EquipmentMedia>("industrial_media",{repository,projectId:project,sha256,format});
+  if(result.sha256!==sha256)throw Error("Equipment media identity mismatch.");
+  if(format==="glb"&&scope===key(repository,project))meshCache=result;
+  return result;
+}
+async function generatedModel(d:IndustrialDesign,repository:string,project:string){
+  if(!d.mesh_sha256)return undefined;
+  const source=await media(repository,project,d.mesh_sha256,"glb");
+  return loadEquipmentMesh(d,source.base64);
+}
 const esc=(s:unknown)=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]!));
 const key=(r:string,p:string)=>r+"\n"+p;
 
 function reset(repository:string,project:string){
   const next=key(repository,project);
   if(scope===next)return;
-  scope=next;rows=[];draft=null;saved=null;pending=false;loaded=false;error="";notice="";pendingLabel="";instruction="";epoch++;
+  scope=next;rows=[];draft=null;saved=null;pending=false;loaded=false;error="";notice="";pendingLabel="";instruction="";concept=null;conceptPrompt="";meshCache=null;epoch++;
 }
 
 export async function loadIndustrial(repository:string,project:string,render:()=>void){
@@ -42,7 +56,7 @@ export function industrialKindChange(target:HTMLSelectElement,render:()=>void){
   const kind=target.value as IndustrialKind;
   if(!Object.prototype.hasOwnProperty.call(kinds,kind)||kind===draft.kind)return false;
   instruction=document.querySelector<HTMLTextAreaElement>("#equipment-prompt")?.value??instruction;
-  draft=newDesign(draft.project_id,kind);error="";notice=kind==="custom"?"Enter a prompt to generate geometry.":"Loaded "+kinds[kind]+" optional preset.";render();
+  draft=newDesign(draft.project_id,kind);concept=null;conceptPrompt="";error="";notice=kind==="custom"?"Enter a prompt to generate geometry.":"Loaded "+kinds[kind]+" optional preset.";render();
   return true;
 }
 const button=(action:string,label:string,extra="")=>'<button type="button" data-industrial-action="'+action+'" '+extra+' '+(pending?'disabled':'')+'>'+label+'</button>';
@@ -65,8 +79,11 @@ export function industrialView(repository:string,project:string){
   const messages=(error?'<p class="notice error" role="alert">'+esc(error)+'</p>':"")+(notice?'<p class="notice" role="status">'+esc(notice)+'</p>':"")+(pending?'<p class="notice" role="status" aria-live="polite">'+esc(pendingLabel||"Working…")+'</p>':"");
   if(!draft)return head+messages+'<section class="panel"><div class="section-head"><h2>Designs</h2><div class="actions">'+button("new","+ Create New")+button("refresh","Refresh")+'</div></div>'+
     (rows.length?'<div class="asset-card-grid">'+rows.map(d=>'<div class="panel"><h3>'+esc(d.name)+'</h3><p>'+esc(kinds[d.kind])+' · '+d.dimensions_m.join(" × ")+' m</p><p class="path">'+esc(d.runtime_id)+'</p>'+button("open","Open",'data-industrial-id="'+esc(d.id)+'"')+'</div>').join("")+'</div>':'<p class="muted">'+(loaded?"No equipment designs yet.":"Load project designs.")+'</p>')+'</section>';
-  const d=draft,hasGeometry=d.kind!=="custom"||!!d.parts?.length;
-  const promptPanel='<section class="panel equipment-prompt"><h2>AI design prompt</h2><p class="muted">Describe any equipment or prop. The assigned Reasoning / LLM model generates an editable procedural geometry plan; no object-specific preset is required.</p><textarea id="equipment-prompt" rows="4" maxlength="4000" '+(pending?'disabled':'')+' placeholder="Describe the object, its form, materials, dimensions and distinctive details…">'+esc(instruction)+'</textarea><div class="actions">'+button("ai",hasGeometry?"Generate / refine from prompt":"Generate 3D model",'class="primary"')+'<button data-page="Model Hub">Model Hub</button></div></section>';
+  const d=draft,hasGeometry=d.kind!=="custom"||!!d.parts?.length||!!d.mesh_sha256;
+  const promptPanel='<section class="panel equipment-prompt"><h2>AI design prompt</h2><p class="muted">Generate a reference image with Qwen Image, inspect it, then reconstruct a 3D mesh with Hunyuan3D-2mini. Use your chosen physical dimensions for the resulting model.</p><textarea id="equipment-prompt" rows="4" maxlength="4000" '+(pending?'disabled':'')+' placeholder="Describe the object, its form, materials, dimensions and distinctive details…">'+esc(instruction)+'</textarea><div class="actions">'+button("concept","Generate concept image",'class="primary"')+button("mesh","Build 3D mesh",concept?'class="primary"':"disabled")+'<button data-page="Model Hub">Model Hub</button></div>'+
+    (concept?'<figure class="equipment-concept"><img alt="Generated equipment concept for review" src="data:image/png;base64,'+esc(concept.base64)+'"><figcaption>Review the concept before building its mesh. Generated mesh is untextured in this version.</figcaption></figure>':"")+
+    '<details class="industrial-advanced"><summary>Optional · fast procedural blockout</summary>'+button("ai","Generate / refine blockout")+'<p class="muted">Reasoning LLM only; not the image-to-mesh pipeline.</p></details></section>';
+
   return head+'<div class="industrial-toolbar">'+button("back","← Designs")+button("preview","Update preview",hasGeometry?"":"disabled")+button("save","Save design",hasGeometry?"":"disabled")+button("export","Export GLB + metadata…",hasGeometry?'class="primary"':"disabled")+'</div>'+messages+'<div class="asset-inspector"><div>'+promptPanel+'<div data-industrial-preview style="height:420px;min-height:300px;border:1px solid #344554;border-radius:8px;overflow:hidden"></div><p class="muted">Orbit and zoom · amber collision envelope · green interaction marker and range. Use Update preview to inspect edits before saving. The green ring is interaction range, not claim territory.</p></div><aside><form id="industrial-form" class="panel" '+(pending?'inert':'')+'><h3>Equipment specification</h3>'+
     textField("Name","name",d.name)+textField("Design ID","id",d.id,!!saved)+textField("Runtime ID","runtime_id",d.runtime_id,!!saved)+
     '<label>Equipment type<select name="kind" '+(saved?'disabled':'')+'>'+Object.entries(kinds).map(([k,v])=>'<option value="'+k+'" '+(d.kind===k?'selected':'')+'>'+v+'</option>').join("")+'</select></label>'+
@@ -74,15 +91,27 @@ export function industrialView(repository:string,project:string){
     num("Width (X)",d.dimensions_m[0],.05,30)+num("Height (Y)",d.dimensions_m[1],.05,30)+num("Depth (Z)",d.dimensions_m[2],.05,30)+
     '<label>Primary colour<input type="color" name="color" value="'+esc(d.color)+'"></label><h3>Interaction anchor · local metres</h3>'+
     num("Anchor X",d.interaction_m[0],-15,15)+num("Anchor Y",d.interaction_m[1],0,30)+num("Anchor Z",d.interaction_m[2],0,20)+num("Interaction radius",d.interaction_radius_m,.25,5)+
-    '<p class="muted">Origin at floor centre; +Y up; +Z front. The interaction point must be outside the collider.</p></form><details class="industrial-advanced"><summary>Advanced · local preview files</summary>'+button("generate","Generate local GLB",saved?"":"disabled")+'<p class="muted">Optional project-local preview cache. Not required for export.</p></details><p class="muted">Export uses the current design, even if unsaved. Choose a destination folder; no game installation.</p></aside></div>';
+    '<p class="muted">Dimensions are maximum mesh bounds in metres. Generated meshes are fitted uniformly. Origin at floor centre; +Y up; +Z front. Interaction must be outside the collider.</p></form><details class="industrial-advanced"><summary>Advanced · local preview files</summary>'+button("generate","Generate local GLB",saved?"":"disabled")+'<p class="muted">Optional project-local preview cache. Not required for export.</p></details><p class="muted">Export uses the current design, even if unsaved. Choose a destination folder; no game installation.</p></aside></div>';
 }
 
-export function mountIndustrialPreview(host:HTMLElement){
+export function mountIndustrialPreview(host:HTMLElement,repository:string,project:string){
   if(!draft)return ()=>{};
   const prompt=host.parentElement?.querySelector<HTMLTextAreaElement>("#equipment-prompt");
   if(prompt)prompt.oninput=()=>{instruction=prompt.value;};
-  if(draft.kind==="custom"&&!draft.parts?.length){host.textContent="Describe an object above and generate its 3D model.";host.classList.add("equipment-empty-preview");return ()=>{};}
-  try{return mountIndustrial(host,draft);}catch(e){host.textContent=String(e);return ()=>{};}
+  const d=draft;
+  if(d.mesh_sha256){
+    let closed=false,cleanup:(()=>void)|undefined;
+    host.textContent="Loading generated mesh…";
+    void generatedModel(d,repository,project).then(model=>{
+      if(!model)return;
+      if(closed){disposeIndustrial(model);return;}
+      host.textContent="";
+      try{cleanup=mountIndustrial(host,d,model);}catch(e){disposeIndustrial(model);host.textContent=String(e);}
+    }).catch(e=>{if(!closed)host.textContent=String(e);});
+    return ()=>{closed=true;cleanup?.();};
+  }
+  if(d.kind==="custom"&&!d.parts?.length){host.textContent="Generate a concept image, then build its 3D mesh.";host.classList.add("equipment-empty-preview");return ()=>{};}
+  try{return mountIndustrial(host,d);}catch(e){host.textContent=String(e);return ()=>{};}
 }
 
 export async function industrialClick(target:HTMLElement,repository:string,project:string,root:ParentNode,render:()=>void){
@@ -90,10 +119,43 @@ export async function industrialClick(target:HTMLElement,repository:string,proje
   const action=target.dataset.industrialAction;
   error="";notice="";
   if(action==="refresh"){await loadIndustrial(repository,project,render);return;}
-  if(action==="new"){draft=newDesign(project);saved=null;instruction="";render();return;}
-  if(action==="back"){draft=null;saved=null;instruction="";render();return;}
-  if(action==="open"){saved=rows.find(d=>d.id===target.dataset.industrialId)??null;draft=saved?structuredClone(saved):null;instruction=draft?.prompt??"";render();return;}
+  if(action==="new"){draft=newDesign(project);saved=null;instruction="";concept=null;conceptPrompt="";render();return;}
+  if(action==="back"){draft=null;saved=null;instruction="";concept=null;conceptPrompt="";render();return;}
+  if(action==="open"){
+    saved=rows.find(d=>d.id===target.dataset.industrialId)??null;draft=saved?structuredClone(saved):null;instruction=draft?.prompt??"";
+    concept=null;conceptPrompt=instruction;const ticket=++epoch;
+    if(draft?.concept_sha256){
+      pending=true;pendingLabel="Loading reference image…";render();
+      try{const result=await media(repository,project,draft.concept_sha256,"png");if(ticket===epoch)concept=result;}
+      catch(e){if(ticket===epoch)error=String(e);}
+      finally{if(ticket===epoch){pending=false;pendingLabel="";render();}}
+    }else render();
+    return;
+  }
   instruction=root.querySelector<HTMLTextAreaElement>("#equipment-prompt")?.value??instruction;
+  if(action==="concept"||action==="mesh"){
+    if(!draft)return;
+    if(action==="concept"&&!instruction.trim()){error="Enter an object description first.";render();return;}
+    if(action==="mesh"&&!concept){error="Generate and review a concept image first.";render();return;}
+    const current=readForm(root);if(!current)return;
+    const ticket=++epoch,description=instruction.trim(),reference=concept;
+    pending=true;pendingLabel=action==="concept"?"Qwen Image is generating the concept…":"Hunyuan3D and Blender are reconstructing the mesh…";render();
+    try{
+      if(action==="concept"){
+        const result=await invoke<EquipmentMedia>("industrial_concept",{repository,projectId:project,instruction:description});
+        if(ticket===epoch){concept=result;conceptPrompt=description;draft=current;notice="Concept ready. Inspect the reference, then select Build 3D mesh.";}
+      }else if(reference){
+        const result=await invoke<EquipmentMedia>("industrial_mesh",{repository,projectId:project,conceptSha256:reference.sha256});
+        if(ticket===epoch){
+          const next:IndustrialDesign={...current,mesh_sha256:result.sha256,concept_sha256:reference.sha256,prompt:conceptPrompt,parts:[]};
+          const check=await loadEquipmentMesh(next,result.base64);disposeIndustrial(check);
+          if(ticket===epoch){meshCache=result;draft=next;notice="Reconstructed mesh ready. Inspect scale and orientation, then save or export.";}
+        }
+      }
+    }catch(e){if(ticket===epoch)error=String(e);}
+    finally{if(ticket===epoch){pending=false;pendingLabel="";render();}}
+    return;
+  }
   if(action==="ai"){
     if(!draft)return;
     if(!instruction.trim()){error="Enter an object description first.";render();return;}
@@ -101,7 +163,7 @@ export async function industrialClick(target:HTMLElement,repository:string,proje
     const ticket=++epoch;pending=true;pendingLabel="Reasoning model is designing geometry…";render();
     try{
       const result=await invoke<IndustrialDesign>("industrial_ai_plan",{repository,projectId:project,design:current,instruction:instruction.trim()});
-      if(ticket===epoch){draft=result;notice="AI generated "+(result.parts?.length??0)+" geometry parts, fitted to the declared envelope. Inspect the model, then save or export.";}
+      if(ticket===epoch){draft=result;concept=null;conceptPrompt="";notice="AI generated "+(result.parts?.length??0)+" geometry parts, fitted to the declared envelope. Inspect the model, then save or export.";}
     }catch(e){if(ticket===epoch)error=String(e);}
     finally{if(ticket===epoch){pending=false;pendingLabel="";render();}}
     return;
@@ -119,7 +181,7 @@ export async function industrialClick(target:HTMLElement,repository:string,proje
       const result=await invoke<IndustrialDesign>("industrial_save",{repository,projectId:project,design:next,update:!!saved});
       if(ticket===epoch){saved=result;draft=structuredClone(result);rows=[...rows.filter(d=>d.id!==result.id),result].sort((a,b)=>a.name.localeCompare(b.name));notice="Design saved locally.";}
     }else{
-      const bytes=await withTimeout(exportIndustrial(next),45_000,"GLB generation did not finish. Try exporting again; no files were written.");
+      const bytes=await withTimeout((async()=>exportIndustrial(next,await generatedModel(next,repository,project)))(),45_000,"GLB generation did not finish. Try exporting again; no files were written.");
       if(ticket!==epoch)return;
       if(action==="export"){
         pendingLabel="Choose an export folder in the native dialog.";render();
