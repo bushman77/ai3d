@@ -26,3 +26,6 @@
 .planet-statusbar .editor-status{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 12px;font-size:11px}
 .planet-statusbar .editor-status.error{white-space:normal;overflow:auto;max-height:90px}
 .planet-warning-link{flex:none;font-size:11px;color:#e4c882;padding:4px 8px;margin:2px 8px 2px 0}
+
+.planet-neighbour-grid{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.planet-neighbour-grid [data-tile-edge="up"],.planet-neighbour-grid [data-tile-edge="down"]{grid-column:1/-1;width:50%;justify-self:center}

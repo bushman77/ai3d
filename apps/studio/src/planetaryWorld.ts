@@ -1,9 +1,10 @@
 import {invoke} from "@tauri-apps/api/core";
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
-import {faces,type Face,type Vec,radius,direction,angles,address,geographic,zoneDirection,localPoint,lodForDistance} from "./planetaryMath";
+import {faces,type Face,type Vec,radius,direction,angles,address,geographic,zoneDirection,localPoint,lodForDistance,adjacentTile,type TileEdge} from "./planetaryMath";
 
 type DraftStatus={state:"undeveloped"|"draft"|"stale";draft:{region_id:string;parent_tile:string;terrain_revision:string;source_layout_digest:string;bounds_m:number[]}|null};
+type TerrainDraft={schema:string;body_id:string;terrain_revision:string;face:Face;level:number;x:number;y:number;parent_tile:string;source_level:number;status:"draft";stale:boolean};
 type Index={body_id:string;revision:string;datum:string;max_level:number;zone_level:number;zone_count:number;source_tiles:number;raw_bytes:number;nodata_samples:number};
 import {groupContentZones,zoneKey,zoneLabel,type ContentSite,type ContentZone} from "./planetaryContent";
 import {buildRegional,type RegionalEnvironment} from "./regionalEnvironment";
@@ -90,6 +91,9 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
   const zone=$<HTMLElement>(".planet-zone"),info=$<HTMLElement>(".planet-info"),contentStatus=$<HTMLElement>(".planet-content");
   const sourceImport=$<HTMLButtonElement>(".planet-source-import"),sourceStatus=$<HTMLElement>(".planet-source-status");
   const locate=$<HTMLButtonElement>(".planet-locate"),draftButton=$<HTMLButtonElement>(".planet-register-draft"),draftLabel=$<HTMLElement>(".planet-draft-status");
+  const tileStatus=$<HTMLElement>(".planet-tile-status"),registerTile=$<HTMLButtonElement>(".planet-register-tile"),
+    savedTiles=$<HTMLSelectElement>(".planet-terrain-drafts"),tileListStatus=$<HTMLElement>(".planet-terrain-list-status");
+  const neighbourButtons=[...root.querySelectorAll<HTMLButtonElement>("[data-tile-edge]")];
   const perspective=$<HTMLSelectElement>(".planet-perspective"),perspectiveLabel=$<HTMLElement>(".planet-perspective-label"),layers=$<HTMLElement>(".planet-layer-controls"),regionWarnings=$<HTMLElement>(".planet-region-warnings");
   const terrainToggle=$<HTMLInputElement>(".planet-layer-terrain"),buildingToggle=$<HTMLInputElement>(".planet-layer-buildings"),treeToggle=$<HTMLInputElement>(".planet-layer-trees"),focusSettlement=$<HTMLButtonElement>(".planet-focus-settlement");
   const exportFormat=$<HTMLSelectElement>(".planet-export-format"),exportScope=$<HTMLSelectElement>(".planet-export-scope"),exportHelp=$<HTMLElement>(".planet-export-help"),exportSave=$<HTMLButtonElement>(".planet-export-save");
@@ -119,6 +123,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
       let sites:ContentSite[]=[],contentZones:ContentZone[]=[],siteLoading=false;
       let sourceState:"unknown"|"legacy"|"managed"|"error"="unknown",sourceBusy=false;
       let draftState:DraftStatus|null=null,draftBusy=false,draftError="",draftRequest=0,draftSource="";
+      let terrainDrafts:TerrainDraft[]=[],terrainDraftsLoaded=false,tileBusy=false,tileError="";
       const allTerrain=()=>view.value==="all";
       const siteMat=new THREE.LineBasicMaterial({color:0x56d7a0});
       const contentOverlay=new THREE.Group();scene.add(contentOverlay);
@@ -224,7 +229,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         if(z?.sites.some(s=>s.id===previous))settlementMenu.value=previous;
         zoneMenu.disabled=mode!=="globe"||contentZones.length===0;
         settlementMenu.disabled=mode!=="globe"||!z;
-        renderDraft();
+        renderDraft();renderTerrainDrafts();
       }
       function rebuildMenu(){
         zoneMenu.replaceChildren(new Option(contentZones.length?"Choose a content zone…":"No content zones detected",""),
@@ -266,6 +271,55 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         if(z)focusSite(z.sites[0]);else syncMenus(selection());
       };
       function chosenSite(){return sites.find(s=>s.id===settlementMenu.value);}
+      function renderTerrainDrafts(){
+        const a=selection(),key=a?zoneKey(a,index.zone_level):"";
+        const existing=terrainDrafts.find(d=>d.parent_tile===key);
+        savedTiles.replaceChildren(new Option(terrainDrafts.length?"Select registered tile…":"No terrain tiles registered",""),
+          ...terrainDrafts.map(d=>new Option(d.parent_tile+(d.stale?" · stale":" · draft"),d.parent_tile)));
+        savedTiles.value=existing?key:"";
+        savedTiles.disabled=tileBusy||zoneLoading||exportBusy||!terrainDrafts.length;
+        for(const button of neighbourButtons)button.disabled=!a||zoneLoading||exportBusy||tileBusy;
+        registerTile.disabled=!a||tileBusy||zoneLoading||exportBusy||!terrainDraftsLoaded||!!existing;
+        registerTile.textContent=existing?"Terrain tile registered":"Register terrain tile";
+        tileStatus.textContent=tileError||(!a?"Select a tile.":existing?
+          (existing.stale?"Stale terrain draft · retained for review":"Registered development tile · not published"):
+          terrainDraftsLoaded?"Unregistered terrain tile · "+key:"Checking terrain registry…");
+        tileListStatus.textContent=terrainDraftsLoaded?
+          terrainDrafts.length+" terrain tile drafts · no player access granted":"Checking saved tiles…";
+      }
+      async function refreshTerrainDrafts(register=false){
+        const a=selection();
+        if(tileBusy||(register&&(!a||!terrainDraftsLoaded||zoneLoading||exportBusy)))return;
+        tileBusy=true;tileError="";renderTerrainDrafts();
+        try{
+          if(register&&a){
+            await invoke<TerrainDraft>("planetary_register_terrain_tile",{project:project.path,revision:index.revision,
+              face:a.face,x:a.x,y:a.y});
+          }
+          const next=await invoke<TerrainDraft[]>("planetary_terrain_tiles",{project:project.path,revision:index.revision});
+          if(disposed)return;
+          terrainDrafts=next;terrainDraftsLoaded=true;
+          if(register&&a)say("Terrain tile registered: "+zoneKey(a,index.zone_level)+" · draft only; inspect/export before game integration.");
+        }catch(e){if(!disposed){tileError="Terrain registry: "+String(e);say(tileError,true);}}
+        finally{tileBusy=false;if(!disposed)renderTerrainDrafts();}
+      }
+      registerTile.onclick=()=>void refreshTerrainDrafts(true);
+      function navigateTerrain(a:{face:Face;x:number;y:number}){
+        if(zoneLoading||exportBusy||tileBusy)return;
+        if(!isGlobe())back.click();
+        view.value="all";grid.visible=true;setSelection(a);
+        camera.position.copy(vector(zoneDirection(a.face,n,a.x,a.y,.5,.5))).multiplyScalar(2.15);
+        controls.target.set(0,0,0);controls.update();
+        say("Selected "+zoneKey(a,index.zone_level)+" · Open selected zone to inspect terrain.");
+      }
+      for(const button of neighbourButtons)button.onclick=()=>{
+        const a=selection();if(a)navigateTerrain(adjacentTile(a,n,button.dataset.tileEdge as TileEdge));
+      };
+      savedTiles.onchange=()=>{
+        const d=terrainDrafts.find(d=>d.parent_tile===savedTiles.value);
+        if(d&&d.level===index.zone_level)navigateTerrain(d);
+        else if(d)say("Saved tile uses a different segmentation level; reopen its original world revision.",true);
+      };
       function renderDraft(){
         const site=chosenSite();
         const applicable=site?.id==="continental_gateway";
@@ -451,6 +505,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
           (exportFormat.value==="eqg"?" Native EQG: diffuse PNGs, static Z-up metre geometry, no gameplay collision validation.":(exportFormat.value==="obj"||exportFormat.value==="stl")?" Geometry only; textures, materials and metadata are omitted.":" Embedded textures, materials and scene metadata; static geometry only.");
         back.disabled=exportBusy;
         if(mode==="zone")perspective.disabled=exportBusy||regionalLoading;
+        renderTerrainDrafts();
       }
       exportFormat.onchange=exportScope.onchange=syncExport;
       exportSave.onclick=async()=>{
@@ -496,7 +551,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
       fit.onclick=()=>{if(perspectiveMode==="zone")fitZone();else fitRegional();};
       open.onclick=async()=>{
         const a=selection();if(!a||!allowed(a)||zoneLoading||!isGlobe())return;
-        const request=++zoneRequest;zoneLoading=true;open.disabled=true;
+        const request=++zoneRequest;zoneLoading=true;open.disabled=true;renderTerrainDrafts();
         say("Reading validated zone elevation samples…");
         try{
           const next=await invoke<ZoneDetail>("planetary_zone",{project:project.path,revision:index.revision,face:a.face,x:a.x,y:a.y});
@@ -518,7 +573,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
           say("Local zone mesh · EGM2008 elevations treated as radial offsets · static terrain preview; Export → EQG available.");
           if(isContent(a))void changePerspective("settlement");
         }catch(e){if(!disposed&&request===zoneRequest){if(!isGlobe()){if(local){scene.remove(local);local.geometry.dispose();local=null;}controls.enablePan=false;controls.target.set(0,0,0);camera.position.copy(savedCamera);camera.near=.001;camera.far=100;controls.minDistance=1.08;controls.maxDistance=10;camera.updateProjectionMatrix();controls.update();setMode("globe");update();}say(String(e),true);}}
-        finally{if(!disposed&&request===zoneRequest){zoneLoading=false;open.disabled=!isGlobe()||!allowed(selection());}}
+        finally{if(!disposed&&request===zoneRequest){zoneLoading=false;open.disabled=!isGlobe()||!allowed(selection());renderTerrainDrafts();}}
       };
       back.onclick=()=>{
         if(exportBusy)return;
@@ -540,7 +595,7 @@ export function mountPlanet(root:HTMLElement,project:{name:string;path:string}):
         const picked=address([hit.point.x,hit.point.y,hit.point.z],n);
         if(allowed(picked))setSelection(picked);
       });
-      panel.hidden=false;update();syncExport();globeStatus();void detectSite(false);void checkSources();
+      panel.hidden=false;update();syncExport();globeStatus();void detectSite(false);void checkSources();void refreshTerrainDrafts();
       renderer.setAnimationLoop(()=>{
         controls.update();
         if(mode==="globe"){

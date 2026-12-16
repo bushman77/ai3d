@@ -22,3 +22,8 @@ test("the viewport and status strip remain outside the menu popovers",()=>{
 });
 
 test("EQG is selectable without claiming publication",()=>{assert.ok(markup.includes('value="eqg">EQG'));assert.ok(!markup.includes('value="eqg" disabled'));});
+
+test("terrain drafting and adjacent navigation controls are available",()=>{
+  for(const edge of ["left","right","up","down"])assert.ok(markup.includes('data-tile-edge="'+edge+'"'));
+  for(const name of ["planet-terrain-drafts","planet-register-tile","planet-tile-status"])assert.ok(markup.includes(name));
+});

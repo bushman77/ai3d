@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {faces,radius,direction,angles,address,geographic,zoneDirection,localPoint,localFrame,dot,lodForDistance} from "../src/planetaryMath.ts";
+import {faces,radius,direction,angles,address,geographic,zoneDirection,localPoint,localFrame,dot,lodForDistance,adjacentTile} from "../src/planetaryMath.ts";
 
 function near(a,b,tol=1e-8){assert.ok(Math.abs(a-b)<=tol,a+" != "+b);}
 function nearVec(a,b,tol=1e-8){a.forEach((v,i)=>near(v,b[i],tol));}
@@ -50,4 +50,19 @@ test("zoom detail is bounded and has hysteresis",()=>{
   assert.equal(lodForDistance(1.1,1,0),1);
   assert.equal(lodForDistance(4.6,5,1),1);
   assert.equal(lodForDistance(4.6,5,0),0);
+});
+
+test("adjacent tile navigation is reciprocal, including all cube-face seams",()=>{
+  const edges=["left","right","up","down"];
+  for(const n of [1,32,1024])for(const face of faces)for(const x of [0,Math.floor(n/2),n-1])for(const y of [0,Math.floor(n/2),n-1]){
+    const a={face,x,y};
+    const neighbours=edges.map(edge=>adjacentTile(a,n,edge));
+    assert.equal(new Set(neighbours.map(b=>JSON.stringify(b))).size,4);
+    for(const b of neighbours){
+      assert.notDeepEqual(b,a);
+      assert.ok(edges.some(edge=>JSON.stringify(adjacentTile(b,n,edge))===JSON.stringify(a)));
+    }
+  }
+  assert.deepEqual(adjacentTile({face:"px",x:10,y:20},32,"right"),{face:"px",x:11,y:20});
+  assert.throws(()=>adjacentTile({face:"px",x:-1,y:0},32,"left"));
 });

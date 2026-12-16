@@ -15,7 +15,11 @@ export function planetaryEditorMarkup(){
       field("Show",'<select class="planet-view"><option value="content">Content zones only</option><option value="all">All terrain zones</option></select>')+
       field("Content zone",'<select class="planet-sites" disabled><option value="">Checking local content…</option></select>')+
       field("Settlement",'<select class="planet-settlement" disabled><option value="">No settlement selected</option></select>')+
-      '<p class="planet-menu-help">Choose a developed location, then use Open selected zone.</p>')+
+      '<p class="planet-menu-help">Choose a developed location or any terrain tile. Open the selection to inspect its elevation.</p>'+
+      '<h3>Adjacent tiles</h3><div class="planet-neighbour-grid"><button type="button" data-tile-edge="up" aria-label="Previous row">↑ Row</button><button type="button" data-tile-edge="left" aria-label="Previous column">← Column</button><button type="button" data-tile-edge="right" aria-label="Next column">Column →</button><button type="button" data-tile-edge="down" aria-label="Next row">Row ↓</button></div>'+
+      '<p class="planet-menu-help">Directions follow the current cube face; edges connect to neighbouring faces.</p>'+
+      field("Saved terrain tiles",'<select class="planet-terrain-drafts"><option value="">No terrain tiles registered</option></select>')+
+      '<p class="planet-terrain-list-status planet-menu-help" role="status"></p>')+
     menu("view","View",
       '<h3>Camera &amp; perspective</h3>'+
       '<label class="planet-menu-field planet-perspective-label" hidden><span>Perspective</span><select class="planet-perspective"><option value="zone">Geographic zone</option><option value="region">Regional terrain</option><option value="settlement">Settlement</option></select></label>'+
@@ -30,6 +34,7 @@ export function planetaryEditorMarkup(){
     menu("zone","Zone",
       '<h3>Development &amp; publication</h3><p class="planet-draft-status" role="status">Not published</p>'+
       '<button class="planet-register-draft" disabled>Register development zone</button>'+
+      '<div class="planet-menu-divider"></div><h3>Terrain tile</h3><p class="planet-tile-status" role="status">Select a tile.</p><button class="planet-register-tile" disabled>Register terrain tile</button>'+
       '<div class="planet-menu-divider"></div><p class="planet-menu-help">Compile → Validate → Publish</p>'+
       '<p class="planet-menu-help">Export → EQG creates a structurally checked static archive. Release validation and publishing are not available yet. Editor previews do not grant player access.</p>')+
     menu("export","Export",

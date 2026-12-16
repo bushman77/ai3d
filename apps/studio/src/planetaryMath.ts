@@ -51,3 +51,21 @@ export function lodForDistance(distance:number,maxLevel:number,current:number){
   while(level>0&&distance>thresholds[level-1]*1.1)level--;
   return level;
 }
+
+// Navigate across the four shared edges of a cube-sphere tile. A tiny
+// outward sample crosses the seam without rounding back to the old face.
+// These are face-relative row/column directions, not compass bearings.
+export type TileAddress={face:Face;x:number;y:number};
+export type TileEdge="left"|"right"|"up"|"down";
+export function adjacentTile(a:TileAddress,n:number,edge:TileEdge):TileAddress{
+  if(!faces.includes(a.face)||!Number.isInteger(n)||n<1||
+     !Number.isInteger(a.x)||!Number.isInteger(a.y)||a.x<0||a.y<0||a.x>=n||a.y>=n)
+    throw Error("Invalid tile address.");
+  const offsets:Record<TileEdge,[number,number]>={left:[-1,0],right:[1,0],up:[0,-1],down:[0,1]};
+  const offset=offsets[edge];if(!offset)throw Error("Invalid tile edge.");
+  const [dx,dy]=offset,x=a.x+dx,y=a.y+dy;
+  if(x>=0&&x<n&&y>=0&&y<n)return {face:a.face,x,y};
+  const epsilon=1e-5;
+  return address(zoneDirection(a.face,n,a.x,a.y,dx<0?-epsilon:dx>0?1+epsilon:.5,
+    dy<0?-epsilon:dy>0?1+epsilon:.5),n);
+}
