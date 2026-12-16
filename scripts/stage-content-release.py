@@ -132,6 +132,7 @@ def main():
     parser.add_argument("--tag", required=True, help="New release tag / staging folder")
     parser.add_argument("--world", required=True, type=Path, help="Commissioned EQG candidate")
     parser.add_argument("--equipment", action="append", type=Path, default=[], help="Explicit GLB (repeatable)")
+    parser.add_argument("--json", action="store_true", help="Return structured package result")
     parser.add_argument("--confirm-rights", action="store_true", help="Confirm selected assets may be packaged for distribution")
     args = parser.parse_args()
     if not args.confirm_rights:
@@ -141,9 +142,13 @@ def main():
     except (OSError, ValueError, TypeError) as exc:
         print(f"Staging failed: {exc}", file=sys.stderr)
         return 1
-    print(f"Staged release: {dest}")
-    print("Manifest: " + str(dest / "manifest.json"))
-    print("No remote upload performed.")
+    if args.json:
+        manifest = json.loads((dest / "manifest.json").read_text(encoding="utf-8"))
+        print(json.dumps({"directory": str(dest), "manifest": manifest}))
+    else:
+        print(f"Staged release: {dest}")
+        print("Manifest: " + str(dest / "manifest.json"))
+        print("No remote upload performed.")
     return 0
 
 

@@ -16,3 +16,9 @@ python3 scripts/stage-content-release.py --project projects/spacenova/project.js
 ```
 
 Omit --equipment for world-only staging if the game server requires no equipment assets. Only use --confirm-rights after reviewing all selected assets' redistribution rights. Verify the manifest against the server's required digests before uploading; this increment does not implement a Studio button, public upload, release activation or launcher integration.
+
+## PM-004: Studio release preparation
+
+Open Projects → your project → Prepare release in its Publishing destination panel. The form uses the SpaceNova v1 profile, a version tag, one explicitly selected commissioned EQG and zero or more explicitly selected exported GLBs (add/remove individually). Confirm redistribution rights for the selected files and select Prepare and verify release. Studio calls the same PM-003 Python helper through the existing configured interpreter discovery; Python 3.11+ is required. It uses the saved destination, validates the active project and displays the resulting manifest and checksums. The embedded helper runs without a shell; no network, upload, credentials or production activation. Existing release directories are never overwritten. A failed or interrupted process may leave an incomplete tag directory; inspect it before choosing a new tag. The UI result is session-local; the staged package persists. The helper checks hashes and GLB headers, not full asset validity or server commissioning. Windows may require shorter paths when staging many files due to its command line limit.
+
+Run `npm --prefix apps/studio run typecheck`, `cargo test --manifest-path apps/studio/src-tauri/Cargo.toml project_manager::tests` and `python3 -m unittest discover -s tests -p test_stage_content_release.py`. Manual acceptance: choose authorized files, prepare a new tag, review manifest and folder; try the same tag again and verify refusal. No public content is released in this milestone.

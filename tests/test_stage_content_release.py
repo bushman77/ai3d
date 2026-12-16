@@ -3,6 +3,8 @@ import importlib.util
 import json
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -61,6 +63,17 @@ class ContentReleaseTests(unittest.TestCase):
         self.project.write_text('{"schema":"ai3d.project.v1"}')
         with self.assertRaises(ValueError):
             module.stage_release(self.project, "no-settings", self.world)
+
+    def test_cli_json_result_and_rights_gate(self):
+        args = [sys.executable, str(SCRIPT), "--project", str(self.project), "--tag", "gui-v1",
+                "--world", str(self.world), "--json"]
+        blocked = subprocess.run(args, capture_output=True, text=True)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertFalse((self.staging / "gui-v1").exists())
+        result = subprocess.run(args + ["--confirm-rights"], capture_output=True, text=True, check=True)
+        payload = json.loads(result.stdout)
+        self.assertEqual(Path(payload["directory"]), self.staging / "gui-v1")
+        self.assertEqual(payload["manifest"], json.loads((self.staging / "gui-v1" / "manifest.json").read_text()))
 
     def test_local_provider_can_stage_world_only(self):
         doc = json.loads(self.project.read_text())

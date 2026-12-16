@@ -21,13 +21,16 @@ let scope="", data:Snapshot|null=null, error="", feedback="", pending=false, epo
 let archiveView=false, checked=new Set<string>();
 export function outputArchived(repository:string,path:string){return scope===repository&&(data?.archived??[]).includes(path);}
 let view:"list"|"project"|"unassigned"="list";
-let form:"create"|"rename"|"publishing"|null=null;
+let form:"create"|"rename"|"publishing"|"release"|null=null;
+type PreparedRelease = {directory:string;manifest:{schema:string;assets:{kind:string;sha256:string;bytes:number}[]}};
+let releaseDraft={id:"",tag:"content-v0.1.0",world:"",equipment:[] as string[],confirmed:false};
+let prepared:{id:string;result:PreparedRelease}|null=null;
 let publishingDraft:{id:string;provider:PublishingProvider|"none";staging_directory:string;repository:string}={id:"",provider:"none",staging_directory:"",repository:""};
 let draft={id:"",name:"",parent:""};
 
 function reset(repository:string){
   if(scope===repository)return;
-  scope=repository;feedback="";archiveView=false;checked.clear();data=null;error="";pending=false;epoch++;view="list";form=null;draft={id:"",name:"",parent:""};
+  scope=repository;prepared=null;feedback="";archiveView=false;checked.clear();data=null;error="";pending=false;epoch++;view="list";form=null;draft={id:"",name:"",parent:""};
 }
 export function activeProject(repository:string):GameProject|undefined{
   return scope===repository?data?.projects.find(p=>p.id===data?.active):undefined;
@@ -47,6 +50,11 @@ export async function refreshProjectManager(repository:string){
 function readDraft(root:ParentNode){
   const f=root.querySelector<HTMLFormElement>("#game-project-form");if(!f)return;
   const fields=new FormData(f);
+  if(form==="release"){
+    releaseDraft.tag=String(fields.get("release_tag")??releaseDraft.tag);
+    releaseDraft.confirmed=fields.get("release_rights")==="on";
+    return;
+  }
   if(form==="publishing"){
     const provider=String(fields.get("provider")??"none");
     publishingDraft.provider=provider==="local_directory"||provider==="github_releases"?provider:"none";
@@ -109,6 +117,32 @@ export async function projectManagerClick(target:HTMLElement,repository:string,r
   }
   if(action==="cancel"){form=null;render();return;}
   if(action==="save"){await projectManagerSubmit(repository,root,render);return;}
+  if(action==="prepare-release"&&active?.publishing){
+    releaseDraft={id:active.id,tag:"content-v0.1.0",world:"",equipment:[],confirmed:false};
+    prepared=null;form="release";render();return;
+  }
+  if(form==="release"&&active?.id===releaseDraft.id&&(action==="pick-world"||action==="pick-equipment")){
+    readDraft(root);
+    const ticket=++epoch;pending=true;render();
+    try{
+      const path=await invoke<string|null>("project_release_pick",{kind:action==="pick-world"?"world":"equipment"});
+      if(path&&ticket===epoch&&scope===repository){
+        if(action==="pick-world")releaseDraft.world=path;
+        else if(!releaseDraft.equipment.includes(path)){
+          if(releaseDraft.equipment.length>=127)throw Error("Select at most 127 equipment exports.");
+          releaseDraft.equipment.push(path);
+        }
+        releaseDraft.confirmed=false;
+      }
+    }catch(e){if(ticket===epoch)error=String(e);}
+    finally{if(ticket===epoch){pending=false;render();}}
+    return;
+  }
+  if(form==="release"&&action==="remove-equipment"){
+    readDraft(root);
+    releaseDraft.equipment=releaseDraft.equipment.filter((_,i)=>String(i)!==target.dataset.pmIndex);
+    releaseDraft.confirmed=false;render();return;
+  }
   if(action==="publishing"&&active){
     const p=active.publishing;
     publishingDraft={id:active.id,provider:p?.provider??"none",staging_directory:p?.staging_directory??"",repository:p?.repository??""};
@@ -142,6 +176,22 @@ export async function projectManagerClick(target:HTMLElement,repository:string,r
 export async function projectManagerSubmit(repository:string,root:ParentNode,render:()=>void){
   if(pending||scope!==repository||!form)return;
   readDraft(root);
+  if(form==="release"){
+    const p=releaseDraft;
+    if(activeProject(repository)?.id!==p.id)return;
+    if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(p.tag)||p.tag.endsWith(".")){error="Enter a valid release tag.";render();return;}
+    if(!p.world){error="Select the commissioned EQG world.";render();return;}
+    if(!p.confirmed){error="Confirm redistribution rights for the selected files.";render();return;}
+    const ticket=++epoch;pending=true;error="";feedback="";prepared=null;render();
+    try{
+      const result=await invoke<PreparedRelease>("project_prepare_release",{repository,projectId:p.id,tag:p.tag,world:p.world,equipment:p.equipment,confirmed:p.confirmed});
+      if(ticket!==epoch||scope!==repository)return;
+      prepared={id:p.id,result};form=null;
+      feedback="Release staged and checksums verified. Nothing uploaded.";
+    }catch(e){if(ticket===epoch)error=String(e);}
+    finally{if(ticket===epoch){pending=false;render();}}
+    return;
+  }
   if(form==="publishing"){
     if(activeProject(repository)?.id!==publishingDraft.id)return;
     const p=publishingDraft;
@@ -169,6 +219,17 @@ function button(action:string,label:string,attrs="",primary=false){
 }
 function editor(){
   if(!form)return "";
+  if(form==="release"){
+    const p=releaseDraft;
+    return '<section class="panel pm-editor"><h2>Prepare content release</h2><p class="muted">SpaceNova content v1 profile · local staging only. Select commissioned, authorized exports. No upload.</p><form id="game-project-form" novalidate>'+
+      '<label>Release tag<input name="release_tag" maxlength="80" value="'+esc(p.tag)+'" '+(pending?"disabled":"")+'></label>'+
+      '<h3>Required world (EQG)</h3><p class="path">'+esc(p.world||"No world selected")+'</p>'+button("pick-world","Choose EQG")+
+      '<h3>Equipment models (GLB)</h3>'+
+      (p.equipment.length?p.equipment.map((path,i)=>'<div class="actions"><span class="path">'+esc(path)+'</span>'+button("remove-equipment","Remove",'data-pm-index="'+i+'"')+'</div>').join(""):'<p class="muted">No equipment selected. Include all models required by the game server.</p>')+
+      button("pick-equipment","Add GLB")+
+      '<label><input type="checkbox" name="release_rights" '+(p.confirmed?"checked ":"")+(pending?"disabled":"")+'> I have reviewed redistribution rights for all selected files.</label>'+
+      '<div class="actions">'+button("save","Prepare and verify release","",true)+button("cancel","Cancel")+'</div></form></section>';
+  }
   if(form==="publishing"){
     const p=publishingDraft;
     const option=(value:string,label:string)=>'<option value="'+value+'" '+(p.provider===value?"selected":"")+'>'+label+'</option>';
@@ -199,7 +260,7 @@ export function renderProjectManager(repository:string,outputs:Output[]|null,ass
   for(const p of checked)if(!visiblePaths.has(p))checked.delete(p);
   const bulk=(action:string,label:string)=>button(action,label+" ("+checked.size+")",'data-pm-bulk="'+esc(label)+'" '+(!checked.size?"disabled":""));
   const byPath=new Map(outputs?.map(o=>[o.path,o])??[]);
-  const status=(feedback?'<p role="status" class="notice">'+esc(feedback)+'</p>':"")+(error?'<p role="alert" class="notice error">'+esc(error)+'</p>':"")+(pending?'<p role="status" class="muted">Saving or reading project metadata…</p>':"");
+  const status=(feedback?'<p role="status" class="notice">'+esc(feedback)+'</p>':"")+(error?'<p role="alert" class="notice error">'+esc(error)+'</p>':"")+(pending?'<p role="status" class="muted">'+(form==="release"?"Preparing or selecting release assets…":"Saving or reading project metadata…")+'</p>':"");
   if(view==="unassigned"){
     return '<div class="section-head"><h1>'+(archiveView?"Archived outputs":"Unassigned assets")+'</h1>'+button("list","← All projects")+'</div><p class="lead">Click asset cards to select or deselect. Use the toolbar to act on selected assets.</p>'+
       '<div class="actions">'+button("unassigned","Active ("+unassigned.length+")")+button("archived","Archived ("+archived.size+")")+(!archiveView&&active?bulk("assign-selected","Assign to "+active.name):"")+bulk(archiveView?"restore-selected":"archive-selected",(archiveView?"Restore":"Archive")+" selected")+button("clear-selection","Clear selection")+'</div>'+
@@ -216,7 +277,9 @@ export function renderProjectManager(repository:string,outputs:Output[]|null,ass
     return '<div class="section-head"><h1>'+esc(active.name)+'</h1><div class="actions">'+button("list","← All projects")+button("rename","Rename")+button("publishing","Publishing")+button("close","Close project")+'</div></div><p class="lead">Active game project · '+esc(active.id)+'</p><p class="path">'+esc(active.directory)+'</p><div class="actions">'+button("unassigned","Assign existing assets","",true)+'<button data-action="scan">Refresh outputs</button></div>'+status+editor()+
       '<section class="panel"><h2>Publishing destination</h2>'+(active.publishing?
         '<p>'+esc(active.publishing.provider==="github_releases"?"GitHub Releases":"Local directory")+'</p><p class="path">'+esc(active.publishing.staging_directory)+'</p>'+
-        (active.publishing.repository?'<p class="path">'+esc(active.publishing.repository)+'</p>':""):'<p class="muted">Not configured.</p>')+'</section>'+
+        (active.publishing.repository?'<p class="path">'+esc(active.publishing.repository)+'</p>':"")+
+        '<div class="actions">'+button("prepare-release","Prepare release","",true)+'</div>':'<p class="muted">Not configured.</p>')+'</section>'+
+      (prepared?.id===active.id?'<section class="panel"><h2>Prepared release</h2><p class="path">'+esc(prepared.result.directory)+'</p><p>'+prepared.result.manifest.assets.length+' verified asset(s) · '+prepared.result.manifest.assets.reduce((n,a)=>n+a.bytes,0).toLocaleString()+' bytes</p><details><summary>Review manifest and SHA-256 checksums</summary><pre>'+esc(JSON.stringify(prepared.result.manifest,null,2))+'</pre></details><p class="muted">Local package only. Remote publishing and launcher integration are not enabled.</p></section>':"")+
       '<p class="muted">Project references only. Creation tools and imported kits remain workspace-wide in PM-001.</p>'+
       groups.map(kind=>{const rows=active.assets.filter(a=>a.kind===kind);return '<h2>'+kind+' ('+rows.length+')</h2>'+(rows.length?'<div class="project-grid">'+rows.map(a=>'<div class="pm-asset-card">'+(byPath.has(a.path)?assetCard(a.path):'<div class="panel"><strong>'+esc(a.name)+'</strong><p class="muted">'+(outputs===null?"Inventory unavailable":"Output unavailable")+'</p><p class="path">'+esc(a.relative)+'</p></div>')+button("unassign","Unassign",'data-pm-relative="'+esc(a.relative)+'"')+'</div>').join("")+'</div>':'<div class="empty">No assigned '+kind.toLowerCase()+'.</div>');}).join("");
   }
