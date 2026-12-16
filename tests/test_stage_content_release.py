@@ -1,0 +1,76 @@
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts/stage-content-release.py"
+spec = importlib.util.spec_from_file_location("stage_content_release", SCRIPT)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class ContentReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.project = self.root / "project.json"
+        self.staging = self.root / "staging"
+        self.project.write_text(json.dumps({
+            "schema": "ai3d.project.v1", "id": "test-game",
+            "publishing": {"provider": "github_releases",
+                           "repository": "https://github.com/example/assets",
+                           "staging_directory": str(self.staging)}
+        }))
+        self.world = self.root / "zone.eqg"
+        self.world.write_bytes(b"synthetic world fixture")
+        self.equipment = self.root / "model.glb"
+        self.equipment.write_bytes(b"glTF" + struct.pack("<II", 2, 16) + b"test")
+
+    def test_manifest_matches_staged_bytes_and_input_unchanged(self):
+        folder = module.stage_release(self.project, "content-v1", self.world, [self.equipment])
+        manifest = json.loads((folder / "manifest.json").read_text())
+        self.assertEqual(manifest["schema"], "spacenova.content.v1")
+        self.assertEqual(len(manifest["assets"]), 2)
+        for entry, original in zip(manifest["assets"], [self.world, self.equipment]):
+            raw = original.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()
+            self.assertEqual(entry, {"kind": entry["kind"], "sha256": digest, "bytes": len(raw)})
+            self.assertEqual((folder / f'{entry["kind"]}-{digest}{original.suffix}').read_bytes(), raw)
+        with self.assertRaises(FileExistsError):
+            module.stage_release(self.project, "content-v1", self.world)
+        self.assertEqual(json.loads((folder / "manifest.json").read_text()), manifest)
+
+    def test_duplicate_and_bad_glb_leave_no_package(self):
+        with self.assertRaises(ValueError):
+            module.stage_release(self.project, "duplicate", self.world, [self.equipment, self.equipment])
+        self.assertFalse((self.staging / "duplicate").exists())
+        self.equipment.write_bytes(b"invalid")
+        with self.assertRaises(ValueError):
+            module.stage_release(self.project, "invalid", self.world, [self.equipment])
+        self.assertFalse((self.staging / "invalid").exists())
+
+    def test_rejects_bad_tag_missing_configuration_and_wrong_extension(self):
+        with self.assertRaises(ValueError):
+            module.stage_release(self.project, "../escape", self.world)
+        with self.assertRaises(ValueError):
+            module.stage_release(self.project, "wrong-extension", self.equipment)
+        self.project.write_text('{"schema":"ai3d.project.v1"}')
+        with self.assertRaises(ValueError):
+            module.stage_release(self.project, "no-settings", self.world)
+
+    def test_local_provider_can_stage_world_only(self):
+        doc = json.loads(self.project.read_text())
+        doc["publishing"]["provider"] = "local_directory"
+        doc["publishing"]["repository"] = None
+        self.project.write_text(json.dumps(doc))
+        folder = module.stage_release(self.project, "local-v1", self.world)
+        manifest = json.loads((folder / "manifest.json").read_text())
+        self.assertEqual(len(manifest["assets"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
