@@ -22,15 +22,17 @@ let archiveView=false, checked=new Set<string>();
 export function outputArchived(repository:string,path:string){return scope===repository&&(data?.archived??[]).includes(path);}
 let view:"list"|"project"|"unassigned"="list";
 let form:"create"|"rename"|"publishing"|"release"|null=null;
-type PreparedRelease = {directory:string;manifest:{schema:string;assets:{kind:string;sha256:string;bytes:number}[]}};
+type PreparedRelease = {directory:string;manifest_sha256:string;manifest:{schema:string;assets:{kind:string;sha256:string;bytes:number}[]}};
 let releaseDraft={id:"",tag:"content-v0.1.0",world:"",equipment:[] as string[],confirmed:false};
-let prepared:{id:string;result:PreparedRelease}|null=null;
+let prepared:{id:string;tag:string;destination:string|null;result:PreparedRelease}|null=null;
+let published:{id:string;tag:string;url:string}|null=null;
+let reopenTag="content-v0.1.0";
 let publishingDraft:{id:string;provider:PublishingProvider|"none";staging_directory:string;repository:string}={id:"",provider:"none",staging_directory:"",repository:""};
 let draft={id:"",name:"",parent:""};
 
 function reset(repository:string){
   if(scope===repository)return;
-  scope=repository;prepared=null;feedback="";archiveView=false;checked.clear();data=null;error="";pending=false;epoch++;view="list";form=null;draft={id:"",name:"",parent:""};
+  scope=repository;prepared=null;published=null;reopenTag="content-v0.1.0";feedback="";archiveView=false;checked.clear();data=null;error="";pending=false;epoch++;view="list";form=null;draft={id:"",name:"",parent:""};
 }
 export function activeProject(repository:string):GameProject|undefined{
   return scope===repository?data?.projects.find(p=>p.id===data?.active):undefined;
@@ -87,7 +89,7 @@ async function update(repository:string,request:Request,render:()=>void){
       view="project";
     }
     if(request.action==="set_publishing"){
-      form=null;view="project";feedback=request.settings?"Publishing settings saved. No assets uploaded.":"Publishing destination cleared.";
+      prepared=null;published=null;form=null;view="project";feedback=request.settings?"Publishing settings saved. No assets uploaded.":"Publishing destination cleared.";
     }
     if(request.action==="create"||request.action==="rename"||request.action==="select"){
       view=next.active?"project":"list";form=null;
@@ -117,9 +119,34 @@ export async function projectManagerClick(target:HTMLElement,repository:string,r
   }
   if(action==="cancel"){form=null;render();return;}
   if(action==="save"){await projectManagerSubmit(repository,root,render);return;}
+  if(action==="reopen-release"&&active?.publishing){
+    reopenTag=root.querySelector<HTMLInputElement>("#pm-release-tag")?.value.trim()??reopenTag;
+    if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(reopenTag)||reopenTag.endsWith(".")){error="Enter a valid staged release tag.";render();return;}
+    const ticket=++epoch;pending=true;prepared=null;published=null;form=null;render();
+    try{
+      const result=await invoke<PreparedRelease>("project_release_action",{repository,projectId:active.id,tag:reopenTag,action:"inspect",expectedDigest:null,confirmed:false});
+      if(ticket!==epoch||scope!==repository)return;
+      prepared={id:active.id,tag:reopenTag,destination:active.publishing.repository,result};feedback="Staged release reopened and checksums verified.";
+    }catch(e){if(ticket===epoch)error=String(e);}
+    finally{if(ticket===epoch){pending=false;render();}}
+    return;
+  }
+  if(action==="publish-release"&&active?.publishing?.provider==="github_releases"&&prepared?.id===active.id){
+    const p=prepared,destination=active.publishing.repository;
+    if(!destination||p.destination!==destination){error="Publishing destination changed. Reopen and review the release.";render();return;}
+    if(!window.confirm("Publish "+p.tag+" publicly to "+destination+"? Confirm that all selected assets may be redistributed. A draft will be uploaded and verified before publication."))return;
+    const ticket=++epoch;pending=true;published=null;render();
+    try{
+      const result=await invoke<{tag:string;url:string}>("project_release_action",{repository,projectId:active.id,tag:p.tag,action:"publish",expectedDigest:p.result.manifest_sha256,confirmed:true});
+      if(ticket!==epoch||scope!==repository)return;
+      published={id:active.id,...result};feedback="Release published after remote download verification.";
+    }catch(e){if(ticket===epoch)error=String(e);}
+    finally{if(ticket===epoch){pending=false;render();}}
+    return;
+  }
   if(action==="prepare-release"&&active?.publishing){
     releaseDraft={id:active.id,tag:"content-v0.1.0",world:"",equipment:[],confirmed:false};
-    prepared=null;form="release";render();return;
+    prepared=null;published=null;form="release";render();return;
   }
   if(form==="release"&&active?.id===releaseDraft.id&&(action==="pick-world"||action==="pick-equipment")){
     readDraft(root);
@@ -186,7 +213,7 @@ export async function projectManagerSubmit(repository:string,root:ParentNode,ren
     try{
       const result=await invoke<PreparedRelease>("project_prepare_release",{repository,projectId:p.id,tag:p.tag,world:p.world,equipment:p.equipment,confirmed:p.confirmed});
       if(ticket!==epoch||scope!==repository)return;
-      prepared={id:p.id,result};form=null;
+      prepared={id:p.id,tag:p.tag,destination:activeProject(repository)?.publishing?.repository??null,result};reopenTag=p.tag;form=null;
       feedback="Release staged and checksums verified. Nothing uploaded.";
     }catch(e){if(ticket===epoch)error=String(e);}
     finally{if(ticket===epoch){pending=false;render();}}
@@ -260,7 +287,7 @@ export function renderProjectManager(repository:string,outputs:Output[]|null,ass
   for(const p of checked)if(!visiblePaths.has(p))checked.delete(p);
   const bulk=(action:string,label:string)=>button(action,label+" ("+checked.size+")",'data-pm-bulk="'+esc(label)+'" '+(!checked.size?"disabled":""));
   const byPath=new Map(outputs?.map(o=>[o.path,o])??[]);
-  const status=(feedback?'<p role="status" class="notice">'+esc(feedback)+'</p>':"")+(error?'<p role="alert" class="notice error">'+esc(error)+'</p>':"")+(pending?'<p role="status" class="muted">'+(form==="release"?"Preparing or selecting release assets…":"Saving or reading project metadata…")+'</p>':"");
+  const status=(feedback?'<p role="status" class="notice">'+esc(feedback)+'</p>':"")+(error?'<p role="alert" class="notice error">'+esc(error)+'</p>':"")+(pending?'<p role="status" class="muted">'+(form==="release"?"Preparing or selecting release assets…":"Working with project metadata or release assets…")+'</p>':"");
   if(view==="unassigned"){
     return '<div class="section-head"><h1>'+(archiveView?"Archived outputs":"Unassigned assets")+'</h1>'+button("list","← All projects")+'</div><p class="lead">Click asset cards to select or deselect. Use the toolbar to act on selected assets.</p>'+
       '<div class="actions">'+button("unassigned","Active ("+unassigned.length+")")+button("archived","Archived ("+archived.size+")")+(!archiveView&&active?bulk("assign-selected","Assign to "+active.name):"")+bulk(archiveView?"restore-selected":"archive-selected",(archiveView?"Restore":"Archive")+" selected")+button("clear-selection","Clear selection")+'</div>'+
@@ -278,8 +305,10 @@ export function renderProjectManager(repository:string,outputs:Output[]|null,ass
       '<section class="panel"><h2>Publishing destination</h2>'+(active.publishing?
         '<p>'+esc(active.publishing.provider==="github_releases"?"GitHub Releases":"Local directory")+'</p><p class="path">'+esc(active.publishing.staging_directory)+'</p>'+
         (active.publishing.repository?'<p class="path">'+esc(active.publishing.repository)+'</p>':"")+
-        '<div class="actions">'+button("prepare-release","Prepare release","",true)+'</div>':'<p class="muted">Not configured.</p>')+'</section>'+
-      (prepared?.id===active.id?'<section class="panel"><h2>Prepared release</h2><p class="path">'+esc(prepared.result.directory)+'</p><p>'+prepared.result.manifest.assets.length+' verified asset(s) · '+prepared.result.manifest.assets.reduce((n,a)=>n+a.bytes,0).toLocaleString()+' bytes</p><details><summary>Review manifest and SHA-256 checksums</summary><pre>'+esc(JSON.stringify(prepared.result.manifest,null,2))+'</pre></details><p class="muted">Local package only. Remote publishing and launcher integration are not enabled.</p></section>':"")+
+        '<div class="actions">'+button("prepare-release","Prepare release","",true)+'</div><label>Existing staged release tag<input id="pm-release-tag" maxlength="80" value="'+esc(reopenTag)+'" '+(pending?"disabled":"")+'></label><div class="actions">'+button("reopen-release","Reopen and verify release")+'</div>':'<p class="muted">Not configured.</p>')+'</section>'+
+      (prepared?.id===active.id?'<section class="panel"><h2>Prepared release</h2><p class="path">'+esc(prepared.result.directory)+'</p><p>'+prepared.result.manifest.assets.length+' verified asset(s) · '+prepared.result.manifest.assets.reduce((n,a)=>n+a.bytes,0).toLocaleString()+' bytes</p><details><summary>Review manifest and SHA-256 checksums</summary><pre>'+esc(JSON.stringify(prepared.result.manifest,null,2))+'</pre></details><p class="muted">SHA-256 of manifest: '+esc(prepared.result.manifest_sha256)+'</p><p class="muted">Local package verified. GitHub CLI authentication is required for public publishing. Launcher integration is separate.</p>'+
+      (active.publishing?.provider==="github_releases"&&published?.tag!==prepared.tag?'<div class="actions">'+button("publish-release","Publish release to GitHub","",true)+'</div>':"")+'</section>':"")+
+      (published?.id===active.id?'<section class="panel"><h2>Published release</h2><p class="path">'+esc(published.url)+'</p><p>Remote assets verified before publication.</p></section>':"")+
       '<p class="muted">Project references only. Creation tools and imported kits remain workspace-wide in PM-001.</p>'+
       groups.map(kind=>{const rows=active.assets.filter(a=>a.kind===kind);return '<h2>'+kind+' ('+rows.length+')</h2>'+(rows.length?'<div class="project-grid">'+rows.map(a=>'<div class="pm-asset-card">'+(byPath.has(a.path)?assetCard(a.path):'<div class="panel"><strong>'+esc(a.name)+'</strong><p class="muted">'+(outputs===null?"Inventory unavailable":"Output unavailable")+'</p><p class="path">'+esc(a.relative)+'</p></div>')+button("unassign","Unassign",'data-pm-relative="'+esc(a.relative)+'"')+'</div>').join("")+'</div>':'<div class="empty">No assigned '+kind.toLowerCase()+'.</div>');}).join("");
   }

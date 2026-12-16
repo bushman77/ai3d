@@ -547,6 +547,7 @@ pub async fn project_release_pick(app: tauri::AppHandle, kind: String) -> Result
 pub struct PreparedRelease {
     directory: String,
     manifest: serde_json::Value,
+    manifest_sha256: String,
 }
 
 #[tauri::command]
@@ -572,8 +573,10 @@ pub async fn project_prepare_release(app: tauri::AppHandle, repository: String, 
         if load_manifest(entry)?.publishing.is_none() { return Err("Configure Publishing for this project first.".into()); }
         let python = crate::dependencies::model_hub_python(&app, &root)?;
         let project = super::display_path(&entry.directory.join("project.json"));
-        let mut args = vec!["-I".to_owned(), "-X".into(), "utf8".into(), "-c".into(),
-            include_str!("../../../../scripts/stage-content-release.py").into(),
+        let script_dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let script_path = script_dir.path().join("stage-content-release.py");
+        fs::write(&script_path, include_str!("../../../../scripts/stage-content-release.py")).map_err(|e| e.to_string())?;
+        let mut args = vec!["-I".to_owned(), "-X".into(), "utf8".into(), super::display_path(&script_path),
             format!("--project={project}"), format!("--tag={tag}"), format!("--world={world}"),
             "--confirm-rights".into(), "--json".into()];
         args.extend(equipment.iter().map(|p| format!("--equipment={p}")));
@@ -584,5 +587,43 @@ pub async fn project_prepare_release(app: tauri::AppHandle, repository: String, 
         let argv: Vec<&str> = args.iter().map(String::as_str).collect();
         let (stdout, _) = crate::hardware::run_capture(&python, &argv, 300, &[], Some(&root))?;
         serde_json::from_str(&stdout).map_err(|e| format!("Invalid packaging result: {e}"))
+    }).await.map_err(|e| e.to_string())?
+}
+
+
+// PM-005: reopen a package by tag, or publish the exact reviewed manifest.
+#[tauri::command]
+pub async fn project_release_action(app: tauri::AppHandle, repository: String, project_id: String, tag: String,
+    action: String, expected_digest: Option<String>, confirmed: bool) -> Result<serde_json::Value, String> {
+    if !matches!(action.as_str(), "inspect" | "publish") { return Err("Unsupported release operation.".into()); }
+    if tag.is_empty() || tag.len() > 80 || !tag.as_bytes()[0].is_ascii_alphanumeric()
+        || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        || tag.ends_with('.') { return Err("Enter a valid release tag.".into()); }
+    if action == "publish" && (!confirmed || !expected_digest.as_deref().is_some_and(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))) {
+        return Err("Review the package and explicitly confirm public redistribution.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = super::checked_root(&repository)?;
+        let _guard = LOCK.lock().map_err(|_| "Project registry is busy.")?;
+        let registry = load_registry(&root)?;
+        if registry.active.as_deref() != Some(project_id.as_str()) { return Err("Open the intended game project first.".into()); }
+        let entry = registry.projects.iter().find(|e| e.id == project_id).ok_or("Project not found.")?;
+        let settings = load_manifest(entry)?.publishing.ok_or("Configure Publishing first.")?;
+        if action == "publish" && settings.provider != PublishingProvider::GithubReleases { return Err("Select GitHub Releases first.".into()); }
+        let python = crate::dependencies::model_hub_python(&app, &root)?;
+        let project = super::display_path(&entry.directory.join("project.json"));
+        // Materialize the embedded helper in a private temp folder, avoiding
+        // Windows command-line limits as the helper grows.
+        let script_dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let script_path = script_dir.path().join("stage-content-release.py");
+        fs::write(&script_path, include_str!("../../../../scripts/stage-content-release.py")).map_err(|e| e.to_string())?;
+        let mut args = vec!["-I".to_owned(), "-X".into(), "utf8".into(), super::display_path(&script_path),
+            format!("--project={project}"), format!("--tag={tag}")];
+        if action == "publish" {
+            args.extend(["--publish".into(), "--confirm-rights".into(), format!("--expected-digest={}", expected_digest.unwrap_or_default())]);
+        } else { args.push("--inspect".into()); }
+        let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (stdout, _) = crate::hardware::run_capture(&python, &argv, if action == "publish" { 1800 } else { 300 }, &[], Some(&root))?;
+        serde_json::from_str(&stdout).map_err(|e| format!("Invalid release result: {e}"))
     }).await.map_err(|e| e.to_string())?
 }

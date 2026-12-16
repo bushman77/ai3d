@@ -3,6 +3,7 @@ import importlib.util
 import json
 from pathlib import Path
 import struct
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -74,6 +75,75 @@ class ContentReleaseTests(unittest.TestCase):
         payload = json.loads(result.stdout)
         self.assertEqual(Path(payload["directory"]), self.staging / "gui-v1")
         self.assertEqual(payload["manifest"], json.loads((self.staging / "gui-v1" / "manifest.json").read_text()))
+
+    def test_inspect_rejects_corruption_and_unexpected_files(self):
+        folder = module.stage_release(self.project, "inspect-v1", self.world, [self.equipment])
+        result = module.inspect_release(self.project, "inspect-v1")
+        self.assertEqual(result["manifest_sha256"], hashlib.sha256((folder / "manifest.json").read_bytes()).hexdigest())
+        extra = folder / "secret.txt"
+        extra.write_text("never upload")
+        with self.assertRaises(ValueError):
+            module.inspect_release(self.project, "inspect-v1")
+        extra.unlink()
+        asset = next(folder.glob("world-*.eqg"))
+        asset.write_bytes(b"x" * asset.stat().st_size)
+        with self.assertRaises(ValueError):
+            module.inspect_release(self.project, "inspect-v1")
+
+    def fake_github(self, corrupt=False, existing=False):
+        state = {"draft": True, "assets": [], "upload": None, "calls": []}
+        def run(gh, args, cwd):
+            state["calls"].append(args[:2])
+            op = tuple(args[:2])
+            if op == ("repo", "view"):
+                return json.dumps({"nameWithOwner":"example/assets","visibility":"PUBLIC"})
+            if op == ("release", "list"):
+                return json.dumps([{"tagName":"content-v1"}] if existing else [])
+            if op == ("release", "create"):
+                self.assertIn("--draft", args)
+                state["upload"] = cwd
+                state["assets"] = [{"name": p.name, "size": p.stat().st_size} for p in cwd.iterdir()]
+                return ""
+            if op == ("release", "view"):
+                return json.dumps({"isDraft":state["draft"],"tagName":"content-v1","assets":state["assets"]})
+            if op == ("release", "download"):
+                dest = Path(args[args.index("--dir") + 1])
+                for p in state["upload"].iterdir():
+                    shutil.copyfile(p, dest / p.name)
+                if corrupt:
+                    target = next(dest.glob("world-*.eqg"))
+                    target.write_bytes(b"x" * target.stat().st_size)
+                return ""
+            if op == ("release", "edit"):
+                self.assertIn("--draft=false", args)
+                state["draft"] = False
+                return ""
+            raise AssertionError(args)
+        return run, state
+
+    def test_publish_verifies_download_before_activation(self):
+        module.stage_release(self.project, "content-v1", self.world, [self.equipment])
+        digest = module.inspect_release(self.project, "content-v1")["manifest_sha256"]
+        runner, state = self.fake_github()
+        result = module.publish_release(self.project, "content-v1", digest, runner, "gh")
+        self.assertFalse(state["draft"])
+        self.assertEqual(result["url"], "https://github.com/example/assets/releases/tag/content-v1")
+        self.assertLess(state["calls"].index(["release","download"]), state["calls"].index(["release","edit"]))
+
+    def test_publish_rejects_corruption_existing_release_and_stale_review(self):
+        module.stage_release(self.project, "content-v1", self.world)
+        digest = module.inspect_release(self.project, "content-v1")["manifest_sha256"]
+        for options in [{"corrupt":True}, {"existing":True}]:
+            runner, state = self.fake_github(**options)
+            with self.assertRaises(ValueError):
+                module.publish_release(self.project, "content-v1", digest, runner, "gh")
+            self.assertNotIn(["release","edit"], state["calls"])
+            if options.get("existing"):
+                self.assertNotIn(["release","create"], state["calls"])
+        runner, state = self.fake_github()
+        with self.assertRaises(ValueError):
+            module.publish_release(self.project, "content-v1", "0"*64, runner, "gh")
+        self.assertEqual(state["calls"], [])
 
     def test_local_provider_can_stage_world_only(self):
         doc = json.loads(self.project.read_text())
