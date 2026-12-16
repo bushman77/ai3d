@@ -25,12 +25,50 @@ struct AssetRef { relative: String, name: String, kind: String }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Manifest { schema: String, id: String, name: String, assets: Vec<AssetRef> }
+struct Manifest {
+    schema: String, id: String, name: String, assets: Vec<AssetRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    publishing: Option<PublishingSettings>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PublishingProvider { LocalDirectory, GithubReleases }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublishingSettings {
+    provider: PublishingProvider,
+    staging_directory: String,
+    repository: Option<String>,
+}
+
+fn validate_publishing(mut settings: PublishingSettings) -> Result<PublishingSettings, String> {
+    let directory = settings.staging_directory.trim();
+    if directory.is_empty() || directory.len() > 4096 || directory.chars().any(char::is_control)
+        || !Path::new(directory).is_absolute()
+        || Path::new(directory).components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err("Choose an absolute publishing directory without parent traversal.".into());
+    }
+    settings.staging_directory = directory.to_owned();
+    settings.repository = match settings.provider {
+        PublishingProvider::LocalDirectory => {
+            if settings.repository.is_some() { return Err("Local publishing does not use a remote repository.".into()); }
+            None
+        },
+        PublishingProvider::GithubReleases => {
+            let raw = settings.repository.as_deref().ok_or("Enter the GitHub release repository URL.")?;
+            let url = crate::publishing::canonical_repository(raw)?;
+            Some(url.strip_suffix(".git").unwrap_or(&url).to_owned())
+        },
+    };
+    Ok(settings)
+}
 
 #[derive(Serialize)]
 struct AssetView { relative: String, path: String, name: String, kind: String }
 #[derive(Serialize)]
-struct ProjectView { id: String, name: String, directory: String, assets: Vec<AssetView> }
+struct ProjectView { id: String, name: String, directory: String, assets: Vec<AssetView>, publishing: Option<PublishingSettings> }
 #[derive(Serialize)]
 pub struct Snapshot { active: Option<String>, projects: Vec<ProjectView>, archived: Vec<String> }
 
@@ -41,6 +79,7 @@ pub enum Request {
     Restore { paths: Vec<String> },
     Create { id: String, name: String, parent: Option<String> },
     Rename { id: String, name: String },
+    SetPublishing { id: String, settings: Option<PublishingSettings> },
     Select { id: Option<String> },
     Assign { id: String, path: String },
     AssignMany { id: String, paths: Vec<String> },
@@ -127,6 +166,9 @@ fn load_manifest(entry: &Entry) -> Result<Manifest, String> {
     if manifest.schema != PROJECT_SCHEMA || manifest.id != entry.id || clean_name(&manifest.name)? != manifest.name || manifest.assets.len() > MAX_ASSETS {
         return Err(format!("Invalid manifest for {}", entry.id));
     }
+    if let Some(settings) = &manifest.publishing {
+        if validate_publishing(settings.clone())? != *settings { return Err("Noncanonical publishing settings.".into()); }
+    }
     let mut refs = HashSet::new();
     for asset in &manifest.assets {
         if !valid_relative(&asset.relative) || !refs.insert(&asset.relative) ||
@@ -183,6 +225,7 @@ fn snapshot(root: &Path, registry: &Registry, manifests: Vec<Manifest>) -> Resul
         active: registry.active.clone(),
         projects: registry.projects.iter().zip(manifests).map(|(entry, m)| ProjectView {
             id: m.id, name: m.name, directory: super::display_path(&entry.directory),
+            publishing: m.publishing,
             assets: m.assets.into_iter().map(|a| AssetView {
                 path: output_path(root, &a.relative).to_string_lossy().into_owned(),
                 relative: a.relative, name: a.name, kind: a.kind,
@@ -213,7 +256,7 @@ fn create_project(root: &Path, registry: &mut Registry, id: String, name: String
     // Never adopt or overwrite an existing directory.
     fs::create_dir(&directory).map_err(|e| format!("Create new project folder: {e}"))?;
     let manifest_path = directory.join("project.json");
-    let manifest = Manifest { schema: PROJECT_SCHEMA.into(), id: id.clone(), name, assets: vec![] };
+    let manifest = Manifest { schema: PROJECT_SCHEMA.into(), id: id.clone(), name, assets: vec![], publishing: None };
     let result = (|| {
         let canonical = directory.canonicalize().map_err(|e| e.to_string())?;
         write_json(&manifest_path, &manifest)?;
@@ -260,6 +303,12 @@ fn apply(root: &Path, request: Request) -> Result<Snapshot, String> {
         Request::Rename { id, name } => {
             let i = index(&id, &registry)?;
             docs[i].name = clean_name(&name)?;
+            write_json(&registry.projects[i].directory.join("project.json"), &docs[i])?;
+        },
+        Request::SetPublishing { id, settings } => {
+            let i = index(&id, &registry)?;
+            if registry.active.as_deref() != Some(id.as_str()) { return Err("Open the intended project first.".into()); }
+            docs[i].publishing = settings.map(validate_publishing).transpose()?;
             write_json(&registry.projects[i].directory.join("project.json"), &docs[i])?;
         },
         Request::AssignMany { id, paths } => {
@@ -326,6 +375,7 @@ pub async fn project_manager_update(repository: String, request: Request) -> Res
             Request::Restore { paths } => format!("restore count={}", paths.len()),
             Request::Create { .. } => "create".into(),
             Request::Rename { .. } => "rename".into(),
+            Request::SetPublishing { .. } => "set_publishing".into(),
             Request::Select { id } => format!("select {id:?}"),
             Request::Unassign { .. } => "unassign".into(),
         };
@@ -341,7 +391,7 @@ pub async fn project_manager_update(repository: String, request: Request) -> Res
 #[tauri::command]
 pub async fn project_manager_browse(app: tauri::AppHandle) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(folder) = app.dialog().file().set_title("Choose parent directory for project storage").blocking_pick_folder() else { return Ok(None); };
+        let Some(folder) = app.dialog().file().set_title("Choose directory").blocking_pick_folder() else { return Ok(None); };
         let path = folder.into_path().map_err(|e| e.to_string())?;
         if !path.is_absolute() || !path.is_dir() { return Err("Choose an existing directory.".into()); }
         Ok(Some(super::display_path(&path)))
@@ -369,6 +419,45 @@ mod tests {
         let r = load_registry(&root).unwrap();
         assert!(r.active.is_none());
         assert_eq!(manifests(&r).unwrap()[0].name, "Renamed Game");
+    }
+    #[test]
+    fn publishing_is_optional_persistent_and_project_scoped() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let first = new_project(&root, "game-one", None);
+        assert!(first.projects[0].publishing.is_none());
+        let path = root.join("not-created-by-settings").to_string_lossy().into_owned();
+        let config = PublishingSettings {
+            provider: PublishingProvider::GithubReleases, staging_directory: path.clone(),
+            repository: Some("https://github.com/example/game-assets.git".into()),
+        };
+        let saved = apply(&root, Request::SetPublishing { id: "game-one".into(), settings: Some(config.clone()) }).unwrap();
+        let expected = validate_publishing(config.clone()).unwrap();
+        assert_eq!(saved.projects[0].publishing.as_ref(), Some(&expected));
+        assert_eq!(expected.repository.as_deref(), Some("https://github.com/example/game-assets"));
+        assert!(!Path::new(&path).exists());
+        new_project(&root, "game-two", None);
+        assert!(apply(&root, Request::SetPublishing { id: "game-one".into(), settings: None }).is_err());
+        let local = PublishingSettings { provider: PublishingProvider::LocalDirectory, staging_directory: path, repository: None };
+        apply(&root, Request::SetPublishing { id: "game-two".into(), settings: Some(local.clone()) }).unwrap();
+        let registry = load_registry(&root).unwrap();
+        let reopened = manifests(&registry).unwrap();
+        assert_eq!(reopened[0].publishing.as_ref(), Some(&expected));
+        assert_eq!(reopened[1].publishing.as_ref(), Some(&local));
+        apply(&root, Request::Rename { id: "game-two".into(), name: "Renamed".into() }).unwrap();
+        assert_eq!(manifests(&load_registry(&root).unwrap()).unwrap()[1].publishing.as_ref(), Some(&local));
+        apply(&root, Request::SetPublishing { id: "game-two".into(), settings: None }).unwrap();
+        assert!(manifests(&load_registry(&root).unwrap()).unwrap()[1].publishing.is_none());
+    }
+    #[test]
+    fn publishing_rejects_relative_paths_and_unsafe_remote_urls() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap().to_string_lossy().into_owned();
+        for repo in ["https://token@github.com/a/b", "https://github.com/a/b?secret=x", "https://github.com/a/b/releases", "file:///tmp/repo"] {
+            assert!(validate_publishing(PublishingSettings { provider: PublishingProvider::GithubReleases, staging_directory: path.clone(), repository: Some(repo.into()) }).is_err());
+        }
+        assert!(validate_publishing(PublishingSettings { provider: PublishingProvider::LocalDirectory, staging_directory: "relative/path".into(), repository: None }).is_err());
+        assert!(validate_publishing(PublishingSettings { provider: PublishingProvider::GithubReleases, staging_directory: path, repository: None }).is_err());
     }
     #[test]
     fn assignment_is_explicit_exclusive_and_non_destructive() {

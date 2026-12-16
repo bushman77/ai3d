@@ -1,0 +1,7 @@
+# Project publishing settings (PM-002)
+
+Open Projects, select a game project, then select Publishing. Select Local directory or GitHub Releases (or Not configured to clear). Set an absolute local directory, using the folder chooser or a typed path. For GitHub Releases, enter a plain HTTPS GitHub repository URL, without credentials or release paths. The local directory is a future export destination or release staging directory. For SpaceNova, a possible release repository is https://github.com/bushman77/SpaceNova-assets; it is not created by this milestone.
+
+The optional publishing object lives in that project's project.json. Older manifests without it continue to load. Settings changes are scoped to the active project and use existing atomic metadata persistence. Saving never creates the staging directory, packages files, creates a repository, probes the network, uploads files or stores credentials. The separate PS-001 Git LFS source registry remains unchanged; it is not used for these project destinations. Production content manifests, release tags, authentication and launcher integration are later work. No changes to the game server are required for this configuration increment.
+
+Tests: project_manager::tests covers persistence, project isolation, clearing, legacy defaults and path/URL validation. Run cargo test --manifest-path apps/studio/src-tauri/Cargo.toml project_manager::tests and npm --prefix apps/studio run typecheck. In Studio, reopen a configured project and restart the application to verify the settings are retained.

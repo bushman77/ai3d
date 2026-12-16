@@ -2,12 +2,15 @@ import {invoke} from "@tauri-apps/api/core";
 
 type Output = {path:string;name:string;kind:string;detail:string};
 type AssetRef = {relative:string;path:string;name:string;kind:string};
-type GameProject = {id:string;name:string;directory:string;assets:AssetRef[]};
+type PublishingProvider = "local_directory" | "github_releases";
+type PublishingSettings = {provider:PublishingProvider;staging_directory:string;repository:string|null};
+type GameProject = {id:string;name:string;directory:string;assets:AssetRef[];publishing:PublishingSettings|null};
 type Snapshot = {active:string|null;projects:GameProject[];archived:string[]};
 type Request =
   | {action:"archive"|"restore";paths:string[]}
   | {action:"create";id:string;name:string;parent:string|null}
   | {action:"rename";id:string;name:string}
+  | {action:"set_publishing";id:string;settings:PublishingSettings|null}
   | {action:"select";id:string|null}
   | {action:"assign";id:string;path:string}
   | {action:"assign_many";id:string;paths:string[]}
@@ -18,7 +21,8 @@ let scope="", data:Snapshot|null=null, error="", feedback="", pending=false, epo
 let archiveView=false, checked=new Set<string>();
 export function outputArchived(repository:string,path:string){return scope===repository&&(data?.archived??[]).includes(path);}
 let view:"list"|"project"|"unassigned"="list";
-let form:"create"|"rename"|null=null;
+let form:"create"|"rename"|"publishing"|null=null;
+let publishingDraft:{id:string;provider:PublishingProvider|"none";staging_directory:string;repository:string}={id:"",provider:"none",staging_directory:"",repository:""};
 let draft={id:"",name:"",parent:""};
 
 function reset(repository:string){
@@ -43,6 +47,13 @@ export async function refreshProjectManager(repository:string){
 function readDraft(root:ParentNode){
   const f=root.querySelector<HTMLFormElement>("#game-project-form");if(!f)return;
   const fields=new FormData(f);
+  if(form==="publishing"){
+    const provider=String(fields.get("provider")??"none");
+    publishingDraft.provider=provider==="local_directory"||provider==="github_releases"?provider:"none";
+    publishingDraft.staging_directory=String(fields.get("staging_directory")??publishingDraft.staging_directory);
+    publishingDraft.repository=String(fields.get("repository")??publishingDraft.repository);
+    return;
+  }
   draft.name=String(fields.get("name")??draft.name);
   draft.id=String(fields.get("id")??draft.id);
 }
@@ -66,6 +77,9 @@ async function update(repository:string,request:Request,render:()=>void){
       checked.delete(request.path);
       feedback="Assigned "+assigned.name+" to "+(next.projects.find(p=>p.id===request.id)?.name??request.id)+".";
       view="project";
+    }
+    if(request.action==="set_publishing"){
+      form=null;view="project";feedback=request.settings?"Publishing settings saved. No assets uploaded.":"Publishing destination cleared.";
     }
     if(request.action==="create"||request.action==="rename"||request.action==="select"){
       view=next.active?"project":"list";form=null;
@@ -95,6 +109,11 @@ export async function projectManagerClick(target:HTMLElement,repository:string,r
   }
   if(action==="cancel"){form=null;render();return;}
   if(action==="save"){await projectManagerSubmit(repository,root,render);return;}
+  if(action==="publishing"&&active){
+    const p=active.publishing;
+    publishingDraft={id:active.id,provider:p?.provider??"none",staging_directory:p?.staging_directory??"",repository:p?.repository??""};
+    form="publishing";render();return;
+  }
   if(action==="rename"&&active){form="rename";draft={id:active.id,name:active.name,parent:""};render();return;}
   if(action==="default-location"){readDraft(root);draft.parent="";render();return;}
   if(action==="browse-location"){
@@ -102,7 +121,10 @@ export async function projectManagerClick(target:HTMLElement,repository:string,r
     const ticket=++epoch;pending=true;render();
     try{
       const location=await invoke<string|null>("project_manager_browse");
-      if(location&&ticket===epoch&&scope===repository)draft.parent=location;
+      if(location&&ticket===epoch&&scope===repository){
+        if(form==="publishing")publishingDraft.staging_directory=location;
+        else draft.parent=location;
+      }
     }catch(e){if(ticket===epoch)error=String(e);}
     finally{if(ticket===epoch){pending=false;render();}}
     return;
@@ -120,6 +142,16 @@ export async function projectManagerClick(target:HTMLElement,repository:string,r
 export async function projectManagerSubmit(repository:string,root:ParentNode,render:()=>void){
   if(pending||scope!==repository||!form)return;
   readDraft(root);
+  if(form==="publishing"){
+    if(activeProject(repository)?.id!==publishingDraft.id)return;
+    const p=publishingDraft;
+    if(p.provider!=="none"&&!p.staging_directory.trim()){error="Choose an absolute publishing directory.";render();return;}
+    if(p.provider==="github_releases"&&!p.repository.trim()){error="Enter a GitHub repository URL.";render();return;}
+    await update(repository,{action:"set_publishing",id:p.id,settings:p.provider==="none"?null:{
+      provider:p.provider,staging_directory:p.staging_directory.trim(),repository:p.provider==="github_releases"?p.repository.trim():null
+    }},render);
+    return;
+  }
   if(form==="create"){
     const name=draft.name.trim();
     const id=draft.id.trim()||name.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"");
@@ -137,6 +169,17 @@ function button(action:string,label:string,attrs="",primary=false){
 }
 function editor(){
   if(!form)return "";
+  if(form==="publishing"){
+    const p=publishingDraft;
+    const option=(value:string,label:string)=>'<option value="'+value+'" '+(p.provider===value?"selected":"")+'>'+label+'</option>';
+    return '<section class="panel pm-editor"><h2>Publishing settings</h2><form id="game-project-form" novalidate>'+
+      '<label>Provider<select name="provider">'+option("none","Not configured")+option("local_directory","Local directory")+option("github_releases","GitHub Releases")+'</select></label>'+
+      '<label>Local publishing / staging directory<input name="staging_directory" maxlength="4096" value="'+esc(p.staging_directory)+'" placeholder="Absolute directory path"></label>'+
+      '<div class="actions">'+button("browse-location","Choose folder")+'</div>'+
+      '<label>GitHub repository URL (GitHub Releases only)<input name="repository" maxlength="250" value="'+esc(p.repository)+'" placeholder="https://github.com/OWNER/REPOSITORY"></label>'+
+      '<p class="muted">Local directory is the destination for local publishing, or staging for GitHub Releases. Settings only: no files are created, uploaded or published. No credentials are stored.</p>'+
+      '<div class="actions">'+button("save","Save publishing settings","",true)+button("cancel","Cancel")+'</div></form></section>';
+  }
   return '<section class="panel pm-editor"><h2>'+(form==="create"?"Create project":"Rename project")+'</h2><form id="game-project-form" novalidate>'+
     '<label>Project name<input name="name" required maxlength="100" value="'+esc(draft.name)+'" placeholder="Enter project name"></label>'+
     (form==="create"?'<label>Stable project ID<input name="id" required pattern="[a-z][a-z0-9\\-]{0,63}" maxlength="64" value="'+esc(draft.id)+'" placeholder="Auto-generated from project name"></label><p class="muted">The ID identifies the project folder and does not change when renamed.</p><label>Storage parent</label><p class="path">'+esc(draft.parent||"Default: workspace/projects")+'</p><div class="actions">'+button("browse-location","Choose folder")+button("default-location","Use default")+'</div>':"")+
@@ -170,7 +213,10 @@ export function renderProjectManager(repository:string,outputs:Output[]|null,ass
   }
   if(view==="project"&&active){
     const groups=["Characters","Architecture","Worlds","Exports"];
-    return '<div class="section-head"><h1>'+esc(active.name)+'</h1><div class="actions">'+button("list","← All projects")+button("rename","Rename")+button("close","Close project")+'</div></div><p class="lead">Active game project · '+esc(active.id)+'</p><p class="path">'+esc(active.directory)+'</p><div class="actions">'+button("unassigned","Assign existing assets","",true)+'<button data-action="scan">Refresh outputs</button></div>'+status+editor()+
+    return '<div class="section-head"><h1>'+esc(active.name)+'</h1><div class="actions">'+button("list","← All projects")+button("rename","Rename")+button("publishing","Publishing")+button("close","Close project")+'</div></div><p class="lead">Active game project · '+esc(active.id)+'</p><p class="path">'+esc(active.directory)+'</p><div class="actions">'+button("unassigned","Assign existing assets","",true)+'<button data-action="scan">Refresh outputs</button></div>'+status+editor()+
+      '<section class="panel"><h2>Publishing destination</h2>'+(active.publishing?
+        '<p>'+esc(active.publishing.provider==="github_releases"?"GitHub Releases":"Local directory")+'</p><p class="path">'+esc(active.publishing.staging_directory)+'</p>'+
+        (active.publishing.repository?'<p class="path">'+esc(active.publishing.repository)+'</p>':""):'<p class="muted">Not configured.</p>')+'</section>'+
       '<p class="muted">Project references only. Creation tools and imported kits remain workspace-wide in PM-001.</p>'+
       groups.map(kind=>{const rows=active.assets.filter(a=>a.kind===kind);return '<h2>'+kind+' ('+rows.length+')</h2>'+(rows.length?'<div class="project-grid">'+rows.map(a=>'<div class="pm-asset-card">'+(byPath.has(a.path)?assetCard(a.path):'<div class="panel"><strong>'+esc(a.name)+'</strong><p class="muted">'+(outputs===null?"Inventory unavailable":"Output unavailable")+'</p><p class="path">'+esc(a.relative)+'</p></div>')+button("unassign","Unassign",'data-pm-relative="'+esc(a.relative)+'"')+'</div>').join("")+'</div>':'<div class="empty">No assigned '+kind.toLowerCase()+'.</div>');}).join("");
   }

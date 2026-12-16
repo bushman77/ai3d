@@ -39,7 +39,7 @@ fn github_segment(value: &str) -> bool {
         && value != "." && value != ".."
 }
 
-fn canonical_repository(value: &str) -> Result<String, String> {
+pub(crate) fn canonical_repository(value: &str) -> Result<String, String> {
     // Deliberately support only GitHub HTTPS URLs, not arbitrary Git transports,
     // credentials, filesystem paths or remote helpers. Auth is Git's own concern.
     let raw = value.trim();
