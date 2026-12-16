@@ -124,7 +124,7 @@ export async function projectManagerClick(target:HTMLElement,repository:string,r
     if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(reopenTag)||reopenTag.endsWith(".")){error="Enter a valid staged release tag.";render();return;}
     const ticket=++epoch;pending=true;prepared=null;published=null;form=null;render();
     try{
-      const result=await invoke<PreparedRelease>("project_release_action",{repository,projectId:active.id,tag:reopenTag,action:"inspect",expectedDigest:null,confirmed:false});
+      const result=await invoke<PreparedRelease>("project_release_action",{repository,projectId:active.id,tag:reopenTag,action:"inspect",expectedDigest:null,expectedRepository:null,confirmed:false});
       if(ticket!==epoch||scope!==repository)return;
       prepared={id:active.id,tag:reopenTag,destination:active.publishing.repository,result};feedback="Staged release reopened and checksums verified.";
     }catch(e){if(ticket===epoch)error=String(e);}
@@ -137,7 +137,7 @@ export async function projectManagerClick(target:HTMLElement,repository:string,r
     if(!window.confirm("Publish "+p.tag+" publicly to "+destination+"? Confirm that all selected assets may be redistributed. A draft will be uploaded and verified before publication."))return;
     const ticket=++epoch;pending=true;published=null;render();
     try{
-      const result=await invoke<{tag:string;url:string}>("project_release_action",{repository,projectId:active.id,tag:p.tag,action:"publish",expectedDigest:p.result.manifest_sha256,confirmed:true});
+      const result=await invoke<{tag:string;url:string}>("project_release_action",{repository,projectId:active.id,tag:p.tag,action:"publish",expectedDigest:p.result.manifest_sha256,expectedRepository:destination,confirmed:true});
       if(ticket!==epoch||scope!==repository)return;
       published={id:active.id,...result};feedback="Release published after remote download verification.";
     }catch(e){if(ticket===epoch)error=String(e);}

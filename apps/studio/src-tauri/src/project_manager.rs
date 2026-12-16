@@ -594,7 +594,7 @@ pub async fn project_prepare_release(app: tauri::AppHandle, repository: String, 
 // PM-005: reopen a package by tag, or publish the exact reviewed manifest.
 #[tauri::command]
 pub async fn project_release_action(app: tauri::AppHandle, repository: String, project_id: String, tag: String,
-    action: String, expected_digest: Option<String>, confirmed: bool) -> Result<serde_json::Value, String> {
+    action: String, expected_digest: Option<String>, expected_repository: Option<String>, confirmed: bool) -> Result<serde_json::Value, String> {
     if !matches!(action.as_str(), "inspect" | "publish") { return Err("Unsupported release operation.".into()); }
     if tag.is_empty() || tag.len() > 80 || !tag.as_bytes()[0].is_ascii_alphanumeric()
         || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
@@ -609,7 +609,7 @@ pub async fn project_release_action(app: tauri::AppHandle, repository: String, p
         if registry.active.as_deref() != Some(project_id.as_str()) { return Err("Open the intended game project first.".into()); }
         let entry = registry.projects.iter().find(|e| e.id == project_id).ok_or("Project not found.")?;
         let settings = load_manifest(entry)?.publishing.ok_or("Configure Publishing first.")?;
-        if action == "publish" && settings.provider != PublishingProvider::GithubReleases { return Err("Select GitHub Releases first.".into()); }
+        if action == "publish" && (settings.provider != PublishingProvider::GithubReleases || expected_repository.is_none() || settings.repository != expected_repository) { return Err("Publishing destination changed. Reopen and confirm the intended GitHub repository.".into()); }
         let python = crate::dependencies::model_hub_python(&app, &root)?;
         let project = super::display_path(&entry.directory.join("project.json"));
         // Materialize the embedded helper in a private temp folder, avoiding
@@ -620,7 +620,7 @@ pub async fn project_release_action(app: tauri::AppHandle, repository: String, p
         let mut args = vec!["-I".to_owned(), "-X".into(), "utf8".into(), super::display_path(&script_path),
             format!("--project={project}"), format!("--tag={tag}")];
         if action == "publish" {
-            args.extend(["--publish".into(), "--confirm-rights".into(), format!("--expected-digest={}", expected_digest.unwrap_or_default())]);
+            args.extend(["--publish".into(), "--confirm-rights".into(), format!("--expected-digest={}", expected_digest.unwrap_or_default()), format!("--expected-repository={}", expected_repository.unwrap_or_default())]);
         } else { args.push("--inspect".into()); }
         let argv: Vec<&str> = args.iter().map(String::as_str).collect();
         let (stdout, _) = crate::hardware::run_capture(&python, &argv, if action == "publish" { 1800 } else { 300 }, &[], Some(&root))?;

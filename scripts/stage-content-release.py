@@ -200,7 +200,7 @@ def gh_run(gh, args, cwd):
     return result.stdout
 
 
-def publish_release(project, tag, expected_digest, runner=gh_run, executable=None):
+def publish_release(project, tag, expected_digest, runner=gh_run, executable=None, expected_repository=None):
     """Upload a new draft, verify a downloaded copy, then publish explicitly."""
     project = Path(project)
     local = inspect_release(project, tag)
@@ -210,6 +210,8 @@ def publish_release(project, tag, expected_digest, runner=gh_run, executable=Non
     if settings["provider"] != "github_releases":
         raise ValueError("Select GitHub Releases in project Publishing settings first")
     url = settings["repository"]
+    if expected_repository is not None and url != expected_repository:
+        raise ValueError("Publishing destination changed since confirmation. Review it again.")
     if not isinstance(url, str) or not REPOSITORY.fullmatch(url) or url.endswith(".git"):
         raise ValueError("Invalid GitHub repository URL")
     destination = url.removeprefix("https://")
@@ -279,6 +281,7 @@ def main():
     mode.add_argument("--inspect", action="store_true", help="Reopen a staged release and verify all bytes")
     mode.add_argument("--publish", action="store_true", help="Upload, verify and publish the reviewed release")
     parser.add_argument("--expected-digest", help="Reviewed manifest SHA-256")
+    parser.add_argument("--expected-repository", help="Confirmed public repository URL")
     parser.add_argument("--world", type=Path, help="Commissioned EQG candidate")
     parser.add_argument("--equipment", action="append", type=Path, default=[], help="Explicit GLB (repeatable)")
     parser.add_argument("--json", action="store_true", help="Return structured package result")
@@ -295,7 +298,9 @@ def main():
         if args.publish:
             if not args.expected_digest or not re.fullmatch("[0-9a-f]{64}", args.expected_digest):
                 raise ValueError("Review a verified manifest before publishing")
-            print(json.dumps(publish_release(args.project, args.tag, args.expected_digest)))
+            if not args.expected_repository:
+                raise ValueError("Confirm the intended repository before publishing")
+            print(json.dumps(publish_release(args.project, args.tag, args.expected_digest, expected_repository=args.expected_repository)))
             return 0
         dest = stage_release(args.project, args.tag, args.world, args.equipment)
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:

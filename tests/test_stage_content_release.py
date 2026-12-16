@@ -144,6 +144,9 @@ class ContentReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.publish_release(self.project, "content-v1", "0"*64, runner, "gh")
         self.assertEqual(state["calls"], [])
+        with self.assertRaises(ValueError):
+            module.publish_release(self.project, "content-v1", digest, runner, "gh", expected_repository="https://github.com/example/other")
+        self.assertEqual(state["calls"], [])
 
     def test_local_provider_can_stage_world_only(self):
         doc = json.loads(self.project.read_text())
