@@ -146,7 +146,11 @@ pub async fn character_library_action(app:tauri::AppHandle,name:String,action:St
         let root=checked_root(&load_settings(app)?.repository)?;
         let mut slot=ACTIVE.lock().map_err(|_|"Job lock unavailable")?;reap(&mut slot);
         if slot.is_some(){return Err("Finish or cancel the active generation job before changing the character library.".into());}
-        library_action(&root,&name,&action)
+        validate_character_name(&name)?;
+        if action=="delete" {
+            let dir=home(&root,&name);
+            crate::project_manager::with_unreferenced_output(&root,&dir,||library_action(&root,&name,&action))
+        } else {library_action(&root,&name,&action)}
     }).await.map_err(|e|e.to_string())?
 }
 pub(super) fn launch_character_job(app:tauri::AppHandle,expected_root:&Path,name:String,mode:String,review_action:Option<String>,unit:String)->Result<String,String>{

@@ -1,5 +1,5 @@
 //! PM-001: persistent game projects, separate from discovered pipeline outputs.
-//! Registration is metadata-only; never move, copy or delete an output.
+//! Registration is metadata-only; shared references never move, copy or delete an output.
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::HashSet, fs, io::{Read, Write}, path::{Path, PathBuf, Component}, sync::Mutex};
 use tauri_plugin_dialog::DialogExt;
@@ -180,15 +180,21 @@ fn load_manifest(entry: &Entry) -> Result<Manifest, String> {
     Ok(manifest)
 }
 fn manifests(registry: &Registry) -> Result<Vec<Manifest>, String> {
-    let result = registry.projects.iter().map(load_manifest).collect::<Result<Vec<_>, _>>()?;
-    let mut refs = HashSet::new();
-    for m in &result {
-        for a in &m.assets {
-            if !refs.insert(&a.relative) { return Err("An output belongs to multiple projects.".into()); }
-        }
-    }
-    Ok(result)
+    registry.projects.iter().map(load_manifest).collect()
 }
+// Hold the same lock as assignment through physical archive operations.
+// The closure must not call another project-manager operation.
+pub(crate) fn with_unreferenced_output<T>(root: &Path, path: &Path, operation: impl FnOnce() -> Result<T,String>) -> Result<T,String> {
+    let _guard = LOCK.lock().map_err(|_| "Project registry is busy.")?;
+    let docs = manifests(&load_registry(root)?)?;
+    let owners: Vec<_> = docs.iter().filter(|m| m.assets.iter().any(|a| output_path(root,&a.relative)==path))
+        .map(|m| m.name.as_str()).collect();
+    if !owners.is_empty() {
+        return Err(format!("This asset is referenced by {}. Unassign it from all projects before archiving.",owners.join(", ")));
+    }
+    operation()
+}
+
 fn archive_path(root: &Path) -> PathBuf { root.join(".ai3d-output-archive.json") }
 fn load_archive(root: &Path) -> Result<Vec<String>, String> {
     let entries: Vec<String> = read_json(&archive_path(root))?.unwrap_or_default();
@@ -320,7 +326,6 @@ fn apply(root: &Path, request: Request) -> Result<Snapshot, String> {
             for path in paths {
                 let asset=discovered_ref(root,&path)?;
                 if archived.contains(&asset.relative) {return Err("Restore archived outputs before assigning.".into());}
-                if docs.iter().enumerate().any(|(j,m)|j!=i&&m.assets.iter().any(|a|a.relative==asset.relative)){return Err("An output belongs to another project.".into());}
                 if !docs[i].assets.iter().any(|a|a.relative==asset.relative)&&seen.insert(asset.relative.clone()){additions.push(asset);}
             }
             if docs[i].assets.len()+additions.len()>MAX_ASSETS{return Err("Project asset limit reached.".into());}
@@ -331,9 +336,6 @@ fn apply(root: &Path, request: Request) -> Result<Snapshot, String> {
             let i = index(&id, &registry)?;
             let asset = discovered_ref(root, &path)?;
             if load_archive(root)?.contains(&asset.relative) { return Err("Restore this output before assigning it.".into()); }
-            if docs.iter().enumerate().any(|(j, m)| j != i && m.assets.iter().any(|a| a.relative == asset.relative)) {
-                return Err("Output already belongs to another project. Unassign it there first.".into());
-            }
             if !docs[i].assets.iter().any(|a| a.relative == asset.relative) {
                 if docs[i].assets.len() >= MAX_ASSETS { return Err("Project asset limit reached.".into()); }
                 docs[i].assets.push(asset);
@@ -460,7 +462,7 @@ mod tests {
         assert!(validate_publishing(PublishingSettings { provider: PublishingProvider::GithubReleases, staging_directory: path, repository: None }).is_err());
     }
     #[test]
-    fn assignment_is_explicit_exclusive_and_non_destructive() {
+    fn assignment_is_explicit_shared_and_non_destructive() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let asset = root.join("outputs/architecture/buildings/terminal");
@@ -472,11 +474,18 @@ mod tests {
         let s = apply(&root, Request::Assign { id: "game-one".into(), path: path.clone() }).unwrap();
         assert_eq!(s.projects[0].assets.len(), 1);
         assert_eq!(s.projects[0].assets[0].path, path);
-        assert!(apply(&root, Request::Assign { id: "game-two".into(), path }).is_err());
+        let shared=apply(&root, Request::Assign { id: "game-two".into(), path: path.clone() }).unwrap();
+        assert_eq!(shared.projects[1].assets[0].relative, shared.projects[0].assets[0].relative);
+        assert!(with_unreferenced_output(&root,&asset,||Ok(())).is_err());
         assert!(apply(&root, Request::Assign { id: "game-one".into(), path: root.to_string_lossy().into_owned() }).is_err());
         let relative = s.projects[0].assets[0].relative.clone();
         let s = apply(&root, Request::Unassign { id: "game-one".into(), relative }).unwrap();
         assert!(s.projects[0].assets.is_empty());
+        assert_eq!(s.projects[1].assets.len(),1);
+        assert!(with_unreferenced_output(&root,&asset,||Ok(())).is_err());
+        let relative=s.projects[1].assets[0].relative.clone();
+        apply(&root, Request::Unassign{id:"game-two".into(),relative}).unwrap();
+        assert!(with_unreferenced_output(&root,&asset,||Ok(())).is_ok());
         assert_eq!(fs::read(asset.join("building.glb")).unwrap(), b"unchanged fixture");
     }
     #[test]

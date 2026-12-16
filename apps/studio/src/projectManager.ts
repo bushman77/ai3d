@@ -20,6 +20,18 @@ const esc=(v:unknown)=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&l
 let scope="", data:Snapshot|null=null, error="", feedback="", pending=false, epoch=0;
 let archiveView=false, checked=new Set<string>();
 export function outputArchived(repository:string,path:string){return scope===repository&&(data?.archived??[]).includes(path);}
+export function assetReferences(repository:string){
+  return scope===repository?(data?.projects??[]).flatMap(p=>p.assets.map(a=>({...a,projectId:p.id,projectName:p.name}))):[];
+}
+export function projectRegistryReady(repository:string){return scope===repository&&data!==null;}
+export async function assignLibraryOutput(repository:string,path:string,render:()=>void){
+  const active=activeProject(repository);
+  if(!active)return;
+  await update(repository,{action:"assign",id:active.id,path},render);
+}
+export function projectAssetFeedback(repository:string){
+  return scope===repository?{error,feedback,pending}:{error:"",feedback:"",pending:false};
+}
 let view:"list"|"project"|"unassigned"="list";
 let form:"create"|"rename"|"publishing"|"release"|null=null;
 type PreparedRelease = {directory:string;manifest_sha256:string;manifest:{schema:string;assets:{kind:string;sha256:string;bytes:number}[]}};
@@ -282,21 +294,23 @@ export function renderProjectManager(repository:string,outputs:Output[]|null,ass
   const archived=new Set(data.archived??[]);
   const unassigned=outputs?.filter(o=>!assigned.has(o.path)&&!archived.has(o.path))??[];
   const archivedRows=[...archived].map(path=>outputs?.find(o=>o.path===path)??{path,name:path,kind:"Unavailable",detail:"Source not discovered"});
-  const visible=archiveView?archivedRows:unassigned;
+  const activePaths=new Set(active?.assets.map(a=>a.path)??[]);
+  const assignable=active?(outputs??[]).filter(o=>!archived.has(o.path)&&!activePaths.has(o.path)):unassigned;
+  const visible=archiveView?archivedRows:assignable;
   const visiblePaths=new Set(visible.map(o=>o.path));
   for(const p of checked)if(!visiblePaths.has(p))checked.delete(p);
   const bulk=(action:string,label:string)=>button(action,label+" ("+checked.size+")",'data-pm-bulk="'+esc(label)+'" '+(!checked.size?"disabled":""));
   const byPath=new Map(outputs?.map(o=>[o.path,o])??[]);
   const status=(feedback?'<p role="status" class="notice">'+esc(feedback)+'</p>':"")+(error?'<p role="alert" class="notice error">'+esc(error)+'</p>':"")+(pending?'<p role="status" class="muted">'+(form==="release"?"Preparing or selecting release assets…":"Working with project metadata or release assets…")+'</p>':"");
   if(view==="unassigned"){
-    return '<div class="section-head"><h1>'+(archiveView?"Archived outputs":"Unassigned assets")+'</h1>'+button("list","← All projects")+'</div><p class="lead">Click asset cards to select or deselect. Use the toolbar to act on selected assets.</p>'+
-      '<div class="actions">'+button("unassigned","Active ("+unassigned.length+")")+button("archived","Archived ("+archived.size+")")+(!archiveView&&active?bulk("assign-selected","Assign to "+active.name):"")+bulk(archiveView?"restore-selected":"archive-selected",(archiveView?"Restore":"Archive")+" selected")+button("clear-selection","Clear selection")+'</div>'+
+    return '<div class="section-head"><h1>'+(archiveView?"Archived outputs":active?"Available assets":"Unassigned assets")+'</h1>'+button("list","← All projects")+'</div><p class="lead">Select existing assets to reference in this project. Other projects can share the same source files.</p>'+
+      '<div class="actions">'+button("unassigned","Available ("+assignable.length+")")+button("archived","Archived ("+archived.size+")")+(!archiveView&&active?bulk("assign-selected","Assign to "+active.name):"")+(archiveView?bulk("restore-selected","Restore selected"):active?"":bulk("archive-selected","Archive selected"))+button("clear-selection","Clear selection")+'</div>'+
       '<div class="actions">'+(active?button("show-active","Back to active project"):"")+'<button type="button" data-action="scan">Refresh outputs</button></div>'+status+
       (outputs===null?'<div class="empty">Output inventory unavailable. Refresh to inspect assets.</div>':visible.length?'<div class="project-grid">'+visible.map(o=>{
         const selected=checked.has(o.path);
         const preview=assetCard(o.path);
         const card=preview?preview.replace(/<button class="project-card([^"]*)" data-project="[^"]*">/, '<button type="button" class="project-card$1 pm-select-card" data-pm-action="toggle-output" data-pm-path="'+esc(o.path)+'" aria-pressed="'+selected+'" '+(pending?"disabled":"")+'>'):button("toggle-output",o.name,'data-pm-path="'+esc(o.path)+'" aria-pressed="'+selected+'"');
-        return '<div class="pm-asset-card pm-select-shell'+(selected?' pm-selected':'')+'">'+card+'<span class="pm-selection-mark" aria-hidden="true">✓</span><details class="pm-card-options"><summary aria-label="Asset actions">⋮</summary><div class="panel">'+(byPath.has(o.path)?'<button type="button" data-project="'+esc(o.path)+'">Inspect asset</button>':"")+button(archiveView?"restore-one":"archive-one",archiveView?"Restore":"Archive",'data-pm-path="'+esc(o.path)+'"')+(!archiveView&&active?button("assign","Assign to "+active.name,'data-pm-path="'+esc(o.path)+'"'):"")+'</div></details></div>';
+        return '<div class="pm-asset-card pm-select-shell'+(selected?' pm-selected':'')+'">'+card+'<span class="pm-selection-mark" aria-hidden="true">✓</span><details class="pm-card-options"><summary aria-label="Asset actions">⋮</summary><div class="panel">'+(byPath.has(o.path)?'<button type="button" data-project="'+esc(o.path)+'">Inspect asset</button>':"")+(archiveView||!assigned.has(o.path)?button(archiveView?"restore-one":"archive-one",archiveView?"Restore":"Archive",'data-pm-path="'+esc(o.path)+'"'):"")+(!archiveView&&active?button("assign","Assign to "+active.name,'data-pm-path="'+esc(o.path)+'"'):"")+'</div></details></div>';
       }).join("")+'</div>':'<div class="empty">No matching outputs.</div>');
   }
   if(view==="project"&&active){
@@ -309,10 +323,10 @@ export function renderProjectManager(repository:string,outputs:Output[]|null,ass
       (prepared?.id===active.id?'<section class="panel"><h2>Prepared release</h2><p class="path">'+esc(prepared.result.directory)+'</p><p>'+prepared.result.manifest.assets.length+' verified asset(s) · '+prepared.result.manifest.assets.reduce((n,a)=>n+a.bytes,0).toLocaleString()+' bytes</p><details><summary>Review manifest and SHA-256 checksums</summary><pre>'+esc(JSON.stringify(prepared.result.manifest,null,2))+'</pre></details><p class="muted">SHA-256 of manifest: '+esc(prepared.result.manifest_sha256)+'</p><p class="muted">Local package verified. GitHub CLI authentication is required for public publishing. Launcher integration is separate.</p>'+
       (active.publishing?.provider==="github_releases"&&published?.tag!==prepared.tag?'<div class="actions">'+button("publish-release","Publish release to GitHub","",true)+'</div>':"")+'</section>':"")+
       (published?.id===active.id?'<section class="panel"><h2>Published release</h2><p class="path">'+esc(published.url)+'</p><p>Remote assets verified before publication.</p></section>':"")+
-      '<p class="muted">Project references only. Creation tools and imported kits remain workspace-wide in PM-001.</p>'+
+      '<p class="muted">Shared asset references · Original files remain in the workspace. Unassigning never deletes an asset.</p>'+
       groups.map(kind=>{const rows=active.assets.filter(a=>a.kind===kind);return '<h2>'+kind+' ('+rows.length+')</h2>'+(rows.length?'<div class="project-grid">'+rows.map(a=>'<div class="pm-asset-card">'+(byPath.has(a.path)?assetCard(a.path):'<div class="panel"><strong>'+esc(a.name)+'</strong><p class="muted">'+(outputs===null?"Inventory unavailable":"Output unavailable")+'</p><p class="path">'+esc(a.relative)+'</p></div>')+button("unassign","Unassign",'data-pm-relative="'+esc(a.relative)+'"')+'</div>').join("")+'</div>':'<div class="empty">No assigned '+kind.toLowerCase()+'.</div>');}).join("");
   }
   return '<div class="section-head"><h1>Projects</h1>'+button("new","+ New project","",true)+'</div><p class="lead">Create and manage your game development projects.</p>'+status+editor()+
     (data.projects.length?'<div class="project-grid">'+data.projects.map(p=>'<button class="project-card pm-game-card" data-pm-action="open" data-pm-id="'+esc(p.id)+'" '+(pending?"disabled":"")+'><span class="project-art worlds"><span>◇</span><small>Game project</small></span><span class="project-info"><strong>'+esc(p.name)+'</strong><span>'+p.assets.length+' assigned outputs</span><small>'+esc(p.id)+(p.id===data?.active?" · Active project":"")+'</small></span></button>').join("")+'</div>':'<div class="empty">No game projects yet. Create a project to begin organizing your content.</div>')+
-    '<section class="panel pm-unassigned"><div class="section-head"><h2>Unassigned assets'+(outputs===null?"":" ("+unassigned.length+")")+'</h2>'+button("unassigned","Review outputs")+button("archived","Archived ("+archived.size+")")+'</div><p class="muted">Review discovered pipeline outputs separately. Nothing is moved or automatically assigned.</p></section>';
+    '<section class="panel pm-unassigned"><div class="section-head"><h2>Unassigned assets'+(outputs===null?"":" ("+unassigned.length+")")+'</h2>'+button("unassigned","Review outputs")+button("archived","Archived ("+archived.size+")")+'</div><p class="muted">Browse existing outputs and share them across projects. Nothing is moved or automatically assigned.</p></section>';
 }

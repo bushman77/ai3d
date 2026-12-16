@@ -364,7 +364,8 @@ pub async fn archive_world_project(app:tauri::AppHandle,repository:String,projec
         if checked_root(&repository)?!=root{return Err("Workspace changed; refresh and retry.".into());}
         let dir=world_archive_source(&root,&project)?;
         if slot.as_ref().is_some_and(|s|s.project==display_path(&dir)){stop_session(&mut slot);}
-        archive_world(&root,&project).map(|p|display_path(&p))
+        crate::project_manager::with_unreferenced_output(&root,&dir,||
+            archive_world(&root,&project).map(|p|display_path(&p)))
     }).await.map_err(|e|e.to_string())?
 }
 

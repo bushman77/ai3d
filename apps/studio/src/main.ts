@@ -3,7 +3,8 @@ import "./style.css";
 import {loadIndustrial,industrialView,industrialClick,mountIndustrialPreview,industrialKindChange} from "./industrial";
 import {groups,designerGroups,groupFor,parentFor,pageLabel,pageTrail,type Page} from "./workspaceNavigation";
 import {loadSpacecraft,spacecraftView,spacecraftClick,mountSpacecraftPreview} from "./spacecraft";
-import {activeProject,projectCount,projectManagerList,refreshProjectManager,renderProjectManager,projectManagerClick,projectManagerSubmit,outputArchived} from "./projectManager";
+import {activeProject,projectCount,projectManagerList,refreshProjectManager,renderProjectManager,projectManagerClick,projectManagerSubmit,outputArchived,assetReferences,projectRegistryReady,assignLibraryOutput,projectAssetFeedback} from "./projectManager";
+import {buildWorkspaceCatalog} from "./workspaceAssetCatalog";
 import {renderPublishingSources,openPublishingSources,publishingAction,recordPublishingDraft,savePublishingSource} from "./publishingSources";
 import {pipelinePanel,turnaroundReview,jobsPanel,jobFor,jobLocked,jobLaunchAvailable,pollJobs,runJob,cancelJob,setJobMode,currentPreview,previewOptions,setJobImage,resetJobView, queueAction } from "./characterJobs";
 import {mountProjectEditor} from "./projectEditor";
@@ -40,7 +41,8 @@ type AssetKit={id:string;name:string;source_archive:string;sha256:string;files:n
 type AssetCatalog={path:string;kits:AssetKit[];warnings:string[]};
 let assetCatalog:AssetCatalog|null=null,assetRepository="",assetLoading=false,assetError="",assetMessage="";
 let assetSearch="",assetExpanded=new Set<string>(),assetEpoch=0;
-let assetTab:"kits"|"outputs"|"registered"="kits",assetCategory="All assets",assetPage=0,activeKit="",activeAsset="",assetInspectorCleanup:(()=>void)|null=null;
+let catalogFilter="All";
+let assetTab:"catalog"|"kits"|"outputs"|"registered"="catalog",assetCategory="All assets",assetPage=0,activeKit="",activeAsset="",assetInspectorCleanup:(()=>void)|null=null;
 type RegisteredAsset={id:string;name:string;category:string;kit_id:string;paths:string[];scope:string;revision:number;license_status:string};
 let registeredAssets:RegisteredAsset[]=[];
 type SemanticLabels={roles:string[];description:string};
@@ -212,7 +214,36 @@ function workspaceAssetPanel(){
     (matches.length?'<div class="asset-card-grid">'+matches.slice(0,48).map(({kit,asset})=>'<button class="asset-model-card" data-context-kit="'+escape(kit.id)+'" data-context-model="'+escape(asset.key)+'"><span class="asset-model-art"><span class="asset-placeholder">'+(asset.preview?"Preview pending":"No glTF preview")+'</span>'+(asset.preview?'<img hidden alt="" data-kit="'+escape(kit.id)+'" data-preview="'+escape(asset.preview)+'">':"")+'</span><strong>'+escape(asset.name)+'</strong><small>'+escape(kit.name)+'</small><small>'+escape(asset.category)+'</small></button>').join("")+'</div>':'<p class="muted">No relevant imported models match this view.</p>')+
     (matches.length>48?'<p class="muted">Showing 48 of '+matches.length+' matches. Filter by name or use Asset Library for full browsing.</p>':"")+'</section>';
 }
-function assetTabs(){return '<div class="character-library-tabs" role="group" aria-label="Asset library view"><button data-asset-tab="kits" aria-pressed="'+(assetTab==="kits")+'">Imported assets</button><button data-asset-tab="registered" aria-pressed="'+(assetTab==="registered")+'">Registered assets</button><button data-asset-tab="outputs" aria-pressed="'+(assetTab==="outputs")+'">Pipeline outputs</button></div>';}
+function assetTabs(){return '<div class="character-library-tabs" role="group" aria-label="Asset library view"><button data-asset-tab="catalog" aria-pressed="'+(assetTab==="catalog")+'">All assets</button><button data-asset-tab="kits" aria-pressed="'+(assetTab==="kits")+'">Imported assets</button><button data-asset-tab="registered" aria-pressed="'+(assetTab==="registered")+'">Registered assets</button><button data-asset-tab="outputs" aria-pressed="'+(assetTab==="outputs")+'">Pipeline outputs</button></div>';}
+function workspaceCatalogPanel(){
+  const repository=settings.repository,active=activeProject(repository),status=projectAssetFeedback(repository);
+  const outputs=projects(),refs=assetReferences(repository),kits=assetRepository===repository?registeredAssets:[];
+  const archived=new Set([...outputs.map(o=>o.path),...refs.map(a=>a.path)].filter(path=>outputArchived(repository,path)));
+  const all=buildWorkspaceCatalog(outputs,refs,kits,archived,repository).filter(row=>!row.archived);
+  const categories=["All",...new Set(all.map(row=>row.category))];
+  if(!categories.includes(catalogFilter))catalogFilter="All";
+  const rows=all.filter(row=>catalogFilter==="All"||row.category===catalogFilter);
+  return '<section class="panel"><div class="section-head"><h2>Workspace catalogue ('+all.length+')</h2><button data-action="scan">Refresh outputs</button><button data-action="refresh-asset-kits">Refresh kits</button></div>'+
+    '<p class="muted">Existing worlds, generated outputs and registered kit assets · shared sources, no duplicated geometry. Select an asset to inspect it.</p>'+
+    (!projectRegistryReady(repository)?'<p class="notice">Project registry unavailable · refresh before assigning assets.</p>':"")+
+    (status.error?'<p role="alert" class="notice error">'+escape(status.error)+'</p>':"")+
+    (status.feedback?'<p role="status" class="notice">'+escape(status.feedback)+'</p>':"")+
+    (assetError?'<p role="alert" class="notice error">'+escape(assetError)+'</p>':"")+
+    '<div class="asset-category-tabs">'+categories.map(c=>'<button data-catalog-filter="'+escape(c)+'" aria-pressed="'+(catalogFilter===c)+'">'+escape(c)+'</button>').join("")+'</div>'+
+    '<div class="project-grid">'+rows.map(row=>{
+      const output=row.path?outputs.find(p=>p.path===row.path):undefined;
+      const assigned=!!active&&row.projectIds.includes(active.id);
+      const open=row.source==="kit"?'<button data-registered-open="'+escape(row.id.slice(4))+'">Inspect source</button>':
+        output?card(output):'<div class="panel"><strong>'+escape(row.name)+'</strong><p>Source unavailable</p></div>';
+      const action=row.source==="output"&&row.available&&active?
+        '<button data-catalog-assign="'+escape(row.path)+'" '+(assigned||status.pending||busy?"disabled":"")+'>'+
+          (assigned?"In "+escape(active.name):"Assign to "+escape(active.name))+'</button>':"";
+      return '<div class="pm-asset-card">'+(row.source==="kit"?'<div class="panel"><strong>'+escape(row.name)+'</strong><p>'+escape(row.category)+' · Revision '+row.revision+'</p>'+open+'</div>':open)+
+        '<p class="muted">'+escape(row.projectNames.length?"Referenced by "+row.projectNames.join(", "):row.source==="kit"?"Shared kit asset":"Not assigned")+'</p>'+
+        '<p class="muted">License: '+escape(row.license)+'</p>'+action+'</div>';
+    }).join("")+'</div>'+(!rows.length?'<div class="empty">No assets in this category.</div>':"")+
+    '<p class="muted">Kit assets retain their existing registration IDs. Output references use workspace-relative paths. Project-scoped vehicle and equipment designs still use their own editors.</p></section>';
+}
 function selectedKit(){return assetRepository===settings.repository?assetCatalog?.kits.find(k=>k.id===activeKit):undefined;}
 function selectedAsset(){const kit=selectedKit();return kit?assetsFor(kit).find(a=>a.key===activeAsset):undefined;}
 function assetLibraryPanel(){
@@ -470,6 +501,7 @@ function content() {
   if (page==="Publishing Sources") return renderPublishingSources();
   if (page==="Settings") return (returnToCharacterSettings&&characterDesign&&characterRepository===settings.repository?'<div class="actions"><button data-action="return-character-settings">← Return to character design</button></div>':"")+renderSystemSettings(`${settingsForm()}<section class="panel"><h2>Renderer</h2><p>${escape(webgl)}. This is a context check, not a performance benchmark.</p><p class="muted">Project renderers open in the central Studio workspace.</p></section>`,settings.performance,settings.image_generation);
   if (page==="Job manager") return '<div id="jobs-panel">'+jobsPanel()+'</div>';
+  if(page==="Asset library"&&assetTab==="catalog")return '<h1>Asset Library</h1>'+assetTabs()+workspaceCatalogPanel();
   if(page==="Asset library"&&assetTab==="registered")return `<h1>Asset Library</h1>${assetTabs()}${registeredAssetPanel()}`;
   if(page==="Asset library"&&assetTab==="kits")return `<h1>Asset Library</h1>${assetTabs()}${assetLibraryPanel()}`;
   const rows = projects().filter(p=>!outputArchived(settings.repository,p.path)).filter(p=>(page==="Asset library"||(page==="Characters"?characterMatches(p,characterFilter):p.kind===page))
@@ -718,7 +750,9 @@ app.addEventListener("click",async event=>{
   if(target.dataset.action==="semantic-propose"||target.dataset.action==="semantic-save"){void semanticAction(target.dataset.action);return;}
   if(target.dataset.contextKit&&target.dataset.contextModel){navigationVersion++;leaveEditor();characterEditorOpen=false;page="Asset library";assetTab="kits";activeKit=target.dataset.contextKit;activeAsset=target.dataset.contextModel;render();return;}
   if(target.dataset.registeredOpen){const row=registeredAssets.find(a=>a.id===target.dataset.registeredOpen);const kit=assetCatalog?.kits.find(k=>k.id===row?.kit_id);const asset=kit&&row?assetsFor(kit).find(a=>a.paths.length===row.paths.length&&a.paths.every(p=>row.paths.includes(p))):undefined;if(kit&&asset){assetTab="kits";activeKit=kit.id;activeAsset=asset.key;}else{assetError="Registered source is unavailable. Refresh or restore the source kit.";}render();return;}
-  if(target.dataset.assetTab){assetTab=target.dataset.assetTab==="outputs"?"outputs":target.dataset.assetTab==="registered"?"registered":"kits";activeAsset="";render();return;}
+  if(target.dataset.catalogFilter){catalogFilter=target.dataset.catalogFilter;render();return;}
+  if(target.dataset.catalogAssign){if(!busy)await assignLibraryOutput(settings.repository,target.dataset.catalogAssign,()=>{if(page==="Asset library"&&!selected)render();});return;}
+  if(target.dataset.assetTab){assetTab=target.dataset.assetTab==="catalog"?"catalog":target.dataset.assetTab==="outputs"?"outputs":target.dataset.assetTab==="registered"?"registered":"kits";activeAsset="";render();return;}
   if(target.dataset.assetOpenKit){activeKit=target.dataset.assetOpenKit;activeAsset="";assetCategory="All assets";assetPage=0;render();return;}
   if(target.dataset.assetOpenModel){activeAsset=target.dataset.assetOpenModel;render();return;}
   if(target.dataset.assetCategory){assetCategory=target.dataset.assetCategory;assetPage=0;render();return;}
