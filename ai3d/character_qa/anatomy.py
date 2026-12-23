@@ -693,6 +693,16 @@ def analyse(positions, triangles, *, up_hint=None):
     regions["forearm"] = forearm
     regions["upper_arm"] = arm & ~hand & ~forearm
 
+    # The belt, trousers and central chest: the part of the body that must
+    # never follow the arms. Deliberately excludes the shoulder cap above the
+    # armpit, which the clavicle and shoulder joints are supposed to drive.
+    armpit = separation["armpit"]
+    hips_y = landmarks.get("hips", [0.0, floor + HIP_BAND[0] * stature, 0.0])[1]
+    top = armpit if armpit is not None else floor + SHOULDER_BAND[0] * stature
+    regions["central_torso"] = (
+        (~arm) & (pts[:, 1] <= top) & (pts[:, 1] >= hips_y - 0.10 * stature)
+        & (np.abs(pts[:, 0]) < 0.90 * core_half))
+
     # Face: the forward-facing part of the head. +Z is forward by construction.
     face = np.zeros(welded.count, dtype=bool)
     if regions["head"].any():

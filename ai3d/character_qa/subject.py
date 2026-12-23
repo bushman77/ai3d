@@ -30,10 +30,12 @@ def joint_key(name):
     if ":" in text:
         text = text.rsplit(":", 1)[-1]
     lowered = text.lower()
-    for prefix in ("mixamorig", "armature", "rig"):
+    # Only strip prefixes that cannot be the start of a real joint name.
+    # "rig" is deliberately absent: it would eat the "Rig" of "RightArm".
+    for prefix in ("mixamorig", "armature"):
         if lowered.startswith(prefix):
             text = text[len(prefix):]
-            lowered = text.lower()
+            break
     return text.replace("_", "").replace(".", "").replace(" ", "").lower()
 
 
