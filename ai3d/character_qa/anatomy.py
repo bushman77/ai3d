@@ -542,14 +542,19 @@ def _arc_to_distance(axis, joint):
 
 
 class Anatomy:
-    """Regions and landmarks in both analysis and source space."""
+    """Regions and landmarks in both analysis and source space.
 
-    def __init__(self, frame, welded, regions, landmarks, diagnostics):
+    ``chains`` holds the raw per-limb medial axis including the geodesic
+    distance field, which a repair needs and a JSON report cannot carry.
+    """
+
+    def __init__(self, frame, welded, regions, landmarks, diagnostics, chains=None):
         self.frame = frame
         self.welded = welded
         self.regions = regions
         self.landmarks = landmarks
         self.diagnostics = diagnostics
+        self.chains = chains or {}
 
     @property
     def stature(self):
@@ -713,7 +718,7 @@ def analyse(positions, triangles, *, up_hint=None):
     regions["face"] = face
     regions["nape"] = regions["head"] & ~face
 
-    return Anatomy(frame, welded, regions, landmarks, diagnostics)
+    return Anatomy(frame, welded, regions, landmarks, diagnostics, arm_chain)
 
 
 def plausibility(anatomy):

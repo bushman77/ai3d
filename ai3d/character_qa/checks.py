@@ -36,6 +36,8 @@ DEFAULTS = {
     "max_stretched_edge_share": 0.005,
     "max_loop_gap_fraction": 0.004,
     "pose_samples": 21,
+    "smoothing_rounds": 4,
+    "max_repair_attempts": 3,
 }
 
 LOWER_BODY = ("upleg", "leg", "foot", "toebase", "toe")
