@@ -109,3 +109,4 @@ gestures/*.FBX
 
 # npm lockfile is not tracked upstream
 apps/studio/package-lock.json
+apps/studio/src-tauri/Cargo.lock
