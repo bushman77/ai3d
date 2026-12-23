@@ -1,12 +1,14 @@
 # Character creator
 
+[Character generation](CHARACTERS.md) · [Inspection and repair](CHARACTER_QA.md)
+
 Open **Create → Characters → Character creator** in AI3D Studio. The first template is a transit attendant for Earth's forward base. The bundled character works offline with WebGL 2. No project, downloaded AI model, reference image or Blender installation is needed to edit it.
 
 ![Transit attendant in the Studio character creator](images/character-creator.png)
 
 ## Make a crew member
 
-1. Drag on the preview to orbit and scroll to zoom. Switch between **Face** and **Full body**. Clear **Idle** to pause movement while editing.
+1. Drag on the preview to orbit and scroll to zoom. Switch between **Face** and **Full body**. The **Pose** selector chooses *Rest pose (bind pose)* or any clip the file carries; rest puts every node back to its bind transform rather than freezing the character mid-animation. A line under the preview names the file on screen and what is playing.
 2. Use **Body** to adjust head size, shoulders, chest, waist and hips, arms, torso and leg length. The original head size was 100%. The new default is about 114%. Uniform colour and headset controls are here too.
 3. **Eyes** zooms in on both eyes. Change eye width, lid opening, corner tilt, spacing and lid crease. Choose an iris colour and adjust the brows and hair. **Face** contains the eight original sliders and skin tones. **Randomize face** includes eye shapes and brows.
 4. **Reset section** restores only the active tab. **Reset all** restores the starter. Before leaving, use **Save as new** to save an editable preset. Old presets retain face, skin, uniform and headset choices and start with the new default proportions. Presets stay in this browser or Studio profile and are lost if its local storage is cleared.

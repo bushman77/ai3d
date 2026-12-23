@@ -1,6 +1,6 @@
 # Character generation in Studio and the CLI
 
-[Back to AI3D](../README.md) · [Dependencies](../DEPENDENCIES.md) · [Studio character creator](CHARACTER_CREATOR.md)
+[Back to AI3D](../README.md) · [Dependencies](../DEPENDENCIES.md) · [Studio character creator](CHARACTER_CREATOR.md) · [Inspection and repair](CHARACTER_QA.md)
 
 Local, one-command pipeline: **one front image of a character in → one
 rigged, textured, game-ready GLB out**, on a 6 GB GPU.

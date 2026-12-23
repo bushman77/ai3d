@@ -121,12 +121,33 @@ class StudioTurnaroundTests(unittest.TestCase):
             stub=patch.object(jobs,name,return_value=result)
             stub.start()
             self.addCleanup(stub.stop)
-        generate=patch.object(jobs,"generate",side_effect=self.calls.append)
+        # The stubbed generator writes real, valid character GLBs for the two
+        # stages the quality gate inspects. Stub bytes would be rejected by the
+        # gate, and rightly so: it must never treat unreadable evidence as a
+        # pass. Writing proper assets also puts the gate itself under test.
+        self.quality = "clean"
+        def fake_generate(args):
+            self.calls.append(args)
+            stage = args[args.index("--stop-after")+1] if "--stop-after" in args else ""
+            if stage in jobs.GATE_ASSETS:
+                self.write_asset(stage)
+        generate=patch.object(jobs,"generate",side_effect=fake_generate)
         generate.start()
         self.addCleanup(generate.stop)
         probe=patch.object(jobs.subprocess,"run")
         probe.start().return_value.stdout="--diffusion-model --backend"
         self.addCleanup(probe.stop)
+
+    def write_asset(self, stage):
+        import sys as _sys
+        from pathlib import Path as _Path
+        _sys.path.insert(0, str(_Path(__file__).resolve().parent))
+        import character_qa_fixtures as fixtures
+        defective = self.quality == "broken"
+        data = fixtures.character_glb(
+            1.8, pose="wide", segments=12,
+            rigged=stage == "rig", bad_hands=defective and stage == "rig")
+        (self.home/self.jobs.GATE_ASSETS[stage]).write_bytes(data)
 
     def job(self, action="continue"):
         import json
@@ -174,3 +195,71 @@ class StudioTurnaroundTests(unittest.TestCase):
         self.assertEqual(self.job("right")["stage"],"texture-views")
         stats.write_text(json.dumps({"projected_views":projections}))
         self.assertEqual(self.job("approve")["phase"],"completed")
+
+
+class StudioQualityGateTests(StudioTurnaroundTests):
+    """The gate runs on the stage's own output, before anything downstream."""
+
+    def reach_rig(self):
+        import json
+        self.job()
+        self.job("approve")
+        stats = self.home/"stats"/"game.json"
+        stats.write_text(json.dumps({"projected_views": [
+            dict(view=k, vertices_seen=.3) for k in self.jobs.ANGLES]}))
+        return self.job("approve")
+
+    def test_clean_rig_passes_the_gate_and_writes_a_report(self):
+        import json
+        state = self.reach_rig()
+        self.assertEqual(state["phase"], "completed")
+        report = json.loads((self.home/self.jobs.QA_REPORT).read_text())
+        self.assertEqual(report["report_version"], 1)
+        self.assertEqual(state["quality"]["blocking"], [])
+
+    def test_automatic_mode_repairs_a_broken_rig_and_keeps_the_original(self):
+        import json
+        self.quality = "broken"
+        state = self.reach_rig()
+        # Automatic mode is allowed to repair, so the run finishes -- but only
+        # because the repaired asset passed the gate on re-inspection.
+        self.assertEqual(state["phase"], "completed")
+        self.assertEqual(state["quality"]["blocking"], [])
+        kept = self.home/"07_rigged.pre-repair.glb"
+        self.assertTrue(kept.is_file(), "the pre-repair asset must be retained")
+        self.assertNotEqual(kept.read_bytes(),
+                            (self.home/"07_rigged.glb").read_bytes())
+        report = json.loads((self.home/self.jobs.QA_REPORT).read_text())
+        self.assertNotIn("skin.leak.hand_lower_body", report["summary"]["blocking"])
+
+    def test_a_broken_rig_without_auto_repair_never_reaches_report(self):
+        from unittest.mock import patch
+        import pipelines.image_to_3d as pipeline
+        from ai3d.config import load_profile
+        cfg = load_profile()
+        cfg["quality"]["auto_repair"] = False
+        self.quality = "broken"
+        # run_job reads its settings through the pipeline module.
+        with patch.object(pipeline, "settings", return_value=cfg):
+            state = self.reach_rig()
+        self.assertEqual(state["phase"], "failed")
+        self.assertIn("skin.leak.hand_lower_body", state["quality"]["blocking"])
+        # The failing stage stays incomplete so a resume rebuilds it, and
+        # "report" is never reached, so the Rust completion check cannot pass.
+        self.assertNotIn("rig", state["completed"])
+        self.assertNotIn("report", state["completed"])
+        self.assertIn("Inspect and Repair", state["message"])
+
+    def test_a_missing_asset_is_not_treated_as_a_pass(self):
+        from ai3d.config import load_profile
+        blocking, note = self.jobs.quality_gate(
+            self.home, "rig", load_profile(), "guided", log=lambda *a, **k: None)
+        self.assertEqual(blocking, ["rig.output_missing"])
+
+    def test_the_gate_can_be_turned_off_in_config(self):
+        from ai3d.config import load_profile
+        cfg = load_profile()
+        cfg["quality"]["enabled"] = False
+        blocking, note = self.jobs.quality_gate(
+            self.home, "rig", cfg, "automatic", log=lambda *a, **k: None)
+        self.assertEqual(blocking, [])

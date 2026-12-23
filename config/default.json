@@ -90,6 +90,27 @@
     "gestures_dir": "gestures",
     "gesture_step": 1
   },
+  "quality": {
+    "_about": "Automatic inspection of the exported character. Runs on the CPU after the game and rig stages, needs no Blender or GPU, and writes character-qa-report.json beside the assets. block_on lists the check ids that stop the run; everything else is recorded as a warning. uv.overlap is deliberately a warning by default: resolving a folded chart needs a texture rebake from the source views, so blocking on it would stop a run that cannot then be repaired from the exported GLB alone. Add it to block_on once your unwrap settings produce a clean atlas.",
+    "enabled": true,
+    "block_on": [
+      "glb.structure.accessors",
+      "glb.structure.finite",
+      "skin.weights.normalized",
+      "skin.weights.unweighted",
+      "skin.weights.joint_range",
+      "skin.leak.hand_lower_body",
+      "skin.leak.arm_torso",
+      "rig.joints.naming",
+      "rig.joints.placement",
+      "rig.bind.matrices",
+      "anim.pose.finite",
+      "anim.pose.torso_flare",
+      "anim.pose.hand_leak"
+    ],
+    "auto_repair": true,
+    "max_repair_attempts": 3
+  },
   "report": {
     "previews": true,
     "preview_size": 512,

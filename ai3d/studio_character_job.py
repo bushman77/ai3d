@@ -137,6 +137,75 @@ def projection_problems(home):
     return issues
 
 
+QA_REPORT = "character-qa-report.json"
+# Which stage produces which asset the gate inspects.
+GATE_ASSETS = {"game": "06_game.glb", "rig": "07_rigged.glb"}
+
+
+def quality_gate(home, stage, cfg, mode, log=print):
+    """Inspect a stage's own output before anything downstream consumes it.
+
+    Returns (blocking, note). ``blocking`` is the list of check ids that stop
+    the run; an empty list lets it continue. The report is written beside the
+    assets either way, so an absent gate is never mistaken for a pass.
+
+    Everything here is imported lazily: the Studio control process must stay
+    free of array code until there is something to measure.
+    """
+    settings = cfg.get("quality", {})
+    asset = home / GATE_ASSETS[stage]
+    if not settings.get("enabled", True):
+        return [], "Quality gate disabled in config."
+    if not asset.is_file():
+        # Absent evidence is not a pass.
+        return [f"{stage}.output_missing"], f"{asset.name} was not produced."
+
+    from ai3d.character_qa.api import inspect_character, repair_character
+
+    report = inspect_character(asset, kind=f"gate-{stage}")
+    report.write(home / QA_REPORT)
+    watched = set(settings.get("block_on", []))
+    blocking = [c.id for c in report.checks if c.blocking and c.id in watched]
+    noted = [c.id for c in report.checks if c.blocking and c.id not in watched]
+    note = report.verdict()
+    if noted:
+        log(f"[AI3D QA] {stage}: recorded without blocking: {', '.join(noted)}",
+            flush=True)
+    if not blocking:
+        return [], note
+
+    log(f"[AI3D QA] {stage} gate failed: {', '.join(blocking)}", flush=True)
+    if not (settings.get("auto_repair", True) and mode == "automatic"):
+        return blocking, note
+
+    # Automatic mode may attempt a bounded repair. The attempt is published as
+    # its own revision first, so the original stage output always survives and
+    # a failed attempt leaves nothing half-written behind.
+    attempt = repair_character(
+        asset, {"max_repair_attempts": settings.get("max_repair_attempts", 3)})
+    if not attempt.get("applied"):
+        return blocking, "; ".join(attempt.get("limitations", [])) or note
+    after = attempt["after"]
+    still = [c.id for c in after.checks if c.blocking and c.id in watched]
+    if still:
+        log(f"[AI3D QA] repair left {', '.join(still)} unresolved; keeping the "
+            f"original and the attempt at {attempt['published']}", flush=True)
+        return still, f"Repair attempt retained at {attempt['published']}."
+    import shutil
+
+    published = Path(attempt["published"]) / asset.name
+    keep = asset.with_name(asset.stem + ".pre-repair" + asset.suffix)
+    if not keep.exists():
+        asset.replace(keep)
+    else:
+        asset.unlink()
+    shutil.copy2(published, asset)
+    after.write(home / QA_REPORT)
+    log(f"[AI3D QA] {stage} repaired automatically; the pre-repair asset is "
+        f"{keep.name} and the attempt is at {attempt['published']}", flush=True)
+    return [], f"Repaired automatically; original kept as {keep.name}."
+
+
 def write_json(path, data):
     fd, name = tempfile.mkstemp(prefix=".job-", dir=path.parent)
     try:
@@ -274,6 +343,20 @@ def run_job(root, name, mode, unit, runtimes, performance, review_action="contin
                     issues = projection_problems(home)
                     if issues:
                         return_to_views("texture-views", issues)
+                        return
+                if stage in GATE_ASSETS:
+                    blocking, note = quality_gate(home, stage, cfg, mode)
+                    state["quality"] = {"stage": stage, "verdict": note,
+                                        "blocking": blocking, "report": QA_REPORT}
+                    if blocking:
+                        # The stage is deliberately left incomplete so a resume
+                        # rebuilds it rather than carrying a known-bad asset
+                        # downstream. A hard failure must never reach "report"
+                        # and become a game-ready result.
+                        update("failed", stage,
+                               "Quality gate failed: " + ", ".join(blocking) +
+                               f". See {QA_REPORT}, or use Inspect and Repair "
+                               f"character in Studio.")
                         return
                 completed.append(stage)
                 budget["scope_usage"] = scope_usage()
