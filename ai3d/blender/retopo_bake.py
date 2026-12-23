@@ -19,6 +19,9 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+# The repository root, so the UV gate shares one overlap detector with the
+# inspector and the two can never disagree about what an overlap is.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import bpy  # noqa: E402
 from mathutils.bvhtree import BVHTree  # noqa: E402
@@ -27,6 +30,14 @@ from common import (  # noqa: E402
     export_glb, import_glb, join_meshes, reset_scene, script_args, select_only,
     triangle_count, write_json,
 )
+
+try:
+    from ai3d.character_qa import uvmap as _uvmap  # noqa: E402
+except Exception as _exc:                          # pragma: no cover
+    _uvmap = None
+    _uvmap_error = repr(_exc)
+else:
+    _uvmap_error = ""
 
 
 def parse():
@@ -262,16 +273,113 @@ def boost_head_uvs(obj, boost):
     return head_area / max(1e-9, total), hand_area / max(1e-9, total)
 
 
-def unwrap(obj, head_boost=1.0):
+def mesh_uv_arrays(obj):
+    """Triangles and UVs as arrays, welded into UV vertices.
+
+    Loops that share a mesh vertex *and* a UV coordinate are one UV vertex, so
+    island connectivity and legal-neighbour exclusion both behave the same way
+    here as they do in the inspector.
+    """
+    import numpy as np
+
+    mesh = obj.data
+    mesh.calc_loop_triangles()
+    layer = mesh.uv_layers.active
+    if layer is None:
+        return None, None
+    loop_uv = np.empty((len(mesh.loops), 2), dtype=np.float64)
+    layer.data.foreach_get("uv", loop_uv.ravel())
+    loop_vert = np.empty(len(mesh.loops), dtype=np.int64)
+    mesh.loops.foreach_get("vertex_index", loop_vert)
+
+    keys = np.column_stack([loop_vert,
+                            np.round(loop_uv * (1 << 20)).astype(np.int64)])
+    _, first, inverse = np.unique(keys, axis=0, return_index=True,
+                                  return_inverse=True)
+    uv = loop_uv[first]
+    tri_loops = np.empty((len(mesh.loop_triangles), 3), dtype=np.int64)
+    mesh.loop_triangles.foreach_get("loops", tri_loops.ravel())
+    return uv, inverse.reshape(-1)[tri_loops]
+
+
+def uv_fold_report(obj, size):
+    """Overlap report for the object's current UVs, or None when unavailable."""
+    if _uvmap is None:
+        return None
+    uv, tris = mesh_uv_arrays(obj)
+    if uv is None or tris is None or not len(tris):
+        return None
+    return _uvmap.analyse(uv, tris, int(size))
+
+
+def _project_and_pack(angle_degrees, head_boost, obj, margin):
     select_only([obj])
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.008)
+    bpy.ops.uv.smart_project(angle_limit=math.radians(angle_degrees),
+                             island_margin=margin)
     share = boost_head_uvs(obj, head_boost)
     bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.uv.pack_islands(margin=0.008)
+    bpy.ops.uv.pack_islands(margin=margin)
     bpy.ops.object.mode_set(mode="OBJECT")
     return share
+
+
+def unwrap(obj, head_boost=1.0, size=2048, strategies=(66, 52, 40, 30),
+           margin=0.008):
+    """Unwrap, then prove the atlas has no self-overlap before anything bakes.
+
+    A 66 degree angle limit lets one chart wrap past the curvature it can
+    flatten, so the chart folds onto itself and two unrelated surfaces land on
+    the same texels. That is cheap to fix here, where no texture exists yet,
+    and expensive afterwards: once a bake has happened the colour in the folded
+    area is already a blend of both surfaces and cannot be separated.
+
+    Each strategy is a tighter angle limit. The first atlas with no
+    incompatible overlap wins; otherwise the cleanest is kept and reported.
+    """
+    attempts = []
+    best = None
+    for angle in strategies:
+        share = _project_and_pack(angle, head_boost, obj, margin)
+        report = uv_fold_report(obj, size)
+        if report is None:
+            # Without the detector there is nothing to validate against, so
+            # keep the historical behaviour rather than guessing.
+            return share, {"validated": False, "attempts": attempts,
+                           "reason": _uvmap_error or "UV detector unavailable"}
+        record = {"angle_limit_degrees": angle,
+                  "islands": report["islands"],
+                  "incompatible_pairs": report["conflict_count"],
+                  "shared_texels": report["shared_texels"],
+                  "flipped": report["flipped_count"],
+                  "degenerate": report["degenerate_count"],
+                  "min_gutter_texels": report["min_gutter_texels"]}
+        attempts.append(record)
+        score = (report["shared_texels"], report["flipped_count"],
+                 report["degenerate_count"])
+        if best is None or score < best[0]:
+            best = (score, angle, share, record)
+        if report["shared_texels"] == 0 and report["flipped_count"] == 0:
+            return share, {"validated": True, "chosen_angle": angle,
+                           "attempts": attempts, "final": record}
+        print(f"[AI3D UV] angle {angle} deg left {report['shared_texels']} shared "
+              f"texels across {report['conflict_count']} chart pairs; retrying "
+              f"with a tighter angle limit.", flush=True)
+
+    # Nothing was clean. Re-apply the best strategy so the baked atlas is the
+    # one that was measured, and report the shortfall instead of hiding it.
+    _, angle, share, record = best
+    share = _project_and_pack(angle, head_boost, obj, margin)
+    final = uv_fold_report(obj, size)
+    print(f"[AI3D UV] WARNING: no angle limit produced a clean atlas; kept "
+          f"{angle} deg with {record['shared_texels']} shared texels.", flush=True)
+    return share, {"validated": False, "chosen_angle": angle,
+                   "attempts": attempts,
+                   "final": {"shared_texels": final["shared_texels"],
+                             "incompatible_pairs": final["conflict_count"]}
+                   if final else record,
+                   "reason": "Every unwrap strategy left overlapping charts."}
 
 
 def dilate_images(obj, iterations=24):
@@ -405,7 +513,7 @@ def main():
     shrinkwrap(low, shell)
     select_only([low])
     bpy.ops.object.shade_smooth()
-    head_share, hand_share = unwrap(low, a.head_boost)
+    (head_share, hand_share), uv_gate = unwrap(low, a.head_boost, a.texture_size)
     uv_main = low.data.uv_layers.active.name
 
     # --- bake setup -------------------------------------------------------
@@ -502,6 +610,7 @@ def main():
         "low_triangles": triangle_count(low),
         "texture_size": size,
         "head_uv_share": round(head_share, 3),
+        "uv_validation": uv_gate,
         "hand_uv_share": round(hand_share, 3),
         "image_format": a.image_format,
         "baked": baked,

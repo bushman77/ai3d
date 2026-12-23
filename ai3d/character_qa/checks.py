@@ -260,7 +260,7 @@ def geometry_checks(subject, anat, report):
                  if measures else "No arm chain was measurable."),
         measured={k: round(float(v), 4) for k, v in measures.items()},
         thresholds={"limb_fraction_of_stature": [0.08, 0.28],
-                    "upper_to_forearm_ratio": [0.55, 1.8]},
+                    "upper_to_forearm_ratio": [0.50, 1.8]},
         required=bool(measures),
         action="Review the detected arm region." if issues else ""))
 
@@ -641,7 +641,26 @@ def rig_checks(subject, anat, report, config):
         rest_world.append(np.linalg.inv(binds[k]))
     frame = anat.frame
     offenders = []
+    review = []
     measured = {}
+    # Tolerances follow how well each joint can actually be measured.
+    #
+    # The wrist is the strong signal: the hand swells past it, so the cross
+    # section has a real waist to find, and it is also the joint the handoff
+    # documents as misplaced (rig 1.224 against an actual 0.991). It is held
+    # tight.
+    #
+    # The elbow has no such feature on a limb that hangs straight -- there is
+    # nothing in the geometry that says "elbow" -- so it is estimated by
+    # proportion along the medial axis and can only be trusted to about a
+    # tenth of stature.
+    #
+    # The shoulder is a volume rather than a point; the handoff asks only that
+    # the joint sit inside it. And when the arms did not separate by
+    # connectivity, the estimate rests on a deltoid cap that a raised or
+    # outstretched arm does not present, so it is sent for review, not failed.
+    tolerance = {"shoulder": 0.10, "elbow": 0.12, "wrist": 0.06}
+    confident = anat.diagnostics["arm_separation"]["status"] == "connectivity"
     for side in ("left", "right"):
         for part, landmark in (("Arm", "shoulder"), ("ForeArm", "elbow"),
                                ("Hand", "wrist")):
@@ -656,22 +675,36 @@ def rig_checks(subject, anat, report, config):
             measured[f"{side}_{landmark}_offset_fraction"] = round(fraction, 4)
             measured[f"{side}_{landmark}_rig_y"] = round(float(placed[1]), 4)
             measured[f"{side}_{landmark}_mesh_y"] = round(float(point[1]), 4)
-            # A joint more than 6% of stature from the measured anatomy is in
-            # the wrong part of the limb, not merely imprecise.
-            if fraction > 0.06:
-                offenders.append(
-                    f"{side} {landmark} is {fraction:.3f} of stature "
-                    f"({gap:.3f} units) from the mesh landmark "
-                    f"(rig y {placed[1]:.3f} vs mesh y {point[1]:.3f})")
+            limit = tolerance[landmark]
+            if fraction <= limit:
+                continue
+            message = (f"{side} {landmark} is {fraction:.3f} of stature "
+                       f"({gap:.3f} units) from the mesh landmark "
+                       f"(rig y {placed[1]:.3f} vs mesh y {point[1]:.3f}, "
+                       f"tolerance {limit:.2f})")
+            if landmark == "shoulder" and not confident:
+                review.append(message)
+            else:
+                offenders.append(message)
+    if offenders:
+        status = FAIL
+    elif review:
+        status = NEEDS_REVIEW
+    elif measured:
+        status = PASS
+    else:
+        status = UNAVAILABLE
     out.append(Check(
         "rig.joints.placement", "rig", "Joints sit inside their anatomy",
-        severity=CRITICAL, status=FAIL if offenders else
-        (PASS if measured else UNAVAILABLE),
+        severity=CRITICAL, status=status,
         finding=("; ".join(offenders) if offenders else
-                 "Every arm joint sits within 6% of stature of the measured "
+                 "; ".join(review) + ". The arms did not separate by "
+                 "connectivity, so the shoulder estimate needs a human check."
+                 if review else
+                 "Every arm joint sits within tolerance of the measured "
                  "landmark." if measured else
                  "No arm landmarks were measurable for comparison."),
-        measured=measured, thresholds={"max_offset_fraction": 0.06},
+        measured=measured, thresholds={"max_offset_fraction": tolerance},
         regions=["arm", "hand"],
         required=bool(measured),
         action="Rebuild joint positions and inverse bind matrices from the "

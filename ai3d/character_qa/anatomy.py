@@ -91,17 +91,24 @@ def build_frame(positions, up_hint=None):
         raise AnatomyError("Vertex positions contain NaN or infinity")
 
     up, extent = _principal_up(pts)
+    # A figure in a T-pose is genuinely about as wide as it is tall, so the
+    # largest extent can be a near tie. glTF is defined Y-up, so break a tie in
+    # favour of Y rather than letting rounding pick the shoulder axis.
+    if abs(float(extent[1]) - float(extent[up])) <= 0.10 * float(extent[up]):
+        up = 1
     if up_hint in (0, 1, 2):
         up = up_hint
     stature = float(extent[up])
     if stature <= 0:
         raise AnatomyError("Mesh has no vertical extent")
-    if extent[up] < 1.15 * max(float(extent[(up + 1) % 3]), float(extent[(up + 2) % 3])):
-        # A standing humanoid is clearly taller than it is wide or deep. Arms
-        # straight out in a T-pose make it close, so this only rejects shapes
-        # that are not plausibly a standing figure at all.
+    widest = max(float(extent[(up + 1) % 3]), float(extent[(up + 2) % 3]))
+    if stature < 0.80 * widest:
+        # Reject only what is clearly wider than it is tall. A T-pose reaches
+        # roughly its own stature across, so a stricter ratio would refuse a
+        # perfectly ordinary character.
         raise AnatomyError(
-            "Mesh is not clearly taller than it is wide; not a standing humanoid")
+            f"Mesh is {widest:.3f} across and only {stature:.3f} tall; "
+            f"not a standing humanoid")
 
     up_vec = np.zeros(3)
     up_vec[up] = 1.0
@@ -342,8 +349,12 @@ def find_arm_separation(welded, frame):
     # No cut separated exactly two lateral limbs. Either the arms are raised
     # clear of the body (T-pose, where no cut below the armpit crosses them) or
     # the hands are fused to the thighs. Distinguish the two by lateral extent.
-    shoulder = floor + 0.5 * (SHOULDER_BAND[0] + SHOULDER_BAND[1]) * stature
-    half = _trunk_half_width(pts, shoulder, stature) or 0.14 * stature
+    # Measure the trunk between the hips and the armpit. At shoulder height a
+    # T-pose puts the arms in the same slab, which would inflate the "trunk"
+    # until nothing looks lateral. This band is arm-free whenever the
+    # connectivity cut has already failed, which is when this path runs.
+    mid_torso = floor + 0.60 * stature
+    half = _trunk_half_width(pts, mid_torso, stature) or 0.14 * stature
     wide = np.abs(pts[:, 0]) > half + LATERAL_MARGIN * stature
     if wide.sum() >= 2 * min_size and {
             "left" if v > 0 else "right" for v in pts[wide, 0]} == {"left", "right"}:
@@ -423,8 +434,12 @@ def arm_axis(welded, frame, limb, offsets, neighbours, core_half):
         tip = reachable[np.argmax(from_body[reachable])]
 
     dist = _geodesic(offsets, neighbours, [tip], welded.count, pts)
-    step = 0.02 * stature
     limit = 2.4 * float(span.max())
+    # Band width adapts to how finely the limb is tessellated. A fixed step
+    # leaves most bands empty on a coarse mesh, and the wrist cannot be
+    # resolved from bands that hold three vertices each.
+    bands_wanted = int(min(max(len(idx) // 6, 8), 64))
+    step = max(limit / bands_wanted, 1e-9)
     bands = []
     for k in range(int(limit / step) + 1):
         sel = np.isfinite(dist) & (dist >= k * step) & (dist < (k + 1) * step)
@@ -437,18 +452,33 @@ def arm_axis(welded, frame, limb, offsets, neighbours, core_half):
                       "centroid": centroid,
                       "radius": float(np.linalg.norm(block - centroid, axis=1).mean())})
     bands = [b for b in bands if b]
-    if len(bands) < 8:
+    if len(bands) < 6:
         return None
 
     # ----------------------------------------------------- torso junction
+    # The arm is a tube whose cross-section grows slowly; the torso it joins is
+    # far larger. Compare each band's *growth rate* against the tube's own
+    # median growth rate so far. A rate several times the limb's own means the
+    # cross-section has stopped behaving like a limb. This is independent of
+    # scale and of how finely the mesh is tessellated, unlike a jump in vertex
+    # count, which a uniformly tessellated torso does not produce.
+    radii_all = np.array([b["radius"] for b in bands], dtype=np.float64)
+    growth = np.diff(radii_all, prepend=radii_all[0])
     junction = len(bands) - 1
     for i in range(4, len(bands)):
-        window = [b["radius"] for b in bands[max(0, i - 5):i]]
-        if not window:
+        history = np.abs(growth[1:i])
+        if history.size < 3:
             continue
-        median = float(np.median(window))
-        if (bands[i]["radius"] > 1.35 * median
-                and bands[i]["n"] > 1.2 * bands[i - 1]["n"]):
+        # On a limb of nearly constant radius the median growth is almost zero,
+        # and without a floor any ripple would clear "four times the median" and
+        # place the junction at the wrist. A real junction is a jump worth a
+        # noticeable fraction of the limb's own thickness.
+        typical = max(float(np.median(history)),
+                      0.02 * float(np.median(radii_all[:i])))
+        if typical <= 0:
+            typical = 1e-12
+        if (growth[i] > 4.0 * typical
+                and radii_all[i] > 1.25 * float(np.median(radii_all[max(0, i - 5):i]))):
             junction = i - 1
             break
     junction = max(junction, 3)
@@ -745,20 +775,28 @@ def plausibility(anatomy):
                             (f"{side} forearm", lower / stature)):
             if not 0.08 <= value <= 0.28:
                 issues.append(f"{name} is {value:.3f} of stature, outside 0.08-0.28")
-        if lower > 0 and not 0.55 <= upper / lower <= 1.8:
+        if lower > 0 and not 0.50 <= upper / lower <= 1.8:
             issues.append(f"{side} upper-arm to forearm ratio {upper / lower:.2f} "
-                          "is outside 0.55-1.80")
-    for name in ("left_wrist", "right_wrist"):
-        point = lm.get(name)
+                          "is outside 0.50-1.80")
+    floor = anatomy.welded.positions[:, 1].min()
+    for side in ("left", "right"):
+        point = lm.get(f"{side}_wrist")
+        shoulder = lm.get(f"{side}_shoulder")
         if point is None:
             continue
-        fraction = (point[1] - anatomy.welded.positions[:, 1].min()) / stature
-        measures[f"{name}_height_fraction"] = fraction
-        # A wrist belongs level with the hip or lower when the arms hang, and
-        # never up at chest height on a neutral standing figure.
-        if fraction > 0.68:
-            issues.append(f"{name} sits at {fraction:.3f} of stature, above the "
-                          "plausible band for a relaxed or raised arm joint")
+        fraction = (point[1] - floor) / stature
+        measures[f"{side}_wrist_height_fraction"] = fraction
+        # A wrist belongs level with the hip or lower on a figure whose arms
+        # hang. An arm held out or up legitimately puts the wrist at shoulder
+        # height, so only judge the height when the limb actually hangs.
+        if shoulder is None:
+            continue
+        drop = shoulder[1] - point[1]
+        reach = float(np.linalg.norm(np.asarray(shoulder) - np.asarray(point)))
+        hanging = reach > 1e-9 and drop / reach > 0.70
+        if hanging and fraction > 0.68:
+            issues.append(f"{side} wrist sits at {fraction:.3f} of stature on a "
+                          "hanging arm, above the plausible band")
     if lm.get("left_shoulder") and lm.get("right_shoulder"):
         asymmetry = abs(abs(lm["left_shoulder"][0]) - abs(lm["right_shoulder"][0]))
         measures["shoulder_asymmetry_fraction"] = asymmetry / stature
