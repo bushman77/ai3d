@@ -37,3 +37,18 @@
   .cc-editor button {padding:6px}
   .cc-title {top:8px;left:10px}
 }
+.cc-tabs {display:flex;gap:4px;background:#111820;padding:4px;border-radius:9px}
+.cc-tabs button {flex:1;border-color:transparent;background:transparent}
+.cc-tabs button[aria-pressed=true] {background:#345273;border-color:#537498;color:white}
+.cc-actions {margin-top:16px;flex-wrap:wrap;gap:5px}
+.cc-actions button {flex:1;white-space:nowrap;padding:6px;font-size:12px}
+.cc-title {max-width:88%;overflow-wrap:anywhere}
+.cc-options {margin:14px 3px}
+.cc-options button {width:24px;height:24px}
+.cc-tools p {font-size:13px;color:#bccbde;line-height:1.55}
+.cc-sliders {gap:12px}
+@media(max-width:980px) {
+  .cc-options {gap:5px}
+  .cc-options button {width:21px;height:21px}
+  .cc-bar h1 {font-size:16px}
+}
