@@ -70,6 +70,7 @@ class BlenderStageTests(unittest.TestCase):
         self.assertEqual(g["low_pieces"], 1)
         self.assertEqual(g["shape_pieces"], 1)
         self.assertGreater(g["head_uv_share"], 0.15)  # head boost on
+        self.assertGreater(g["hand_uv_share"], 0.0)
         self.assertGreater(g["source_gutters_filled"]["fixture_albedo"], 0.1)
         if g["method"] == "quadriflow":
             self.assertGreater(g["low_quads_fraction"], 0.95)
@@ -93,11 +94,16 @@ class BlenderStageTests(unittest.TestCase):
         names = [anim["name"] for anim in gltf_json(rigged)["animations"]]
         self.assertIn("idle", names)
 
-        self.stage("quality.py", ["--mesh", rigged, "--stats", self.dir / "q.json"])
+        self.stage("quality.py", ["--mesh", rigged, "--stats", self.dir / "q.json",
+                                  "--previews", self.dir, "--preview-size", "96", "--frames", "20"])
         q = self.stats("q.json")
         self.assertEqual(q["mesh"]["pieces"], 1)
         self.assertEqual(q["mesh"]["boundary_edges"], 0)
         self.assertEqual(q["rig"]["bones"], 25)
+        for view in ("front", "left", "back", "right", "face", "left_hand", "right_hand"):
+            image = f"{rigged.stem}_{view}.png"
+            self.assertIn(image, q["previews"])
+            self.assertTrue((self.dir / image).is_file())
         self.assertAlmostEqual(q["mesh"]["size_m"][2], 1.74, delta=0.05)
 
     def test_decimated_triangle_mesh_still_gets_heat_weights(self):

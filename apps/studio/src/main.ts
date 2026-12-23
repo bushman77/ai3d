@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
+import {guidedPrompts,positiveGuide,negativeGuide} from "./characterGuidance";
 import {loadIndustrial,industrialView,industrialClick,mountIndustrialPreview,industrialKindChange} from "./industrial";
 import {groups,designerGroups,groupFor,parentFor,pageLabel,pageTrail,type Page} from "./workspaceNavigation";
 import {loadSpacecraft,spacecraftView,spacecraftClick,mountSpacecraftPreview} from "./spacecraft";
@@ -324,8 +325,10 @@ function characterTabs(){
   const tabs:[CharacterFilter,string][]=[["all","All characters"],["drafts","Drafts"],["generated","Generated"]];
   return '<div class="character-library-tabs" role="group" aria-label="Character library">'+tabs.map(([id,label])=>'<button type="button" data-character-filter="'+id+'" aria-pressed="'+String(characterFilter===id)+'">'+label+' <span>'+all.filter(p=>characterMatches(p,id)).length+'</span></button>').join("")+'</div>';
 }
+let anatomyGuide=true;
 function beginCharacter(){
   if(characterDirty&&characterRepository===settings.repository&& !window.confirm("Discard the unsaved character design?"))return;
+  anatomyGuide=true;
   characterDesign={name:"",positive_prompt:"",negative_prompt:"",generation:{...settings.image_generation}};
   characterRepository=settings.repository;characterSaved=false;characterDirty=false;characterEditorOpen=true;characterSettingsFeedback="";
   page="Characters";error="";message="";render();
@@ -335,10 +338,15 @@ function characterEditor(){
   const d=characterDesign,g=d.generation,locked=characterSaved&&jobLocked(d.name);
   const field=(name:string,label:string,value:string)=>`<label for="${name}">${label}<textarea id="${name}" name="${name}" maxlength="16000" ${locked?"readonly":""} ${name==="positive_prompt"?"required":""} rows="8">${escape(value)}</textarea></label>`;
   return `<div class="section-head"><h1>${characterSaved?"Character design":"Create New Character"}</h1><div class="character-library-links"><button data-action="show-character-drafts" ${busy?"disabled":""}>Browse drafts</button><button data-action="close-character-design" ${busy?"disabled":""}>Back to Characters</button></div></div>
-    <p class="lead">Design a character from positive and negative prompts.</p>
+    <p class="lead">Describe one character. Review the front, left, back and right views before reconstruction and again before applying HD textures.</p>
     <form id="character-design-form" class="character-design-form">
       <section class="panel character-design-fields">
         <label for="character-name">Character name<input id="character-name" name="name" required pattern="[A-Za-z0-9_\\-]+" maxlength="80" placeholder="e.g. pilot_v1" value="${escape(d.name)}" ${characterSaved?"readonly":""}></label>
+        ${characterSaved?"":`<div class="anatomy-guide">
+          <label><input type="checkbox" id="anatomy-guide" ${anatomyGuide?"checked":""}> Add anatomy and pose guidance when saving</label>
+          <details><summary>See the instructions for the reference image</summary>
+          <p>${escape(positiveGuide)}</p><strong>Added to the negative prompt</strong><p>${escape(negativeGuide)}</p></details>
+        </div>`}
         ${field("positive_prompt","Positive prompt — describe the character",d.positive_prompt)}
         ${field("negative_prompt","Negative prompt — what to avoid",d.negative_prompt)}
         <div class="actions"><button type="submit" class="primary" ${busy||locked?"disabled":""}>${characterSaved?"Save design":"Save draft"}</button><button type="button" data-action="image-generation-settings">Generation settings</button></div>
@@ -349,6 +357,7 @@ function characterEditor(){
         <div class="character-generation-summary">
         ${[["Resolution",g.width+" × "+g.height],["Sampling steps",g.steps],["CFG scale",g.cfg_scale],["Seed",g.seed],["Preview mode",g.preview_mode],["Preview interval",g.preview_interval]].map(([k,v])=>`<div><small>${escape(k)}</small><strong>${escape(v)}</strong></div>`).join("")}
         </div><button type="button" data-action="apply-generation-defaults" ${busy||locked?"disabled":""}>Apply saved generation settings</button>
+        ${!locked&&(g.width<512||g.height<768||g.steps<16)?'<button type="button" data-action="portrait-detail">Use at least 512 × 768 and 16 steps for this draft</button>':""}
         <p class="character-settings-feedback" role="status">${escape(characterSettingsFeedback)}</p>
         <p class="muted">Copies the saved settings above into this design without starting generation. Save the draft to persist any changes.</p>
       </section>
@@ -839,11 +848,36 @@ app.addEventListener("click",async event=>{
   }
   if(target.dataset.action==="resume-character-design"){characterEditorOpen=true;render();return;}
   if(target.dataset.action==="close-character-design"){characterEditorOpen=false;render();return;}
+  if(target.dataset.action==="portrait-detail"&&characterDesign&&!busy){
+    if(characterSaved&&jobLocked(characterDesign.name))return;
+    const g=characterDesign.generation;
+    g.width=Math.max(512,g.width);g.height=Math.max(768,g.height);g.steps=Math.max(16,g.steps);
+    characterDirty=true;
+    characterSettingsFeedback="More detail for this draft. Higher settings may take longer and use more memory.";
+    render();return;
+  }
   if(target.dataset.reviewImage&&characterDesign){
-    setJobImage(target.dataset.reviewImage);void pollCurrentJobs();return;
+    const img=target.querySelector("img");
+    if(!img)return;
+    const viewer=document.createElement("dialog");
+    viewer.className="angle-viewer";
+    viewer.setAttribute("aria-label",img.alt);
+    const close=document.createElement("button");
+    close.textContent="Close";close.onclick=()=>viewer.close();
+    const zoom=document.createElement("button");
+    zoom.textContent="Zoom in";
+    zoom.onclick=()=>{zoom.textContent=viewer.classList.toggle("zoomed")?"Fit image":"Zoom in";};
+    const pane=document.createElement("div");
+    pane.append(img.cloneNode());
+    viewer.append(close,zoom,document.createTextNode(img.alt),pane);
+    viewer.onclose=()=>viewer.remove();
+    document.body.append(viewer);
+    viewer.showModal();return;
   }
   if(target.dataset.redoReviewView){
     if(characterDesign&&characterSaved&&!characterDirty&&!busy&&jobFor(characterDesign.name)?.phase==="view_review"){
+      if(target.dataset.redoReviewView==="front"&&jobFor(characterDesign.name)?.stage==="views"&&
+        !window.confirm("Replace the front reference and regenerate the other three views from it?"))return;
       await runJob(characterDesign.name,refreshJobPanels,target.dataset.redoReviewView);
     }
     return;
@@ -952,7 +986,8 @@ app.addEventListener("input",event=>{
   const target=event.target;
   if(target instanceof HTMLInputElement&&page==="Publishing Sources")recordPublishingDraft(target);
   if(!characterDesign||!(target instanceof HTMLInputElement||target instanceof HTMLTextAreaElement)||target.form?.id!=="character-design-form")return;
-  if(target.name==="name"&&!characterSaved)characterDesign.name=target.value;
+  if(target.id==="anatomy-guide"&&target instanceof HTMLInputElement&&!characterSaved)anatomyGuide=target.checked;
+  else if(target.name==="name"&&!characterSaved)characterDesign.name=target.value;
   else if(target.name==="positive_prompt")characterDesign.positive_prompt=target.value;
   else if(target.name==="negative_prompt")characterDesign.negative_prompt=target.value;
   else return;
@@ -991,6 +1026,10 @@ app.addEventListener("submit",async event=>{
   if(form.id==="character-design-form"){
     event.preventDefault();if(busy||!characterDesign||characterRepository!==settings.repository||(characterSaved&&jobLocked(characterDesign.name)))return;
     const design={...characterDesign,name:characterDesign.name.trim()};
+    if(!characterSaved&&anatomyGuide){
+      try{Object.assign(design,guidedPrompts(design.positive_prompt,design.negative_prompt));}
+      catch(e){error=String(e);render();return;}
+    }
     busy=true;error="";message="";render();
     try{
       characterDesign=await invoke<CharacterDesign>("save_character_design",{repository:characterRepository,design,update:characterSaved});

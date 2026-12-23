@@ -621,12 +621,22 @@ def write_report(home: Path, a, cfg: dict, runner: Runner) -> dict:
 
 
 def write_gallery(home: Path, report: dict) -> None:
-    imgs = [p for p in [home / "01_reference.png", *sorted(home.glob("01_view_*.png"))] if p.is_file()]
-    imgs += sorted((home / "previews").glob("*.png")) if (home / "previews").is_dir() else []
+    # Keep each set in the same anatomical order. Never mix stale previews
+    # from another run or intermediate diffusion frames into the final review.
+    names = ["01_reference.png", *(f"01_view_{side}.png" for side in ANGLES),
+             *(f"01_hd_{side}.png" for side in ("front", *ANGLES))]
+    imgs = [home / name for name in names if (home / name).is_file()]
+    for stage in ("quality_game", "quality_rigged"):
+        frames = report["stats"].get(stage, {}).get("previews", [])
+        for name in frames:
+            path = home / "previews" / name
+            if Path(name).name == name and path.suffix == ".png" and path.is_file():
+                imgs.append(path)
     q = report["stats"].get("quality_game", {})
     rows = "".join(f"<li>{html.escape(w)}</li>" for w in report["warnings"]) or "<li>none</li>"
     cards = "".join(
-        f'<figure><img src="{html.escape(str(p.relative_to(home)))}?v={int(p.stat().st_mtime)}">'
+        f'<figure><a href="{html.escape(str(p.relative_to(home)))}">'
+        f'<img alt="{html.escape(p.stem)}" src="{html.escape(str(p.relative_to(home)))}?v={int(p.stat().st_mtime)}"></a>'
         f'<figcaption>'
         f"{html.escape(p.name)}</figcaption></figure>" for p in imgs)
     summary = {

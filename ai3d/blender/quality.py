@@ -155,16 +155,19 @@ def setup_render(size):
     return cam
 
 
-def render_view(cam, objs, view, path):
+def render_view(cam, objs, view, path, detail=None):
     lo, hi = bounds(objs)
     mid = (lo + hi) / 2
     span = max(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z) * 1.1
-    cam.data.ortho_scale = span
     d = span * 2
+    if detail is not None:
+        mid, span = detail
+    cam.data.ortho_scale = span
     placements = {
         "front": (Vector((mid.x, mid.y - d, mid.z)), (math.radians(90), 0, 0)),
         "back": (Vector((mid.x, mid.y + d, mid.z)), (math.radians(90), 0, math.radians(180))),
-        "side": (Vector((mid.x + d, mid.y, mid.z)), (math.radians(90), 0, math.radians(90))),
+        "right": (Vector((mid.x - d, mid.y, mid.z)), (math.radians(90), 0, math.radians(-90))),
+        "left": (Vector((mid.x + d, mid.y, mid.z)), (math.radians(90), 0, math.radians(90))),
         "threequarter": (mid + Vector((d * 0.7, -d * 0.7, 0)), (math.radians(90), 0, math.radians(45))),
     }
     cam.location, cam.rotation_euler = placements[view]
@@ -233,10 +236,26 @@ def main():
             for pbone in arm.pose.bones:
                 pbone.rotation_quaternion = (1, 0, 0, 0)
             bpy.context.scene.frame_set(0)
-        for view in ("front", "side", "back"):
+        # Match the same anatomical convention used by the generation prompts.
+        for view in ("front", "left", "back", "right"):
             out = a.previews / f"{stem}_{view}.png"
             render_view(cam, meshes, view, out)
             rendered.append(out.name)
+        if armatures:
+            # Use the evaluated pose, not a fixed image crop. The hands may
+            # extend sideways in an A-pose or hang alongside the hips.
+            bpy.context.view_layer.update()
+            arm = armatures[0]
+            height = hi.z - lo.z
+            for label, suffix in (("face","Head"), ("left_hand","LeftHand"), ("right_hand","RightHand")):
+                joint = next((b for b in arm.pose.bones if b.name.endswith(suffix)), None)
+                if not joint:
+                    continue
+                center = arm.matrix_world @ ((joint.head + joint.tail) * .5)
+                size = max(height * (.215 if label == "face" else .175), joint.length * 1.5)
+                out = a.previews / f"{stem}_{label}.png"
+                render_view(cam, meshes, "front", out, detail=(center, size))
+                rendered.append(out.name)
         stats["previews"] = rendered
 
     print("[quality]", stats, flush=True)

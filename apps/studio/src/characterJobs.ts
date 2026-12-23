@@ -38,13 +38,14 @@ export function turnaroundReview(name:string){
   const names=["front","left","back","right"];
   return '<section class="panel turnaround-review"><h2>'+ (hd?"HD texture turnaround review":"Character turnaround review")+'</h2>'+
     '<p>Generation is paused. Check that the same character, clothing and pose appear in every image. The front must face forward; left must face screen-left; back must show the back of the head and heels; right must face screen-right. Head and body must agree.</p>'+
+    '<p>Click a view to zoom. Compare eye alignment, head size, shoulders, arm length and hand position. Check visible fingers and thumbs, separated limbs, matching seams and complete boots.</p>'+
     '<div class="turnaround-grid">'+names.map((angle,i)=>{
       const file=hd?"01_hd_"+angle+".png":angle==="front"?"01_reference.png":"01_view_"+angle+".png";
       const frame=frames.find(f=>f.file===file)?.image;
       return '<div class="turnaround-card"><strong>'+["Front","Left profile","Rear","Right profile"][i]+'</strong>'+
         (frame&&/^data:image\/jpeg;base64,/.test(frame)?'<button type="button" class="turnaround-image" data-review-image="'+file+'" title="Inspect full preview"><img alt="'+angle+' character view" src="'+esc(frame)+'"></button>':'<div class="turnaround-missing">Preview unavailable</div>')+
-        (hd||angle!=="front"?'<button type="button" data-redo-review-view="'+angle+'" '+(disabled?"disabled":"")+'>Regenerate '+angle+'</button>':'<small>Reference retained; use a new character version if the reference itself is wrong.</small>')+'</div>';
-    }).join("")+'</div><p class="muted">Only the rejected view is regenerated with a fresh seed. Check the complete set again before approval.</p><div class="actions"><button type="button" class="primary" data-action="run-character-job" '+(disabled||!ready?"disabled":"")+'>Approve all four views &amp; continue</button></div></section>';
+        ('<button type="button" data-redo-review-view="'+angle+'" '+(disabled?"disabled":"")+'>'+(!hd&&angle==="front"?"Regenerate all from a new front":"Regenerate "+angle)+'</button>')+'</div>';
+    }).join("")+'</div><p class="muted">Regenerating a profile, the back or an HD image changes only that view. Replacing the original front rebuilds all four. Check the set before approving.</p><div class="actions"><button type="button" class="primary" data-action="run-character-job" '+(disabled||!ready?"disabled":"")+'>Approve all four views &amp; continue</button></div></section>';
 }
 export function pipelinePanel(name:string,saved:boolean,dirty:boolean){
   const j=jobFor(name),q=queuedFor(name),running=j?.phase==="running",completed=j?.completed||[];

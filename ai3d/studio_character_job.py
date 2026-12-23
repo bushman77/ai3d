@@ -14,7 +14,8 @@ from pipelines.image_to_3d import STAGES, main as generate
 CHECKPOINTS = {"reference", "views", "shape", "paint", "game", "rig", "report"}
 MODES = ("manual", "guided", "automatic")
 STATE = ".studio-job.json"
-VIEW_GATES = {"views": ("left", "back", "right"), "texture-views": ("front", "left", "back", "right")}
+ANGLES = ("front", "left", "back", "right")
+VIEW_GATES = {"views": ANGLES, "texture-views": ANGLES}
 REVIEW_ACTIONS = ("continue", "approve", "front", "left", "back", "right")
 
 def review_plan(completed, mode, old, action):
@@ -31,6 +32,11 @@ def review_plan(completed, mode, old, action):
     elif action != "continue":
         if not gate or old.get("phase") != "view_review" or action not in VIEW_GATES[gate]:
             raise ValueError("Only a view in the current unapproved turnaround may be regenerated")
+        if gate == "views" and action == "front":
+            # All three profiles depend on this image. Change the seed once,
+            # then let their input fingerprints invalidate the dependent views.
+            completed.clear()
+            return ["reference", "views"], [], ["--redo-view", "front"], None
         completed.pop()
         return [gate], approvals, ["--redo-view" if gate == "views" else "--redo-hd-view", action], None
     if gate:
@@ -81,6 +87,55 @@ def validate_turnaround(home, stage):
         if digest in seen:
             raise RuntimeError(f"Exact duplicate views: {seen[digest]} and {filename}; regenerate one.")
         seen[digest] = filename
+
+def check_studio_views(cfg):
+    # The CLI also supports intentional single-view builds. Studio promises
+    # a four-view character and must not silently discard approved inputs.
+    if (not cfg["views"]["enabled"] or sorted(cfg["views"]["angles"]) != sorted(ANGLES[1:])
+            or cfg["shape"]["model"] not in ("auto", "mv", "mv-turbo")
+            or not cfg["texture_views"]["enabled"] or not cfg["texture_views"]["upscale"]
+            or not cfg["retopo"]["enabled"]):
+        raise RuntimeError("Studio needs left, back and right views, a multi-view shape model, "
+                           "HD texture views and game mesh baking. Check config/default.json.")
+
+
+def cutout_problems(home, hd=False):
+    """Check the actual subject masks, not the uncropped image canvas."""
+    problems = []
+    for angle in ANGLES:
+        stem = ("02_hd_cutout_" + angle if hd else
+                "02_cutout" if angle == "front" else "02_cutout_" + angle)
+        try:
+            validate_png(home / (stem + ".png"))
+            info = json.loads((home / (stem + ".json")).read_text(encoding="utf-8"))
+            if info["bbox"] is None:
+                problems.append(f"{angle} has no visible subject")
+                continue
+            x0, y0, x1, y1 = info["bbox"]
+            w, h = info["size"]
+            if not (0 <= x0 < x1 <= w and 0 <= y0 < y1 <= h):
+                problems.append(f"{angle} has an invalid outline")
+                continue
+            edges = [key for key, hit in (("top", y0 <= 1), ("bottom", y1 >= h-1),
+                     ("left", x0 <= 1), ("right", x1 >= w-1)) if hit]
+            if edges:
+                problems.append(f"{angle} touches the {' and '.join(edges)} edge")
+        except (OSError, RuntimeError, ValueError, TypeError, KeyError):
+            problems.append(f"{angle} has a missing or unreadable cutout")
+    return problems
+
+
+def projection_problems(home):
+    """A successful bake can still have rejected an entire view."""
+    stats = json.loads((home / "stats" / "game.json").read_text(encoding="utf-8"))
+    records = {v["view"]: v for v in stats["projected_views"]}
+    issues = []
+    for angle in ANGLES:
+        view = records.get(angle)
+        if not view or view.get("skipped") or not view.get("vertices_seen"):
+            issues.append(f"{angle} was not projected onto the mesh")
+    return issues
+
 
 def write_json(path, data):
     fd, name = tempfile.mkstemp(prefix=".job-", dir=path.parent)
@@ -142,6 +197,10 @@ def run_job(root, name, mode, unit, runtimes, performance, review_action="contin
         if review_action == "approve":
             try:
                 validate_turnaround(home, completed[-1])
+                if completed[-1] == "texture-views":
+                    issues = cutout_problems(home, hd=True)
+                    if issues:
+                        raise RuntimeError(" · ".join(issues) + ". Regenerate the affected HD view.")
             except (OSError, RuntimeError) as exc:
                 # Retain the review and reject approval without marking the
                 # checkpoint failed or overwriting any of its images.
@@ -164,7 +223,9 @@ def run_job(root, name, mode, unit, runtimes, performance, review_action="contin
                 prompt_path.write_text(prompt, encoding="utf-8")
             from pipelines.image_to_3d import arguments, settings, Plan
             parsed = arguments(args)
-            plan = Plan(parsed, settings(parsed))
+            cfg = settings(parsed)
+            check_studio_views(cfg)
+            plan = Plan(parsed, cfg)
             if any(stage in stages for stage in ("reference","views","texture-views")):
                 probe = subprocess.run([str(plan.sd_cli), "--help"], cwd=plan.sd_cli.parent,
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -176,6 +237,11 @@ def run_job(root, name, mode, unit, runtimes, performance, review_action="contin
                     args[args.index("--preview-mode")+1] = "none"
                     print("WARNING: Installed sd-cli lacks preview options; final image only.", flush=True)
             os.environ["AI3D_STUDIO_MANAGED_SCOPE"] = "1"
+            def return_to_views(stage, problems):
+                del completed[STAGES.index(stage)+1:]
+                approvals[:] = [approved for approved in approvals if approved != stage]
+                update("view_review", stage, " · ".join(problems) +
+                       ". Regenerate the affected view and check the full set again.")
             for stage in stages:
                 state.pop("resources", None)
                 update("running", stage, "Checking live resources for " + stage)
@@ -191,6 +257,7 @@ def run_job(root, name, mode, unit, runtimes, performance, review_action="contin
                         path.unlink(missing_ok=True)
                 print("[STUDIO STAGE] " + stage, flush=True)
                 generate([*args, *retry_args, "--stop-after", stage])
+                retry_args = []
                 # The existing runner checks nonempty artifacts. Verify the
                 # fixed image outputs have PNG framing before recording success.
                 expected = {"reference": ["01_reference.png"],
@@ -198,6 +265,16 @@ def run_job(root, name, mode, unit, runtimes, performance, review_action="contin
                             "texture-views": ["01_hd_front.png", "01_hd_left.png", "01_hd_back.png", "01_hd_right.png"]}
                 for filename in expected.get(stage, []):
                     validate_png(home / filename)
+                if stage == "cutout":
+                    issues = cutout_problems(home)
+                    if issues:
+                        return_to_views("views", issues)
+                        return
+                if stage == "game":
+                    issues = projection_problems(home)
+                    if issues:
+                        return_to_views("texture-views", issues)
+                        return
                 completed.append(stage)
                 budget["scope_usage"] = scope_usage()
                 update("running", stage, "Stage completed")

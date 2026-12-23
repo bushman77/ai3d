@@ -1,4 +1,4 @@
-# Character generation — CLI guide
+# Character generation in Studio and the CLI
 
 [Back to AI3D](../README.md) · [Dependencies](../DEPENDENCIES.md) · [Studio character creator](CHARACTER_CREATOR.md)
 
@@ -23,6 +23,23 @@ reference → views → cutout → shape → paint-mesh → paint → texture-vi
 | report | measurements, silhouette match, preview renders | `report.json`, `index.html`, `previews/` |
 
 Everything for a run lands in `outputs/<name>/`. Inputs are never modified.
+
+## Generate an NPC in Studio
+
+Under **Create → Characters → Create New**, describe a single character and their clothing. For example, try *An adult mining dispatcher with short greying hair, brown eyes and a navy work suit with orange cuffs and steel-toed boots.* Leave hand-held equipment for a separate asset.
+
+New drafts have **Add anatomy and pose guidance when saving** enabled. Expand the instructions to see the exact additions. Saving appends them to the editable prompts once. You can opt out for other poses. Existing drafts and previously generated assets keep their prompts. For a small reference such as 384 × 576 at 12 steps, the optional detail button raises this draft to at least 512 × 768 and 16 steps. It does not change global settings.
+
+Use Guided mode for a new design. Inspect eye alignment, head size, separated arms, visible fingers and boot clearance before proceeding. Studio pauses for both the reconstruction views and the HD texture views in every mode.
+
+![Studio four-view review illustrated with renders of the existing Juno Rook GLB](images/character-turnaround.png)
+
+- Click any image and use **Zoom in**. Verify that the head, torso and toes point in the same direction, both profiles face opposite edges and the rear shows the nape and heels. Compare proportions, hand poses, clothing and equipment placement across all four.
+- Retry an individual profile, rear or HD image when necessary. **Regenerate all from a new front** replaces the initial reference and all three dependent views after confirmation. It is available during the first four-view review.
+- Empty or cropped cutouts return to review. If the game mesh rejects a texture projection, Studio identifies the affected side and reopens HD review before rigging. A consistently poor match may require a fresh design with a simpler silhouette.
+- The final gallery in `outputs/<name>/index.html` includes all four directions, close-ups of the face and both hands on rigged characters, and pose previews. Click a frame for the full image. The example above uses existing 3D renders to illustrate the interface. In a generation job the review cards show the actual generated images.
+
+The human review is important. The automated checks cannot count fingers, identify a swapped left and right image or guarantee a correct face. The command-line workflow below has separate settings and can intentionally use fewer views.
 
 ## One command: `make_character.sh`
 

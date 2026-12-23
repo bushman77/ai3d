@@ -1,7 +1,20 @@
+import sys
 import unittest
 from ai3d.studio_character_job import selected_stages, review_plan, validate_turnaround, STAGES
 
 class CharacterJobTests(unittest.TestCase):
+    def test_studio_does_not_drop_approved_views(self):
+        from ai3d.config import load_profile
+        from ai3d.studio_character_job import check_studio_views
+        check_studio_views(load_profile())
+        for key, value in [("shape.model", "mini"), ("views.angles", ["left","back"]),
+                           ("texture_views.upscale", False), ("retopo.enabled",False)]:
+            cfg=load_profile()
+            section, field=key.split(".")
+            cfg[section][field]=value
+            with self.assertRaisesRegex(RuntimeError, "multi-view"):
+                check_studio_views(cfg)
+
     def test_manual(self):
         self.assertEqual(selected_stages([], "manual"), ["reference"])
         self.assertEqual(selected_stages(["reference"], "manual"), ["views"])
@@ -43,9 +56,18 @@ class CharacterJobTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review_plan(list(STAGES[:2]), "automatic", {}, "approve")
         with self.assertRaises(ValueError):
-            review_plan(list(STAGES[:2]), "automatic", {"phase":"view_review"}, "front")
+            review_plan(list(STAGES[:2]), "automatic", {"phase":"view_review"}, "diagonal")
         with self.assertRaises(ValueError):
             review_plan(list(STAGES[:3]), "automatic", {"phase":"view_review"}, "left")
+
+    def test_reference_retry_rebuilds_all_dependent_views(self):
+        completed = list(STAGES[:2])
+        stages, approvals, args, gate = review_plan(completed, "guided", {"phase":"view_review"}, "front")
+        self.assertEqual(stages, ["reference", "views"])
+        self.assertEqual(args, ["--redo-view", "front"])
+        self.assertEqual(completed, [])
+        self.assertFalse(approvals)
+        self.assertIsNone(gate)
 
     def test_duplicate_turnaround_cannot_be_approved(self):
         import tempfile
@@ -61,3 +83,94 @@ class CharacterJobTests(unittest.TestCase):
             (home / filenames[3]).write_bytes((home / filenames[1]).read_bytes())
             with self.assertRaisesRegex(RuntimeError, "Exact duplicate views"):
                 validate_turnaround(home, "views")
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Studio generation uses Linux scopes")
+class StudioTurnaroundTests(unittest.TestCase):
+    """Exercise the actual job state machine without loading inference models."""
+
+    def setUp(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from ai3d import studio_character_job as jobs
+        self.jobs = jobs
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.home = self.root / "outputs" / "crew"
+        self.home.mkdir(parents=True)
+        (self.home/jobs.STATE).write_text(json.dumps({"phase":"paused","completed":[]}))
+        (self.home/"stats").mkdir()
+        generation = dict(width=512,height=768,steps=16,cfg_scale=2.5,seed=42,
+                          preview_mode="none",preview_interval=2)
+        design = dict(name="crew",positive_prompt="pilot",negative_prompt="blur",generation=generation)
+        (self.home/"character_design.json").write_text(json.dumps(design))
+        for i, side in enumerate(jobs.ANGLES):
+            for hd in (False, True):
+                filename = ("01_hd_"+side if hd else "01_reference" if side=="front" else "01_view_"+side)
+                # Use the same PNG framing contract as the checkpoint reader.
+                data = b"\x89PNG\r\n\x1a\n"+bytes([i])+b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
+                (self.home/(filename+".png")).write_bytes(data)
+                name = "02_hd_cutout_"+side if hd else "02_cutout"+("" if side=="front" else "_"+side)
+                (self.home/(name+".png")).write_bytes(data)
+                (self.home/(name+".json")).write_text(json.dumps({"size":[512,768],"bbox":[40,27,450,741]}))
+        self.calls = []
+        for name, result in [("apply_stage_limits",{}), ("scope_usage",{}), ("read_registry",{})]:
+            stub=patch.object(jobs,name,return_value=result)
+            stub.start()
+            self.addCleanup(stub.stop)
+        generate=patch.object(jobs,"generate",side_effect=self.calls.append)
+        generate.start()
+        self.addCleanup(generate.stop)
+        probe=patch.object(jobs.subprocess,"run")
+        probe.start().return_value.stdout="--diffusion-model --backend"
+        self.addCleanup(probe.stop)
+
+    def job(self, action="continue"):
+        import json
+        self.jobs.run_job(self.root,"crew","automatic","unit",{}, {}, action)
+        return json.loads((self.home/self.jobs.STATE).read_text())
+
+    def test_front_seed_is_replaced_once(self):
+        self.assertEqual(self.job()["phase"],"view_review")
+        self.calls.clear()
+        self.assertEqual(self.job("front")["stage"],"views")
+        self.assertEqual([call[-1] for call in self.calls],["reference","views"])
+        self.assertIn("--redo-view",self.calls[0])
+        self.assertNotIn("--redo-view",self.calls[1])
+
+    def test_cropped_or_empty_subject_stops_before_shape(self):
+        import json
+        self.job()
+        bad=self.home/"02_cutout_right.json"
+        for bbox in [None,[50,0,460,760]]:
+            bad.write_text(json.dumps({"size":[512,768],"bbox":bbox}))
+            state=self.job("approve")
+            self.assertEqual(state["phase"],"view_review")
+            self.assertEqual(state["completed"],["reference","views"])
+            self.assertEqual(state["review_approved"],[])
+            self.assertIn("right",state["message"])
+            self.assertNotIn("shape",[call[-1] for call in self.calls])
+
+    def test_hd_cutout_and_failed_projection_block_rigging_until_fixed(self):
+        import json
+        self.job()
+        self.assertEqual(self.job("approve")["stage"],"texture-views")
+        bad=self.home/"02_hd_cutout_left.json"
+        old=bad.read_bytes()
+        bad.unlink()
+        self.assertIn("left",self.job("approve")["message"])
+        bad.write_bytes(old)
+        stats=self.home/"stats"/"game.json"
+        projections=[dict(view=k,vertices_seen=.3) for k in self.jobs.ANGLES]
+        stats.write_text(json.dumps({"projected_views":projections[:3]}))
+        state=self.job("approve")
+        self.assertEqual(state["review_approved"],["views"])
+        self.assertEqual(state["phase"],"view_review")
+        self.assertIn("right",state["message"])
+        self.assertNotIn("rig",[call[-1] for call in self.calls])
+        self.assertEqual(self.job("right")["stage"],"texture-views")
+        stats.write_text(json.dumps({"projected_views":projections}))
+        self.assertEqual(self.job("approve")["phase"],"completed")

@@ -217,7 +217,7 @@ def uv_islands(bm, uv):
 
 
 def boost_head_uvs(obj, boost):
-    """Enlarge UV islands above the neck; returns the head's share of UV area."""
+    """Reserve extra texture resolution for head and outstretched hands."""
     import bmesh
     bm = bmesh.from_edit_mesh(obj.data)
     uv = bm.loops.layers.uv.verify()
@@ -232,24 +232,34 @@ def boost_head_uvs(obj, boost):
             total += abs(sum(a.x * b.y - b.x * a.y for a, b in zip(pts, pts[1:] + pts[:1]))) / 2
         return total
 
-    head_area = all_area = 0.0
+    # Work on whole islands so no new seams cross the fingers. Only allocate
+    # the hand bonus when the arms extend clearly outside the torso.
+    xs = [v.co.x for v in bm.verts if zmin+.28*height < v.co.z < neck]
+    xmin, xmax = (min(xs), max(xs)) if xs else (0, 0)
+    head_area = hand_area = total = 0.0
     for island in uv_islands(bm, uv):
-        mean_z = sum(f.calc_center_median().z for f in island) / len(island)
-        a = area(island)
-        all_area += a
-        if mean_z < neck:
-            continue
-        if boost != 1.0:
+        centers = [f.calc_center_median() for f in island]
+        x = sum(c.x for c in centers) / len(centers)
+        z = sum(c.z for c in centers) / len(centers)
+        head = z >= neck
+        hand = (not head and z > zmin+.28*height and xmax-xmin > .38*height
+                and min(x-xmin,xmax-x) < .065*height)
+        scale = boost if head else min(1.55, boost) if hand else 1.0
+        allocated = area(island) * scale**2
+        total += allocated
+        if head:
+            head_area += allocated
+        if hand:
+            hand_area += allocated
+        if scale != 1.0:
             loops = [loop for f in island for loop in f.loops]
             cx = sum(lp[uv].uv.x for lp in loops) / len(loops)
             cy = sum(lp[uv].uv.y for lp in loops) / len(loops)
             for lp in loops:
-                lp[uv].uv.x = cx + (lp[uv].uv.x - cx) * boost
-                lp[uv].uv.y = cy + (lp[uv].uv.y - cy) * boost
-        head_area += a * boost * boost
+                lp[uv].uv.x = cx + (lp[uv].uv.x - cx) * scale
+                lp[uv].uv.y = cy + (lp[uv].uv.y - cy) * scale
     bmesh.update_edit_mesh(obj.data)
-    rest = all_area - head_area / (boost * boost) if boost else all_area
-    return head_area / max(1e-9, head_area + rest)
+    return head_area / max(1e-9, total), hand_area / max(1e-9, total)
 
 
 def unwrap(obj, head_boost=1.0):
@@ -395,7 +405,7 @@ def main():
     shrinkwrap(low, shell)
     select_only([low])
     bpy.ops.object.shade_smooth()
-    head_share = unwrap(low, a.head_boost)
+    head_share, hand_share = unwrap(low, a.head_boost)
     uv_main = low.data.uv_layers.active.name
 
     # --- bake setup -------------------------------------------------------
@@ -492,6 +502,7 @@ def main():
         "low_triangles": triangle_count(low),
         "texture_size": size,
         "head_uv_share": round(head_share, 3),
+        "hand_uv_share": round(hand_share, 3),
         "image_format": a.image_format,
         "baked": baked,
         "source_gutters_filled": gutters,

@@ -95,24 +95,26 @@ VIEW_PROMPTS = {
 }
 VIEW_SUFFIX = (
     " Full body from the top of the head to the soles of the feet, centred, orthographic "
-    "character turnaround sheet style, no perspective distortion, plain light-gray "
-    "background, soft even lighting, nothing else in the image."
+    "studio photograph of one figure on a plain light-gray background. Keep clear margins "
+    "above the scalp and below both soles. Keep the same head-to-body ratio, shoulder "
+    "width, elbow, wrist and knee heights, hand size, finger pose and clothing seams. "
+    "Soft even lighting. A single view only, no panel layout, captions or extra figures."
 )
 
 
 UPSCALE_PROMPT = (
     "Recreate this exact image at a higher resolution with crisp, sharp detail. Keep the "
     "identical character, pose, framing, proportions, colours, lighting and background. "
-    "Sharpen the face, eyes, eyebrows, lips, hair strands, seams and the edges of the "
-    "fabric panels. Preserve the exact viewing angle and screen-facing direction of "
+    "Refine only visible details, including hand contours, fingers, hair and clothing seams. "
+    "Keep both wrists, the crown and the soles in frame. Preserve the exact viewing angle and screen-facing direction of "
     "the source. Never rotate or horizontally flip the character. Do not add, remove or move anything."
 )
 
 
 HD_ORIENTATION = {
-    "front": "Keep the head and torso facing directly toward the camera.",
+    "front": "Keep the head and torso facing directly toward the camera. Preserve eye alignment, mouth shape and facial identity.",
     "left": "Keep the whole body and head facing screen-left; the nose and toes point toward the left edge.",
-    "back": "Keep the whole head and body facing away; only the back of the head and heels are visible. No face or eyes.",
+    "back": "Keep the whole head and body facing away; show the nape, rear garment seams, hands in the original pose and both heels. No face or eyes.",
     "right": "Keep the whole body and head facing screen-right; the nose and toes point toward the right edge.",
 }
 
