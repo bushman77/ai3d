@@ -13,6 +13,7 @@ import unittest
 
 from ai3d.blender.commands import blender_command
 from ai3d.export.validation import readable_glb
+from ai3d.repair_character import repair
 
 BLENDER = os.environ.get("AI3D_BLENDER") or shutil.which("blender")
 FIXTURE = Path(__file__).with_name("blender_fixture.py")
@@ -100,7 +101,8 @@ class BlenderStageTests(unittest.TestCase):
         self.assertEqual(q["mesh"]["pieces"], 1)
         self.assertEqual(q["mesh"]["boundary_edges"], 0)
         self.assertEqual(q["rig"]["bones"], 25)
-        for view in ("front", "left", "back", "right", "face", "left_hand", "right_hand"):
+        for view in ("front", "left", "back", "right", "face", "face_threequarter",
+                     "face_left", "face_back", "face_right", "left_hand", "right_hand"):
             image = f"{rigged.stem}_{view}.png"
             self.assertIn(image, q["previews"])
             self.assertTrue((self.dir / image).is_file())
@@ -165,6 +167,9 @@ class BlenderStageTests(unittest.TestCase):
         projected = {v["view"]: v for v in self.stats("proj.json")["projected_views"]}
         self.assertEqual(projected["left"]["camera"], [1.0, 0.0, 0.0])
         self.assertEqual(projected["right"]["camera"], [-1.0, 0.0, 0.0])
+        self.assertGreater(projected["front"]["head_detail_vertices"], 0)
+        for angle in ("left", "right", "back"):
+            self.assertEqual(projected[angle]["head_detail_vertices"], 0)
         for v in projected.values():
             self.assertGreater(v["outline_match"], 0.9)
 
@@ -186,6 +191,45 @@ class BlenderStageTests(unittest.TestCase):
         proj = sharpness(self.dir / "proj_textures" / "basecolor.png")
         self.assertLess(plain, 0.01, "grey source bakes flat")
         self.assertGreater(proj, 0.03, f"projected views carry the checker detail ({proj})")
+
+    def test_repair_keeps_skin_clips_and_original_files(self):
+        home = self.dir / "pilot"
+        home.mkdir()
+        painted = home / "05_painted.glb"
+        game = home / "06_game.glb"
+        rig = home / "07_rigged.glb"
+        shutil.copyfile(self.dir / "mannequin-y.glb", painted)
+        blender([BLENDER, "--background", "--factory-startup", "--python-exit-code", "1",
+                 "--python", str(Path(__file__).with_name("blender_views.py")), "--",
+                 str(painted), str(home)])
+        (home / "view_front.png").rename(home / "02_hd_cutout_front.png")
+        self.stage("retopo_bake.py", ["--input", painted, "--output", game, "--target-faces",
+                                      2000, "--texture-size", 256, "--samples", 1])
+        self.stage("rig.py", ["--input", game, "--output", rig])
+        original = {path: path.read_bytes() for path in (painted, game, rig)}
+        (self.dir / "pilot_repaired").mkdir()
+        out = repair(home, BLENDER, "hd", home / "view_right.png")
+        self.assertEqual(out.name, "pilot_repaired_2")
+        for path, content in original.items():
+            self.assertEqual(path.read_bytes(), content)
+        for path in (game, rig):
+            new = out / path.name
+            a, b = gltf_json(path), gltf_json(new)
+            for key in ("meshes", "accessors", "skins", "animations", "nodes"):
+                self.assertEqual(a.get(key), b.get(key))
+
+            def buffers(file, doc):
+                data = file.read_bytes()
+                payload = data[28 + int.from_bytes(data[12:16], "little"):]
+                return [payload[v.get("byteOffset", 0):][:v["byteLength"]]
+                        for v in doc["bufferViews"]]
+
+            tex = a["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+            base = a["images"][a["textures"][tex]["source"]]["bufferView"]
+            old, updated = buffers(path, a), buffers(new, b)
+            self.assertEqual([i for i in range(len(old)) if old[i] != updated[i]], [base])
+        self.stage("quality.py", ["--mesh", out / rig.name, "--stats", out / "check.json"])
+        self.assertEqual(json.loads((out / "check.json").read_text())["rig"]["bones"], 25)
 
     def test_backwards_character_is_turned(self):
         src = self.dir / "mannequin+y.glb"

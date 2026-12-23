@@ -256,6 +256,11 @@ def main():
                 out = a.previews / f"{stem}_{label}.png"
                 render_view(cam, meshes, "front", out, detail=(center, size))
                 rendered.append(out.name)
+                if label == "face":
+                    for angle in ("threequarter", "left", "back", "right"):
+                        out = a.previews / f"{stem}_face_{angle}.png"
+                        render_view(cam, meshes, angle, out, detail=(center, size))
+                        rendered.append(out.name)
         stats["previews"] = rendered
 
     print("[quality]", stats, flush=True)

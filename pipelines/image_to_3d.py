@@ -464,7 +464,7 @@ def main(argv: list[str] | None = None, *, prog: str | None = None):
         cmd = build_finalize_command(plan.blender, FINALIZE_SCRIPT, painted, game,
                                      G["target_faces"] * 2)
     game_scripts = [BLENDER_SCRIPTS / n for n in
-                    ("retopo_bake.py", "project.py", "project_sides.py")]
+                    ("retopo_bake.py", "project.py", "project_sides.py", "rig.py")]
     runner.run_cmd("game", [painted, *[p for _, p in project_views], *game_scripts], [game],
                    {"retopo": G, "seed": seed, "views": [k for k, _ in project_views]}, cmd)
     if not wants("rig"):
@@ -570,6 +570,9 @@ def warnings_for(stats: dict) -> list[str]:
     if g.get("low_pieces") and g.get("shape_pieces") and g["low_pieces"] > g["shape_pieces"]:
         out.append(f"game mesh has {g['low_pieces']} pieces but the shape had "
                    f"{g['shape_pieces']}: a limb came loose")
+    if any(v["view"] == "front" and v.get("head_detail_vertices") == 0
+           for v in g.get("projected_views", [])):
+        out.append("Front view did not fit the head. Inspect the Paint3D face in the previews.")
     skipped = [v["view"] for v in g.get("projected_views", []) if v.get("skipped")]
     if skipped:
         out.append("views not projected (cut off, or outline did not match the mesh): "

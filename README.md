@@ -67,6 +67,35 @@ Studio uses Tauri 2, Rust and a TypeScript/Vite frontend.
 Existing software and models can be selected rather than downloaded again.
 Inference provider, compute backend, model and capability are separate concepts.
 
+### Repair a duplicated face on a generated character
+
+Check the same angle in `05_painted.glb` and `06_game.glb`. If the painted
+character has one face and the game mesh has two, run this from the repo
+root with the character's output folder name.
+
+```bash
+python3 -m ai3d.repair_character earth_shuttle_attendant_v1
+```
+
+This uses Blender on CPU with the existing 05, 06 and 07 GLBs and
+`02_hd_cutout_front.png`. Open the new `outputs/earth_shuttle_attendant_v1_repaired/07_rigged.glb`
+in Studio. Repeated repairs create numbered folders. The original folder,
+rig, weights and clips are preserved. The repair replaces the embedded
+base colour with a PNG, so file size may increase. It does not recreate
+a Blender project or fix malformed geometry.
+
+- Use `--source original` for the original `02_cutout.png` if the HD redraw
+  changed the face. Use `--source paint` to restore the lower-detail painted face.
+- For sharper ears, first check a full-body transparent side cutout visually.
+  If the nose points to the right edge and only one eye is visible, add
+  `--profile outputs/earth_shuttle_attendant_v1/02_hd_cutout_right.png`.
+  This mirrors that strip onto both sides. Skip it for asymmetric hair or gear.
+- Set `--blender /path/to/blender` for a custom installation.
+
+New bakes use a separate fit across the brow for front detail. Side and
+rear pictures still contribute to the outfit. Inspect the face close-ups
+from each angle in the report before using the rig in a game.
+
 ### Implementation boundaries
 
 Studio's inventory and configuration interfaces are ahead of its job execution

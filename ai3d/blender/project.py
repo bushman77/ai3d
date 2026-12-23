@@ -9,7 +9,9 @@ Paint3D colour stays. The result is baked into the game mesh's own UVs.
 
 Alignment is automatic: the character's outline in each picture is fitted
 to the mesh outline seen from that side, and side views are flipped
-whichever way matches the mesh better.
+whichever way matches the mesh better. Above the collar, use the original
+Paint3D texture with detail from just the front of the face. An otherwise
+good silhouette match does not guarantee a correctly turned head.
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from project_sides import pair_sides  # noqa: E402
+from rig import facing_sign  # noqa: E402
 
 # camera direction (from the character towards the camera), image-right axis
 FRONT = (Vector((0, -1, 0)), Vector((1, 0, 0)))
@@ -139,11 +142,39 @@ def choose_side_orientations(masks, tree, lo, hi):
             for kind, side in picked.items()}
 
 
+def smooth(a, b, x):
+    t = max(0., min(1., (x - a) / (b - a)))
+    return t * t * (3 - 2 * t)
+
+
+def head_fit(world, lo, height, mask, bbox, right):
+    """Match the cranium across the brow, independent of the arm span.
+
+    Upright human in A/T pose, like the rig and UV stages. Refuse implausible
+    widths rather than mapping shoulders or a raised hand across the face.
+    """
+    _, _, bottom, top = bbox
+    h = top - bottom
+    band = mask[top - round(.09*h):top - round(.03*h)]
+    columns = np.flatnonzero(band.any(axis=0))
+    points = [p for p in world if .91 < (p.z - lo.z) / height < .97]
+    if len(columns) < 2 or len(points) < 4:
+        return None
+    xs = [p.dot(right) for p in points]
+    width = max(xs) - min(xs)
+    pixels = int(columns[-1] - columns[0]) + 1
+    if not (.05 < width/height < .18 and .05 < pixels/h < .18):
+        return None
+    return (min(xs), width, int(columns[0]), pixels)
+
+
 def project(low, views, base_image, uv_main, *, power=3.0, base_weight=0.02, samples=1,
-            min_match=0.7):
+            min_match=0.7, original_body=None, profile=None):
     """Bake a projection-blended colour over `base_image` (in place).
 
     views: list of (kind, path). Returns per-view stats.
+    For repairs original_body supplies the existing uniform in the same UVs.
+    Optional profile is a manually checked, nose-right cutout for both ears.
     """
     mesh = low.data
     mw = low.matrix_world
@@ -154,6 +185,22 @@ def project(low, views, base_image, uv_main, *, power=3.0, base_weight=0.02, sam
     lo = Vector((min(p.x for p in world), min(p.y for p in world), min(p.z for p in world)))
     hi = Vector((max(p.x for p in world), max(p.y for p in world), max(p.z for p in world)))
     height = (hi.z - lo.z) or 1.0
+
+    # Use the same orientation convention as rig.py, before rigging moves the mesh.
+    backwards = facing_sign(world, lo.z, height) > 0
+    head = [p for p in world if p.z > lo.z + height * .90]
+    ys = [p.y for p in head] or [lo.y, hi.y]
+    y_min, y_max = min(ys), max(ys)
+    depth = y_max - y_min or 1.
+    depths = [(y_max - p.y if backwards else p.y - y_min) / depth for p in world]
+    collar = [smooth(.835, .865, (p.z - lo.z) / height) for p in world]
+    if profile and original_body is not None:
+        # Keep the old collar below the nape but cover both old ears fully.
+        collar = [smooth(.848 + .023 * smooth(.5, .78, d), .889, (p.z - lo.z) / height)
+                  for p, d in zip(world, depths)]
+    elif original_body is not None:
+        # The existing nape and ears are usually sharper than the paint pass.
+        collar = [c * (1 - smooth(.46, .64, d)) for c, d in zip(collar, depths)]
 
     mat = bpy.data.materials.new("AI3D_PROJECT")
     mat.use_nodes = True
@@ -169,7 +216,7 @@ def project(low, views, base_image, uv_main, *, power=3.0, base_weight=0.02, sam
         tex = nodes.new("ShaderNodeTexImage")
         tex.image = image
         tex.extension = "EXTEND"
-        tex.interpolation = "Cubic"
+        tex.interpolation = "Closest" if image is original_body else "Cubic"
         links.new(uvn.outputs["UV"], tex.inputs["Vector"])
         return tex.outputs["Color"]
 
@@ -194,6 +241,16 @@ def project(low, views, base_image, uv_main, *, power=3.0, base_weight=0.02, sam
         links.new(attr.outputs["Color"], sep.inputs["Color"])
         return sep.outputs[0]
 
+    def blend(a, b, name, weights):
+        attr = mesh.color_attributes.new(name, "FLOAT_COLOR", "POINT")
+        for i, weight in enumerate(weights):
+            attr.data[i].color = (weight, weight, weight, 1.)
+        node = nodes.new("ShaderNodeMixRGB")
+        links.new(weight_output(name), node.inputs[0])
+        links.new(a, node.inputs[1])
+        links.new(b, node.inputs[2])
+        return node.outputs[0]
+
     # The two side cameras are resolved together, before any painting, so they
     # can never land on the same side of the character.
     side_masks = {}
@@ -209,7 +266,8 @@ def project(low, views, base_image, uv_main, *, power=3.0, base_weight=0.02, sam
 
     base_w = nodes.new("ShaderNodeValue")
     base_w.outputs[0].default_value = base_weight
-    colour_sum = scale(uv_image(base_image, uv_main), base_w.outputs[0])
+    head_colour = uv_image(base_image, uv_main)
+    colour_sum = scale(head_colour, base_w.outputs[0])
     weight_sum = base_w.outputs[0]
     stats = []
 
@@ -226,7 +284,9 @@ def project(low, views, base_image, uv_main, *, power=3.0, base_weight=0.02, sam
             stats.append({"view": kind, "file": str(path), "skipped": True, "cut_off": edges})
             continue
         fit, to_cam, right = (side_choice[kind] if kind in side_choice
-                              else choose_orientation(kind, mask, tree, lo, hi))
+                              else choose_orientation(
+                                  {"front": "back", "back": "front"}[kind] if backwards else kind,
+                                  mask, tree, lo, hi))
         if fit < min_match:
             # A view that doesn't line up would paint colours onto the wrong
             # body parts; keep Paint3D's colour there instead.
@@ -236,16 +296,23 @@ def project(low, views, base_image, uv_main, *, power=3.0, base_weight=0.02, sam
             continue
         us = [p.dot(right) for p in world]
         u_lo, u_hi = min(us), max(us)
+        fit_head = head_fit(world, lo, height, mask, (x0, x1, y0, y1), right) if kind == "front" else None
         uv_name = f"proj_{kind}"
         layer = mesh.uv_layers.new(name=uv_name)
         for loop in mesh.loops:
             p = world[loop.vertex_index]
             un = (p.dot(right) - u_lo) / max(1e-6, u_hi - u_lo)
             vn = (p.z - lo.z) / height
-            layer.data[loop.index].uv = ((x0 + un * (x1 - x0)) / W, (y0 + vn * (y1 - y0)) / H)
+            x = x0 + un * (x1 - x0)
+            if fit_head:
+                start, width, left, pixels = fit_head
+                local = left + (p.dot(right) - start) * pixels / width
+                x += smooth(.855, .885, vn) * (local - x)
+            layer.data[loop.index].uv = (x / W, (y0 + vn * (y1 - y0)) / H)
         attr_name = f"w_{kind}"
         attr = mesh.color_attributes.new(attr_name, "FLOAT_COLOR", "POINT")
         seen = 0
+        face = [0.] * len(world)
         for i, (p, n) in enumerate(zip(world, normals)):
             facing = n.dot(to_cam)
             w = 0.0
@@ -254,20 +321,52 @@ def project(low, views, base_image, uv_main, *, power=3.0, base_weight=0.02, sam
                 if hit[0] is None:
                     w = facing ** power
                     seen += 1
+                    if fit_head and collar[i]:
+                        # A bumpy ear can point forward too. Limit by physical
+                        # depth as well as orientation and line of sight.
+                        d = depths[i]
+                        face[i] = smooth(.12, .55, facing) * (1 - smooth(.24, .46, d))
             attr.data[i].color = (w, w, w, 1.0)
         colour = uv_image(img, uv_name)
+        if fit_head:
+            head_colour = blend(head_colour, colour, "front_detail", face)
         wout = weight_output(attr_name)
         colour_sum = add(colour_sum, scale(colour, wout))
         weight_sum = add(weight_sum, wout, vector=False)
         stats.append({"view": kind, "file": str(path), "outline_match": round(fit, 3),
+                      "head_detail_vertices": sum(w > 0 for w in face),
                       "camera": [round(c, 2) for c in to_cam],
                       "vertices_seen": round(seen / max(1, len(world)), 3)})
+
+    if profile:
+        # A verified profile can restore ears, hair and sideburns. Use the same
+        # strip on both sides, tapering to zero before the eye and at the nape.
+        img, bbox, mask = load_view(Path(profile))
+        W, H = img.size
+        _, _, bottom, top = bbox
+        fit = head_fit(world, lo, height, mask, bbox, Vector((0, 1, 0)))
+        if not fit or top >= H - 1 or bottom <= 1:
+            raise RuntimeError("Expected an uncropped full-body profile")
+        _, _, left, pixels = fit
+        layer = mesh.uv_layers.new(name="profile_strip")
+        for loop in mesh.loops:
+            i = loop.vertex_index
+            v = (world[i].z - lo.z) / height
+            layer.data[loop.index].uv = ((left + (1 - depths[i]) * pixels) / W,
+                                         (bottom + v * (top - bottom)) / H)
+        weights = [smooth(.27, .365, d) * (1 - smooth(.76, .95, d))
+                   * smooth(.1, .55, abs(n.x)) for d, n in zip(depths, normals)]
+        head_colour = blend(head_colour, uv_image(img, layer.name), "ear_strip", weights)
 
     inv = nodes.new("ShaderNodeMath")
     inv.operation = "DIVIDE"
     inv.inputs[0].default_value = 1.0
     links.new(weight_sum, inv.inputs[1])
-    links.new(scale(colour_sum, inv.outputs[0]), emit.inputs["Color"])
+    body = (uv_image(original_body, uv_main) if original_body is not None
+            else scale(colour_sum, inv.outputs[0]))
+    # Mix after normalisation. Reducing side weights before normalisation
+    # still lets a single bad side dominate when other views are occluded.
+    links.new(blend(body, head_colour, "head_region", collar), emit.inputs["Color"])
 
     target = nodes.new("ShaderNodeTexImage")
     result = bpy.data.images.new("ai3d_projected", base_image.size[0], base_image.size[1],
@@ -299,5 +398,11 @@ def project(low, views, base_image, uv_main, *, power=3.0, base_weight=0.02, sam
             continue
         mesh.uv_layers.remove(mesh.uv_layers[f"proj_{item['view']}"])
         mesh.color_attributes.remove(mesh.color_attributes[f"w_{item['view']}"])
+    if profile:
+        mesh.uv_layers.remove(mesh.uv_layers["profile_strip"])
+        mesh.color_attributes.remove(mesh.color_attributes["ear_strip"])
+    for name in ("front_detail", "head_region"):
+        if name in mesh.color_attributes:
+            mesh.color_attributes.remove(mesh.color_attributes[name])
     return stats
 
