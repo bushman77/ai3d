@@ -14,7 +14,7 @@ const js = ts.transpileModule(source, {compilerOptions: {
 
 }
 const {bindAppearance, defaults, keys, readPreset, palettes,proportions}=await loadModule("appearance");
-const {bindStation,neutralRig}=await loadModule("station");
+const {bindStation,neutralRig,captureBindPose,restoreBindPose}=await loadModule("station");
 
 async function starter() {
   const bytes = await readFile(new URL("../src/characters/transit.glb", import.meta.url));
@@ -173,4 +173,69 @@ test("station joints keep edits during gestures, with no cumulative scaling",()=
   for (const clip of animations) assert.ok(clip.tracks[0].values.every(v=>Math.abs(v-1.21)<1e-6));
   apply(neutralRig());
   for (const clip of animations) assert.ok(clip.tracks[0].values.every(v=>v===1));
+});
+
+test("rest restores the rest pose; pausing a clip only freezes it", async () => {
+  const {scene, animations} = await starter();
+  const pose = captureBindPose(scene);
+  assert.ok(pose.length > 0, "the starter must expose nodes to snapshot");
+  // The starter is assembled from plain meshes, so its clip drives node
+  // transforms rather than bones. Find whichever node the clip actually moves.
+  const target = animations[0].tracks[0].name.split(".")[0];
+  const entry = pose.find(e => e.node.name === target);
+  assert.ok(entry, "the clip's target must be in the snapshot: " + target);
+  const node = entry.node;
+  const rest = entry.quaternion.clone();
+
+  const mixer = new AnimationMixer(scene);
+  const action = mixer.clipAction(animations[0]).play();
+  mixer.setTime(animations[0].duration * 0.37);
+  scene.updateMatrixWorld(true);
+  const moved = node.quaternion.clone();
+  assert.ok(rest.angleTo(moved) > 1e-6, "the clip must actually move this node");
+
+  // What the old Idle checkbox did: stop advancing the mixer. The pose stays
+  // frozen mid-clip, which is not the rest pose.
+  assert.ok(node.quaternion.angleTo(moved) < 1e-9);
+  assert.ok(node.quaternion.angleTo(rest) > 1e-6,
+    "merely not advancing the mixer leaves the character mid-animation");
+
+  // Move it away again and restore from the snapshot. The snapshot is what
+  // makes the result deterministic: three.js restores an action's own cached
+  // original value, which is captured when the action is first activated and
+  // so can already carry a slider edit, whereas the snapshot is taken from the
+  // file at load.
+  action.stop();
+  mixer.setTime(0);
+  node.quaternion.set(0.4, 0.1, 0.2, 0.887).normalize();
+  node.position.addScalar(0.25);
+  assert.ok(node.quaternion.angleTo(rest) > 1e-6);
+
+  restoreBindPose(pose);
+  assert.ok(node.quaternion.angleTo(rest) < 1e-9,
+    "restoring the rest pose puts the node back exactly");
+  for (const saved of pose) {
+    assert.ok(saved.node.position.distanceTo(saved.position) < 1e-9);
+    assert.ok(saved.node.scale.distanceTo(saved.scale) < 1e-9);
+  }
+});
+
+test("capturing a bind pose covers every bone of a station rig", () => {
+  const scene = new Group();
+  const root = new Bone();
+  root.name = "mixamorigHips";
+  const child = new Bone();
+  child.name = "mixamorigSpine";
+  child.position.set(0, 1, 0);
+  root.add(child);
+  scene.add(root);
+  const pose = captureBindPose(scene);
+  // The group itself plus both bones.
+  assert.equal(pose.length, 3);
+  const saved = pose.find(e => e.node === child);
+  child.position.set(5, 5, 5);
+  child.quaternion.set(0.3, 0, 0, 0.954);
+  restoreBindPose(pose);
+  assert.ok(child.position.distanceTo(saved.position) < 1e-9);
+  assert.ok(child.quaternion.angleTo(saved.quaternion) < 1e-9);
 });

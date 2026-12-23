@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
 import {guidedPrompts,positiveGuide,negativeGuide} from "./characterGuidance";
+import {qaPanel,runQa,resetQa,toggleQaCheck,qaTarget} from "./characterQa";
 import {loadIndustrial,industrialView,industrialClick,mountIndustrialPreview,industrialKindChange} from "./industrial";
 import {groups,designerGroups,groupFor,parentFor,pageLabel,pageTrail,type Page} from "./workspaceNavigation";
 import {loadSpacecraft,spacecraftView,spacecraftClick,mountSpacecraftPreview} from "./spacecraft";
@@ -363,6 +364,7 @@ function characterEditor(){
       </section>
       <div id="character-turnaround-review">${turnaroundReview(d.name)}</div>
       <div id="character-pipeline-panel">${pipelinePanel(d.name,characterSaved,characterDirty)}</div>
+      <div id="character-qa-panel">${qaPanel(d.name,characterSaved&&!!jobFor(d.name)?.completed.length)}</div>
     </form>`;
 }
 let creatorOpen=false;
@@ -392,7 +394,7 @@ const webgl = (() => {
   } catch { return "WebGL2 unavailable"; }
 })();
 function leaveEditor(){creatorOpen=false;unmountEditor?.();unmountEditor=null;selected=null;}
-function navigate(next: Page) { if(next==="Projects")projectManagerList(); navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Asset library"||awarePages.includes(next))void refreshAssetLibrary(); if(next==="Spacecraft")void loadSpacecraft(settings.repository,activeProject(settings.repository)?.id??"",()=>{if(page==="Spacecraft"&&!selected)render();}); if(next==="Industrial Equipment")void loadIndustrial(settings.repository,activeProject(settings.repository)?.id??"",()=>{if(page==="Industrial Equipment"&&!selected)render();}); if(next==="Publishing Sources")void openPublishingSources(()=>{if(page==="Publishing Sources")render();}); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
+function navigate(next: Page) { if(next==="Projects")projectManagerList(); navigationVersion++;leaveEditor();resetQa();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Asset library"||awarePages.includes(next))void refreshAssetLibrary(); if(next==="Spacecraft")void loadSpacecraft(settings.repository,activeProject(settings.repository)?.id??"",()=>{if(page==="Spacecraft"&&!selected)render();}); if(next==="Industrial Equipment")void loadIndustrial(settings.repository,activeProject(settings.repository)?.id??"",()=>{if(page==="Industrial Equipment"&&!selected)render();}); if(next==="Publishing Sources")void openPublishingSources(()=>{if(page==="Publishing Sources")render();}); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
 const previewFailures=new Map<string,string>();
 function art(p:Project){
   if(isDraft(p))return '<span class="project-art draft-art"><span aria-hidden="true">▤</span><small>Draft</small><span class="preview-state">Not generated</span></span>';
@@ -893,6 +895,20 @@ app.addEventListener("click",async event=>{
   if(target.dataset.queueAction){await queueAction(target.dataset.queueAction,target.dataset.queueId||null,refreshJobPanels);return;}
   if(target.dataset.cancelCharacterJob){await cancelJob(target.dataset.cancelCharacterJob,refreshJobPanels);return;}
   if(target.dataset.openCharacterJob){await openCharacter(target.dataset.openCharacterJob);return;}
+  if(target.dataset.qaAction){
+    if(!characterDesign||characterRepository!==settings.repository)return;
+    const action=target.dataset.qaAction as "inspect"|"repair"|"cancel";
+    if(action==="repair"&&!window.confirm(
+        "Repair publishes a new numbered revision beside this character. "+
+        "The original run, its images and any earlier repair are left exactly as they are.\n\nContinue?"))return;
+    await runQa(action,characterDesign.name,qaTarget().file,refreshQaPanel);
+    return;
+  }
+  if(target.dataset.qaExpand){toggleQaCheck(target.dataset.qaExpand);refreshQaPanel();return;}
+  if(target.dataset.qaOpenRevision){
+    await runQa("inspect",target.dataset.qaOpenRevision,"07_rigged.glb",refreshQaPanel);
+    return;
+  }
   if(target.dataset.action==="inspect-character-assets"){
     if(characterDesign&&!busy)await openCharacter(characterDesign.name,"inspect");
     return;
@@ -1065,6 +1081,11 @@ async function initializeWorkspace(managed=false){
     settings=await invoke<Settings>("initialize_workspace",{managed});resetJobView();
     starting=false;busy=false;void initializeHardware(()=>{if(page==="Settings")render();});await scan();
   } catch(e){starting=false;busy=false;message="";error=String(e);page="Settings";render();}
+}
+function refreshQaPanel(){
+  const panel=document.querySelector<HTMLElement>("#character-qa-panel");
+  if(!panel||!characterDesign||characterRepository!==settings.repository)return;
+  panel.innerHTML=qaPanel(characterDesign.name,true);
 }
 function refreshJobPanels(){
   const jobs=document.querySelector<HTMLElement>("#jobs-panel");

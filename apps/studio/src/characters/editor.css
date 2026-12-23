@@ -52,3 +52,12 @@
   .cc-options button {width:21px;height:21px}
   .cc-bar h1 {font-size:16px}
 }
+
+/* Pose control: an explicit rest entry beside the clips, so "not animating"
+   and "back at the bind pose" are visibly different choices. */
+.cc-pose { display: inline-flex; align-items: center; gap: .4rem; }
+.cc-pose select { max-width: 14rem; }
+.cc-current {
+  margin: .35rem 0 0; font-size: .82rem; opacity: .75;
+  text-align: center; font-variant-numeric: tabular-nums;
+}

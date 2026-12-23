@@ -10,6 +10,43 @@ export function neutralRig(): RigValues {
   return {HeadSize:0, Shoulders:0, Neck:0, Torso:0, Reach:0, Hands:0};
 }
 
+export type BindPose = {
+  node: THREE.Object3D; position: THREE.Vector3;
+  quaternion: THREE.Quaternion; scale: THREE.Vector3;
+}[];
+
+/** Snapshot the rest transform of every node, before any clip has played.
+ *
+ * Every node, not only bones: the built-in transit attendant is assembled from
+ * plain meshes and its clip drives their node transforms directly, so a
+ * bone-only snapshot would silently leave that character with no rest pose.
+ */
+export function captureBindPose(root: THREE.Object3D): BindPose {
+  const out: BindPose = [];
+  root.traverse(node => {
+    out.push({node, position: node.position.clone(),
+              quaternion: node.quaternion.clone(), scale: node.scale.clone()});
+  });
+  return out;
+}
+
+/** Put every node back to its rest transform.
+ *
+ * The editor's old Idle checkbox simply stopped advancing the mixer, which
+ * leaves the character frozen mid-clip rather than at rest, so pausing and
+ * returning to the rest pose have to be separate controls. Restoring from a
+ * snapshot taken at load is also deterministic in a way that relying on
+ * three.js is not: an action's cached "original" value is captured when the
+ * action is first activated, so it can already carry a slider edit.
+ */
+export function restoreBindPose(pose: BindPose) {
+  for (const entry of pose) {
+    entry.node.position.copy(entry.position);
+    entry.node.quaternion.copy(entry.quaternion);
+    entry.node.scale.copy(entry.scale);
+  }
+}
+
 // SpaceNova's generated characters have one texture set and Mixamo-style joints.
 // Expose only the controls we can apply to their known hierarchy.
 export function bindStation(gltf:GLTF) {

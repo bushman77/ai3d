@@ -4,7 +4,7 @@ import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {GLTFExporter} from "three/addons/exporters/GLTFExporter.js";
 import {invoke, isTauri} from "@tauri-apps/api/core";
 import {bindAppearance, defaults, groups, keys, palettes, proportions, readPreset, type Palette, type Section} from "./appearance";
-import {bindStation,neutralRig,rigControls} from "./station";
+import {bindStation,captureBindPose,neutralRig,restoreBindPose,rigControls,type BindPose} from "./station";
 import type {GLTF} from "three/addons/loaders/GLTFLoader.js";
 import starter from "./transit.glb?inline&url";
 import "./editor.css";
@@ -54,7 +54,8 @@ function markup() {
         <div class="cc-view" aria-label="3D preview"></div>
         <div class="cc-title"><span>EARTH FORWARD BASE</span><strong>Transit attendant</strong></div>
         <div class="cc-camera"><button data-closeup>Face</button><button data-full>Full body</button>
-          <label><input type="checkbox" data-idle checked> Idle</label></div>
+          <label class="cc-pose">Pose <select data-clip aria-label="Rest pose or animation clip"></select></label></div>
+        <p class="cc-current" role="status" data-current></p>
       </section>
       <section class="cc-tools">
         <div data-starter>
@@ -117,7 +118,7 @@ export function mountCreator(root: HTMLElement) {
   const presets=get<HTMLSelectElement>("[data-presets]");
   const name=get<HTMLInputElement>("[data-name]");
   const headset=get<HTMLInputElement>("[data-comms]");
-  const idle=get<HTMLInputElement>("[data-idle]");
+  const clipPicker=get<HTMLSelectElement>("[data-clip]");
   const save=get<HTMLButtonElement>("[data-export]");
   const open=get<HTMLButtonElement>("[data-import]");
   const file=get<HTMLInputElement>("[data-file]");
@@ -130,6 +131,31 @@ export function mountCreator(root: HTMLElement) {
   let template:GLTF,apply:ReturnType<typeof bindAppearance>|undefined;
   let station:{model:GLTF; bytes:ArrayBuffer; update:ReturnType<typeof bindStation>; height:number}|undefined;
   let view:Section="body",lastFit=0;
+  // Pausing an animation leaves the skeleton wherever the clip stopped. A rest
+  // control has to put every bone back to its bind transform, so the bind pose
+  // is captured before anything is ever played.
+  const REST="__rest__";
+  let bindPose:BindPose=[];
+  let activeClip=REST,sourceLabel="transit.glb (built in)";
+  function describe() {
+    const label=activeClip===REST?"Rest pose (bind pose)":"Playing "+activeClip;
+    get("[data-current]").textContent=sourceLabel+" · "+label;
+  }
+  function setPose(name:string) {
+    const gltf=station?.model??template;
+    activeClip=name;
+    mixer?.stopAllAction();
+    if (name===REST) {
+      // Stop, then put the skeleton back; stopping alone does not.
+      restoreBindPose(bindPose);
+      refresh();
+    } else {
+      const clip=gltf.animations.find(c=>c.name===name);
+      if (clip&&mixer) {mixer.clipAction(clip).reset().play();mixer.update(0);}
+    }
+    if (clipPicker.value!==name) clipPicker.value=name;
+    describe();
+  }
 
   function focus() {
     const p=proportions(state);
@@ -216,6 +242,7 @@ export function mountCreator(root: HTMLElement) {
     for (const k of Object.keys(groups.eyes) as (keyof typeof groups.eyes)[]) state.eyes[k]=Math.round(Math.random()*120-60);
     refresh();
   };
+  clipPicker.onchange=()=>setPose(clipPicker.value);
   get("[data-closeup]").onclick=()=>frame("face");
   get("[data-full]").onclick=()=>frame("body");
   function listPresets() {
@@ -261,9 +288,14 @@ export function mountCreator(root: HTMLElement) {
     get("[data-starter]").hidden=!!station;
     get("[data-station]").hidden=!station;
     mixer=new THREE.AnimationMixer(gltf.scene);
+    bindPose=captureBindPose(gltf.scene);
     refresh();
-    mixer.clipAction(gltf.animations.find(c=>c.name==="idle")!).play();
-    mixer.update(0);
+    // Every clip the file actually carries, plus an explicit rest entry. The
+    // list is rebuilt per model so a repaired revision's gestures appear.
+    clipPicker.replaceChildren();
+    clipPicker.add(new Option("Rest pose (bind pose)",REST));
+    for (const clip of gltf.animations) clipPicker.add(new Option(clip.name,clip.name));
+    setPose(gltf.animations.some(c=>c.name==="idle")?"idle":REST);
     if(station) frame("body"); else select(section);
   }
   function discardStation() {
@@ -279,6 +311,7 @@ export function mountCreator(root: HTMLElement) {
     discardStation();
     get(".cc-title span").textContent="EARTH FORWARD BASE";
     get(".cc-title strong").textContent="Transit attendant";
+    sourceLabel="transit.glb (built in)";
     activate();
     note(hint);
   };
@@ -303,6 +336,7 @@ export function mountCreator(root: HTMLElement) {
       scene.add(station.model.scene);
       get(".cc-title span").textContent="STATION CHARACTER";
       get(".cc-title strong").textContent=selected.name;
+      sourceLabel=selected.name;
       activate();
       note("Export saves a separate GLB with the original animation clips.");
     } catch(error) {warn(error);}
@@ -374,7 +408,7 @@ export function mountCreator(root: HTMLElement) {
     scene.add(new THREE.HemisphereLight(0xf1f8ff,0xcdc1b8,1.59),key,rim);
     renderer.setAnimationLoop(()=>{
       const delta=Math.min(clock.getDelta(),.1);
-      if(idle.checked) mixer?.update(delta);
+      if(activeClip!==REST) mixer?.update(delta);
       renderer?.render(scene,camera);
     });
   }
