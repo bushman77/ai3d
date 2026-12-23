@@ -356,6 +356,7 @@ function characterEditor(){
       <div id="character-pipeline-panel">${pipelinePanel(d.name,characterSaved,characterDirty)}</div>
     </form>`;
 }
+let creatorOpen=false;
 let unmountEditor:(()=>void)|null=null;
 const previewCache=new Map<string,string|null>();
 const previewPending=new Set<string>();
@@ -381,7 +382,7 @@ const webgl = (() => {
     return "WebGL2 context available";
   } catch { return "WebGL2 unavailable"; }
 })();
-function leaveEditor(){unmountEditor?.();unmountEditor=null;selected=null;}
+function leaveEditor(){creatorOpen=false;unmountEditor?.();unmountEditor=null;selected=null;}
 function navigate(next: Page) { if(next==="Projects")projectManagerList(); navigationVersion++;leaveEditor();characterEditorOpen=false;returnToCharacterSettings=false;page = next; search = ""; render(); if(next==="Asset library"||awarePages.includes(next))void refreshAssetLibrary(); if(next==="Spacecraft")void loadSpacecraft(settings.repository,activeProject(settings.repository)?.id??"",()=>{if(page==="Spacecraft"&&!selected)render();}); if(next==="Industrial Equipment")void loadIndustrial(settings.repository,activeProject(settings.repository)?.id??"",()=>{if(page==="Industrial Equipment"&&!selected)render();}); if(next==="Publishing Sources")void openPublishingSources(()=>{if(page==="Publishing Sources")render();}); if(next==="Model Hub")openModelHub(settings.repository,render); if(next==="Settings")openSystemSettings(()=>{if(page==="Settings")render();},settings.repository); }
 const previewFailures=new Map<string,string>();
 function art(p:Project){
@@ -490,6 +491,7 @@ function home() {
     '<h2>Workspaces</h2><div class="quick-grid">'+(["Create","Library","Export","System"] as const).map(k=>'<button data-page="'+k+'"><span class="quick-icon">'+(groups.find(g=>g.id===k)?.icon||"▤")+'</span><span><strong>'+label(k)+'</strong><small>'+escape(groupDescriptions[k])+'</small></span><span>›</span></button>').join("")+'</div>';
 }
 function content() {
+  if(creatorOpen) return '<section data-creator></section>';
   if(selected)return `<section class="project-editor" data-editor-root="${escape(selected.path)}"></section>`;
   if (page==="Characters"&&characterEditorOpen&&characterRepository===settings.repository) return characterEditor();
   if (page==="Home") return home();
@@ -509,7 +511,7 @@ function content() {
   const emptyMessage=page==="Characters"&&characterFilter==="drafts"?(search?"No saved drafts match this filter.":"No saved character drafts in this workspace. Click Create New, enter a name and positive prompt, then Save draft."):undefined;
   return `<h1>${escape(label(page))}</h1><p class="lead">${escape(descriptions[page]||"Browse recognized local pipeline outputs.")}</p><p class="muted">Workspace-wide outputs · project assignment is managed in Projects.</p>
     ${page==="Asset library"?assetTabs():""}
-    <div class="actions"><input id="search" aria-label="Filter outputs" placeholder="Filter outputs…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button>${page==="Characters"?'<button class="primary" data-action="new-character">+ Create New</button><button data-action="image-generation-settings">Generation settings</button>'+ (characterDesign&&characterDirty&&characterRepository===settings.repository?'<button data-action="resume-character-design">Continue unsaved design</button>':""):""}</div>
+    <div class="actions"><input id="search" aria-label="Filter outputs" placeholder="Filter outputs…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button>${page==="Characters"?'<button class="primary" data-action="new-character">+ Create New</button><button data-action="open-creator">Character creator</button><button data-action="image-generation-settings">Generation settings</button>'+ (characterDesign&&characterDirty&&characterRepository===settings.repository?'<button data-action="resume-character-design">Continue unsaved design</button>':""):""}</div>
     ${page==="Characters"?characterTabs():page==="Worlds"?'<div class="actions"><button class="primary" data-action="import-planet" '+(busy?"disabled":"")+'>+ Import World</button><label>Zone level <select id="planet-zone-level" '+(busy?"disabled":"")+'>'+[5,6,7,8,9,10].map(l=>'<option value="'+l+'" '+(l===planetZoneLevel?"selected":"")+'>L'+l+' · '+(6*4**l).toLocaleString()+' zones</option>').join("")+'</select></label><button data-action="archive-worlds" '+(busy||!rows.length?"disabled":"")+'>Delete displayed worlds (recoverable)</button><button data-action="show-world-archive" '+(busy?"disabled":"")+'>World archive</button></div><p class="muted">Deleted worlds move into a local archive. Shared inputs and reports are kept; disk space is not freed until permanent deletion.</p>':""}
     <p class="muted">${rows.length} matching ${page==="Characters"?(characterFilter==="drafts"?(rows.length===1?"draft":"drafts"):(rows.length===1?"character":"characters")):"output"+(rows.length===1?"":"s")}</p>${cards(rows,emptyMessage)}${workspaceAssetPanel()}${page==="Worlds"?worldArchivePanel():""}`;
 }
@@ -520,6 +522,7 @@ function render() {
   cleanupIndustrialPreview?.();cleanupIndustrialPreview=null;
   // The editor owns its viewport lifecycle. Do not tear it down because
   // a preview, hardware probe or unrelated async operation finishes.
+  if(creatorOpen&&app.querySelector("[data-creator]"))return;
   if(selected&&app.querySelector<HTMLElement>("[data-editor-root]")?.dataset.editorRoot===selected.path)return;
   assetInspectorCleanup?.();assetInspectorCleanup=null;stopAssetThumbnails();
   app.innerHTML = `<div class="shell"><aside class="sidebar">
@@ -528,11 +531,22 @@ function render() {
     <nav aria-label="Primary navigation">${groups.map(g=>`<button data-page="${g.id}" class="${groupFor(page)===g.id?"active":""}" ${page===g.id?'aria-current="page"':groupFor(page)===g.id?'aria-current="location"':""}><span class="nav-icon">${g.icon}</span>${g.id}</button>`).join("")}</nav>
     <div class="sidebar-bottom"><small>Active project</small><strong class="pm-active-name">${escape(activeProject(settings.repository)?.name||"None selected")}</strong><small>Local workspace</small><span class="path">${escape(settings.repository||"No checkout selected")}</span></div>
     </aside><div class="main"><header><span>Workspace <span class="muted">/</span> ${escape(activeProject(settings.repository)?.name||"No active project")} <span class="muted">/</span> ${pageTrail(page).map(p=>escape(label(p))).join(" / ")}${selected?` / ${escape(selected.name)}`:""}</span><span class="muted">${busy?"Scanning…":"Local mode"}</span></header>
-    <main class="${selected?"editor-main":""}">${selected?"":error?`<div role="alert" class="notice error">${escape(error)} <button data-page="Settings">Settings</button></div>`:""}
-    ${!selected&&message?`<div role="status" class="notice">${escape(message)}</div>`:""}
-    ${selected?"":(inventory?.warnings||[]).map(w=>`<div class="notice">${escape(w)}</div>`).join("")}
-    ${!selected&&parentFor(page)!==page?`<div class="workspace-return"><button data-page="${parentFor(page)}">← ${escape(label(parentFor(page)))}</button></div>`:""}
+    <main class="${selected||creatorOpen?"editor-main":""}">${selected||creatorOpen?"":error?`<div role="alert" class="notice error">${escape(error)} <button data-page="Settings">Settings</button></div>`:""}
+    ${!creatorOpen&&!selected&&message?`<div role="status" class="notice">${escape(message)}</div>`:""}
+    ${selected||creatorOpen?"":(inventory?.warnings||[]).map(w=>`<div class="notice">${escape(w)}</div>`).join("")}
+    ${!creatorOpen&&!selected&&parentFor(page)!==page?`<div class="workspace-return"><button data-page="${parentFor(page)}">← ${escape(label(parentFor(page)))}</button></div>`:""}
     ${content()}</main><footer><span>${escape(webgl)}</span><span>PM-001 · Project manager</span></footer></div></div>`;
+  if(creatorOpen){
+    previewObserver?.disconnect();
+    const host=app.querySelector<HTMLElement>("[data-creator]")!;
+    host.textContent="Opening character creator…";
+    void import("./characters/editor").then(({mountCreator})=>{
+      if(host.isConnected && creatorOpen)unmountEditor=mountCreator(host);
+    }).catch(()=>{
+      if(host.isConnected)host.textContent="Could not open the character creator. Reopen Characters to retry.";
+    });
+    return;
+  }
   if(selected){
     previewObserver?.disconnect();
     const p=selected;
@@ -805,6 +819,13 @@ app.addEventListener("click",async event=>{
   closeCharacterMenus();
   if(target.dataset.action==="use-managed-workspace"){await initializeWorkspace(true);return;}
   if(target.dataset.action==="initialize-workspace"){await initializeWorkspace();return;}
+  if(target.dataset.action==="open-creator"){
+    navigationVersion++;
+    leaveEditor();
+    creatorOpen=true;
+    render();
+    return;
+  }
   if(target.dataset.action==="new-character"){if(!busy)beginCharacter();return;}
   if(target.dataset.characterFilter){
     const filter=target.dataset.characterFilter;
