@@ -10,6 +10,7 @@ fn main() {
         ("ai3d", "studio_model_hub.py"),
         ("ai3d", "studio_runtime_releases.py"),
         ("ai3d", "studio_resources.py"),
+        ("scripts", "stage-content-release.py"),
         ("tools/unreal", "import_world_library.py"),
         ("tools/unreal", "terrain_viewer.py"),
         ("tools/unreal", "world_scene_pages.py"),

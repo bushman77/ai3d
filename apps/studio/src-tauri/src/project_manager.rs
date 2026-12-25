@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::HashSet, fs, io::{Read, Write}, path::{Path, PathBuf, Component}, sync::Mutex};
 use tauri_plugin_dialog::DialogExt;
 
+const RELEASE_SCRIPT: &str = include_str!(concat!(env!("OUT_DIR"), "/stage-content-release.py"));
 const REGISTRY_SCHEMA: &str = "ai3d.project_registry.v1";
 const PROJECT_SCHEMA: &str = "ai3d.project.v1";
 const LIMIT: u64 = 1024 * 1024;
@@ -584,7 +585,7 @@ pub async fn project_prepare_release(app: tauri::AppHandle, repository: String, 
         let project = super::display_path(&entry.directory.join("project.json"));
         let script_dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         let script_path = script_dir.path().join("stage-content-release.py");
-        fs::write(&script_path, include_str!("../../../../scripts/stage-content-release.py")).map_err(|e| e.to_string())?;
+        fs::write(&script_path, RELEASE_SCRIPT).map_err(|e| e.to_string())?;
         let mut args = vec!["-I".to_owned(), "-X".into(), "utf8".into(), super::display_path(&script_path),
             format!("--project={project}"), format!("--tag={tag}"), format!("--world={world}"),
             "--confirm-rights".into(), "--json".into()];
@@ -625,7 +626,7 @@ pub async fn project_release_action(app: tauri::AppHandle, repository: String, p
         // Windows command-line limits as the helper grows.
         let script_dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         let script_path = script_dir.path().join("stage-content-release.py");
-        fs::write(&script_path, include_str!("../../../../scripts/stage-content-release.py")).map_err(|e| e.to_string())?;
+        fs::write(&script_path, RELEASE_SCRIPT).map_err(|e| e.to_string())?;
         let mut args = vec!["-I".to_owned(), "-X".into(), "utf8".into(), super::display_path(&script_path),
             format!("--project={project}"), format!("--tag={tag}")];
         if action == "publish" {
