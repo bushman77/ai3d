@@ -154,6 +154,13 @@ def stage_pipeline(sha, work, cargo):
     print(f"Prepared pipeline payload: {count} committed source/config files, {total} bytes.")
     return payload
 
+def cargo_environment():
+    # Unlocked Studio builds resolve dependencies from scratch in a temporary
+    # checkout. Prefer versions supported by the active Rust toolchain.
+    env = os.environ.copy()
+    env.setdefault("CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS", "fallback")
+    return env
+
 def build_local(expected=None):
     target=native_target()
     if expected and target!=expected:
@@ -185,7 +192,7 @@ def build_local(expected=None):
         locked={"npm":(studio/"package-lock.json").is_file(),"cargo":(cargo/"Cargo.lock").is_file()}
         if not all(locked.values()):
             print("WARNING: source lacks one or both tracked lockfiles. Build is not fully reproducible.")
-        env=os.environ.copy()
+        env=cargo_environment()
         env["CARGO_TARGET_DIR"]=str(work/"target")
         env.pop("CARGO_BUILD_TARGET",None)
         run(npm,"ci" if locked["npm"] else "install",cwd=studio,env=env)
@@ -280,7 +287,7 @@ def tests():
     run(npm,"ci" if tracked_lock else "install","--no-audit","--no-fund",cwd=studio)
     run(npm,"run","build",cwd=studio)
     run(npm,"run","test:spatial",cwd=studio)
-    run("cargo","test","--manifest-path",str(studio/"src-tauri/Cargo.toml"))
+    run("cargo","test","--manifest-path",str(studio/"src-tauri/Cargo.toml"),env=cargo_environment())
 
 COMMANDS={
     "test":tests,"linux":lambda:build_local("linux"),"windows":request_windows,
