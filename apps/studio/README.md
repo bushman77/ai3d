@@ -1143,3 +1143,34 @@ The World Editor now prefers the original workspace package at `outputs/architec
 In the Earth globe, choose **Sources → Import regional sources into AI3D**. The migration requires the existing original AI3D Gateway game pack and the five generated regional data files in the local SunRacer checkout. It copies the files into `outputs/unreal/Earth/regions/continental_gateway/sources/` and writes `receipt.json` alongside that directory. The receipt records exact SHA-256/size inventory, the imported planetary revision and original pack layout digest. All five files must pass their existing parsers and semantic checks (including client/server DEM parity, WorldCover and texture checks) before the complete staged directory is renamed into place. An existing managed directory is never overwritten; errors preserve source files. Once present, the managed source directory is used exclusively for regional reconstruction and the original AI3D pack is required. Missing/changed managed files or changed pack digest fail closed. The prior SunRacer read-only preview path is transitional and applies only if the managed directory does not yet exist. The original game pack remains shared in `outputs/architecture/game_packs`; no duplicate model copies are made. The existing Earth world root is retained deliberately so archive/restore and imported terrain remain compatible. This is not yet the proposed permanent `worlds/sol/earth` relocation.
 
 After import, close/reopen Earth, then open Gateway and export a new EQG. To verify independence, run Studio with the SunRacer checkout temporarily unavailable (rename only when no other process is using it; restore afterward). Do not delete any source directories. Original NOAA/Copernicus/WorldCover downloads, original full-resolution art caches, remaining legacy construction/collision scripts, portable world layout, editable placements, runtime metadata and SpaceNova EQG-only cutover remain separate migration steps. No live server changes.
+
+
+## Import a local AI3D terrain atlas
+
+In **Worlds**, select **+ Import terrain atlas** and choose the atlas JSON.
+Use **+ Import planet** for the separate planetary workflow. The atlas importer
+uses Studio's configured Python interpreter and the standard library.
+
+- Select a regular or sparse AI3D heightfield atlas manifest
+  (`ai3d.heightfield-atlas-grid.v1` or `ai3d.heightfield-atlas-sparse-grid.v1`).
+  Its BGRA tile files must be alongside the manifest. Use a separate folder
+  per atlas, as the folder name determines the imported world's name.
+- For existing scene geometry, place its matching `ai3d.world-preview-pages.v1`
+  index in `index.json` beside the manifest, with `pages/` and `meshes/`.
+  Studio checks page references but cannot determine whether the scene aligns
+  geographically with the terrain. Without an index it imports only terrain.
+- Expect a local copy in `outputs/unreal/atlas-<folder>/`. Studio checks
+  component borders, records elevation bounds and tile hashes, and reports
+  neighboring edges that differ by more than one height increment. It preserves
+  source heights and sparse tile offsets. The thumbnail shows the first tile.
+  An existing destination is never intentionally replaced.
+- Select **Open world** to inspect the result. Check **World archive** first
+  for worlds previously removed through Studio. Archive restoration keeps the
+  original name and any matching viewer profile.
+
+This import accepts prepared atlases. It does not scan installed games,
+import raw map packages, or restore external visibility masks, point-of-interest
+indices or separate spatial reports.
+
+Run the importer regression suite from the repository root with
+`python3 -m unittest discover -s tests -p 'test_import_world_library.py' -v`.

@@ -284,6 +284,29 @@ async function refreshAssetLibrary(importZip=false){
   }catch(e){if(version===assetEpoch)assetError=String(e);}
   finally{if(version===assetEpoch){assetLoading=false;if((page==="Asset library"||awarePages.includes(page))&&settings.repository===repository&&!selected&&!characterEditorOpen)render();}}
 }
+type AtlasImport = {name:string; tiles:number; pages:number; mismatches:number};
+async function importWorldAtlas(){
+  if(busy||selected||page!=="Worlds")return;
+  const repository=settings.repository,version=navigationVersion;
+  const here=()=>repository===settings.repository&&version===navigationVersion&&page==="Worlds"&&!selected;
+  busy=true;error="";message="";render();
+  let imported:AtlasImport|null=null;
+  try{
+    imported=await invoke<AtlasImport|null>("import_world_atlas",{repository});
+    if(!imported||repository!==settings.repository)return;
+    const next=await invoke<Inventory>("scan_workspace",{repository});
+    if(repository!==settings.repository)return;
+    replaceInventory(next);
+    if(here()){
+      search="";
+      const {name,tiles,pages,mismatches}=imported;
+      message=name+" imported · "+tiles+" terrain tiles · "+pages+" scene pages. "+
+        (mismatches?mismatches+" seams exceed tolerance. Inspect edges in the viewer.":"No seam mismatches above tolerance.");
+    }
+  }catch(e){
+    if(here())error=(imported?"Imported "+imported.name+" but the library refresh failed. ":"")+String(e);
+  }finally{busy=false;render();}
+}
 let planetZoneLevel=5;
 async function importPlanet(){
   if(busy||selected||page!=="Worlds")return;
@@ -523,7 +546,7 @@ function content() {
   return `<h1>${escape(label(page))}</h1><p class="lead">${escape(descriptions[page]||"Browse recognized local pipeline outputs.")}</p><p class="muted">Workspace-wide outputs · project assignment is managed in Projects.</p>
     ${page==="Asset library"?assetTabs():""}
     <div class="actions"><input id="search" aria-label="Filter outputs" placeholder="Filter outputs…" value="${escape(search)}"><button data-action="scan" ${busy?"disabled":""}>Refresh</button>${page==="Characters"?'<button class="primary" data-action="new-character">+ Create New</button><button data-action="open-creator">Character creator</button><button data-action="image-generation-settings">Generation settings</button>'+ (characterDesign&&characterDirty&&characterRepository===settings.repository?'<button data-action="resume-character-design">Continue unsaved design</button>':""):""}</div>
-    ${page==="Characters"?characterTabs():page==="Worlds"?'<div class="actions"><button class="primary" data-action="import-planet" '+(busy?"disabled":"")+'>+ Import World</button><label>Zone level <select id="planet-zone-level" '+(busy?"disabled":"")+'>'+[5,6,7,8,9,10].map(l=>'<option value="'+l+'" '+(l===planetZoneLevel?"selected":"")+'>L'+l+' · '+(6*4**l).toLocaleString()+' zones</option>').join("")+'</select></label><button data-action="archive-worlds" '+(busy||!rows.length?"disabled":"")+'>Delete displayed worlds (recoverable)</button><button data-action="show-world-archive" '+(busy?"disabled":"")+'>World archive</button></div><p class="muted">Deleted worlds move into a local archive. Shared inputs and reports are kept; disk space is not freed until permanent deletion.</p>':""}
+    ${page==="Characters"?characterTabs():page==="Worlds"?'<div class="actions"><button class="primary" data-action="import-planet" '+(busy?"disabled":"")+'>+ Import planet</button><label>Zone level <select id="planet-zone-level" '+(busy?"disabled":"")+'>'+[5,6,7,8,9,10].map(l=>'<option value="'+l+'" '+(l===planetZoneLevel?"selected":"")+'>L'+l+' · '+(6*4**l).toLocaleString()+' zones</option>').join("")+'</select></label><button data-action="import-world-atlas" '+(busy?"disabled":"")+'>+ Import terrain atlas</button><button data-action="archive-worlds" '+(busy||!rows.length?"disabled":"")+'>Delete displayed worlds (recoverable)</button><button data-action="show-world-archive" '+(busy?"disabled":"")+'>World archive</button></div><p class="muted">Choose an AI3D atlas JSON to copy its terrain tiles and adjacent scene pages. Original files stay in place. Deleted worlds move into a local archive. Shared inputs and reports are kept; disk space is not freed until permanent deletion.</p>':""}
     <p class="muted">${rows.length} matching ${page==="Characters"?(characterFilter==="drafts"?(rows.length===1?"draft":"drafts"):(rows.length===1?"character":"characters")):"output"+(rows.length===1?"":"s")}</p>${cards(rows,emptyMessage)}${workspaceAssetPanel()}${page==="Worlds"?worldArchivePanel():""}`;
 }
 let cleanupSpacecraftPreview:(()=>void)|null=null;
@@ -796,6 +819,7 @@ app.addEventListener("click",async event=>{
     }
     return;
   }
+  if(target.dataset.action==="import-world-atlas"){await importWorldAtlas();return;}
   if(target.dataset.action==="import-planet"){await importPlanet();return;}
   if(target.dataset.action==="show-world-archive"){await refreshWorldArchive();return;}
   if(target.dataset.action==="close-world-archive"){worldArchive=null;render();return;}
