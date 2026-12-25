@@ -42,9 +42,9 @@ pub async fn import_world_atlas(app: AppHandle, repository: String) -> Result<Op
         let python = crate::dependencies::model_hub_python(&app, &root)?;
         let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
         for (name, source) in [
-            ("import_world_library.py", include_str!("../../../../tools/unreal/import_world_library.py")),
-            ("terrain_viewer.py", include_str!("../../../../tools/unreal/terrain_viewer.py")),
-            ("world_scene_pages.py", include_str!("../../../../tools/unreal/world_scene_pages.py")),
+            ("import_world_library.py", include_str!(concat!(env!("OUT_DIR"), "/import_world_library.py"))),
+            ("terrain_viewer.py", include_str!(concat!(env!("OUT_DIR"), "/terrain_viewer.py"))),
+            ("world_scene_pages.py", include_str!(concat!(env!("OUT_DIR"), "/world_scene_pages.py"))),
         ] {
             fs::write(temp.path().join(name), source).map_err(|e| e.to_string())?;
         }
