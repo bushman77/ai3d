@@ -51,6 +51,8 @@ jobs:
         run: node --experimental-strip-types --test apps/studio/tests/planetaryMath.test.mjs apps/studio/tests/planetaryContent.test.mjs apps/studio/tests/regionalTerrain.test.mjs apps/studio/tests/planetaryMenus.test.mjs apps/studio/tests/planetaryExport.test.mjs apps/studio/tests/planetaryEqg.test.mjs
       - name: Native world lifecycle regression
         run: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml archive_world_preserves_other_projects_and_external_reports
+      - name: Steam discovery regression
+        run: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml steam_discovery
 
 
       - name: Planetary import and archive regression
@@ -69,3 +71,5 @@ jobs:
 
       - name: Native inference queue regression
         run: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml inference_queue
+      - name: World source discovery regression
+        run: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml world_source
