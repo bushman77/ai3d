@@ -31,8 +31,8 @@ internal static class LandscapeInspector
     public static int Run(string[] args)
     {
         bool selected=args[0]=="inspect-landscape-packages";
-        if(selected ? (args.Length is not (6 or 7)||args[5]!="--authorized") : args.Length is not (7 or 8))
-            throw new ArgumentException("inspect-landscapes <paks> <EGame> <level-pattern> <width> <height> <new-report.json> [mappings.usmap] OR inspect-landscape-packages <authorized-paks> <EGame> <exact-paths.txt> <new-report.json> --authorized [mappings.usmap]");
+        if(selected ? (args.Length is not (6 or 7)||args[5]!="--authorized") : (args.Length is not (8 or 9)||args[7]!="--authorized"))
+            throw new ArgumentException("inspect-landscapes <paks> <EGame> <level-pattern> <width> <height> <new-report.json> --authorized [mappings.usmap] OR inspect-landscape-packages <authorized-paks> <EGame> <exact-paths.txt> <new-report.json> --authorized [mappings.usmap]");
         if(!Directory.Exists(args[1]))throw new DirectoryNotFoundException(args[1]);
         if(!Enum.TryParse<EGame>(args[2],out var game)||!Enum.IsDefined(game))throw new ArgumentException("Unknown engine profile");
         string? pattern=selected?null:args[3];
@@ -57,7 +57,7 @@ internal static class LandscapeInspector
         }
         if(jobs.Count is <1 or >4096)throw new ArgumentException("Expected 1–4096 packages");
         string output=args[selected?4:6];
-        string? mappings=selected?(args.Length==7?args[6]:null):(args.Length==8?args[7]:null);
+        string? mappings=selected?(args.Length==7?args[6]:null):(args.Length==9?args[8]:null);
         if(!output.EndsWith(".json",StringComparison.OrdinalIgnoreCase)||File.Exists(output))throw new ArgumentException("Expected new report.json");
         if(mappings!=null&&!File.Exists(mappings))throw new FileNotFoundException("Mappings missing",mappings);
         using var provider=new DefaultFileProvider(args[1],SearchOption.TopDirectoryOnly,true,new VersionContainer(game));

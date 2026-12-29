@@ -91,12 +91,12 @@ internal static class HeightmapAudit
     {
         bool exportSamples=args[0]=="prepare-block-height-samples";
         bool localBlocks=exportSamples||args[0]=="audit-block-heightmaps";
-        if(localBlocks ? (args.Length is not (6 or 7)||args[5]!="--authorized") : args.Length is not (5 or 6))
-            throw new ArgumentException("audit-block-heightmaps <authorized-paks> <EGame> <landscape-package-inspection.json> <new-report.json> --authorized [mappings.usmap]");
+        if(localBlocks ? (args.Length is not (6 or 7)||args[5]!="--authorized") : (args.Length is not (6 or 7)||args[5]!="--authorized"))
+            throw new ArgumentException("audit-heightmaps <authorized-paks> <EGame> <landscape-inspection.json> <new-report.json> --authorized [mappings.usmap] OR audit-block-heightmaps <authorized-paks> <EGame> <landscape-package-inspection.json> <new-report.json> --authorized [mappings.usmap]");
         if(!Directory.Exists(args[1]))throw new DirectoryNotFoundException(args[1]);
         if(!Enum.TryParse<EGame>(args[2],out var game)||!Enum.IsDefined(game))throw new ArgumentException("Unknown engine profile");
         if(!args[4].EndsWith(".json",StringComparison.OrdinalIgnoreCase)||File.Exists(args[4]))throw new ArgumentException("Expected new report.json");
-        string? mappings=localBlocks?(args.Length==7?args[6]:null):(args.Length==6?args[5]:null);
+        string? mappings=localBlocks?(args.Length==7?args[6]:null):(args.Length==7?args[6]:null);
         if(mappings!=null&&!File.Exists(mappings))throw new FileNotFoundException("Mappings missing",mappings);
         using var input=JsonDocument.Parse(File.ReadAllText(args[3]));
         var source=input.RootElement;
