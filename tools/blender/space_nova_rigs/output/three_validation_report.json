@@ -1,0 +1,21 @@
+{
+  "loader": "three/addons/loaders/GLTFLoader.js",
+  "templates": {
+    "SpaceNovaMaleRig": {
+      "animationDurationSeconds": 2.0833332538604736,
+      "animationTracks": 153,
+      "bones": 51,
+      "skinnedMeshes": 1,
+      "vertices": 1228
+    },
+    "SpaceNovaFemaleRig": {
+      "animationDurationSeconds": 2.0833332538604736,
+      "animationTracks": 153,
+      "bones": 51,
+      "skinnedMeshes": 1,
+      "vertices": 1228
+    }
+  },
+  "identicalBoneNamesAndHierarchy": true,
+  "success": true
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "spacenova.content.v1",
+  "assets": [
+    {
+      "kind": "world",
+      "sha256": "a0d651692671816bfd07d37c7b20feb46becc4d7ef80f1952db58b2f495df8ae",
+      "bytes": 14426399
+    },
+    {
+      "kind": "equipment",
+      "sha256": "0dff4a25701e56256de5189836bb931dc3d47546b543294a36e351b9822d5aec",
+      "bytes": 4364068
+    }
+  ]
+}

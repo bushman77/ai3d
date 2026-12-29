@@ -88,7 +88,7 @@ internal static class NativeHeightfieldAdapter
                 var root=level.GetProperty("roots").EnumerateArray().Single();
                 CheckTransform(root);
                 Require(root.GetProperty("attach_parent").ValueKind==JsonValueKind.Null,"Attached landscape root unsupported");
-                var loc=Vec(root,"relative_location_cm");var s=Vec(root,"relative_scale");
+                var loc=Vec(root,"relative_location_cm",[0,0,0]);var s=Vec(root,"relative_scale"); 
                 bool registered=Near(loc[0],originCm[0]+x*quads*scale[0])&&Near(loc[1],originCm[1]+y*quads*scale[1])&&Near(loc[2],originCm[2]);
                 Require(s.Zip(scale).All(a=>Near(a.First,a.Second))&&(registered||(preview&&Str(level,"package").Contains("/VistaTiles/",StringComparison.OrdinalIgnoreCase))),$"Root placement or scale mismatch at ({x},{y}): loc={string.Join(",",loc)} scale={string.Join(",",s)} expected loc={originCm[0]+x*quads*scale[0]},{originCm[1]+y*quads*scale[1]},{originCm[2]} scale={string.Join(",",scale)}");
                 string rootPath=Str(root,"path");

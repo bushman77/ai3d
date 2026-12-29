@@ -1,0 +1,132 @@
+{
+  "animation_ready": false,
+  "automated_deformation_tests_pass": true,
+  "blend": {
+    "bone_count": 51,
+    "deformation": {
+      "elbow": {
+        "edge_stretch_ratio": {
+          "maximum": 6.186661,
+          "p95": 1.141419,
+          "p99": 1.483472,
+          "p99_9": 2.7827
+        },
+        "frame": 20,
+        "maximum_displacement_metres": 0.407944,
+        "mean_displacement_metres": 0.129618,
+        "numeric_pass": true,
+        "probe_vertices": 2551
+      },
+      "hip": {
+        "edge_stretch_ratio": {
+          "maximum": 11.795422,
+          "p95": 1.117809,
+          "p99": 1.37093,
+          "p99_9": 2.588684
+        },
+        "frame": 40,
+        "maximum_displacement_metres": 0.32524,
+        "mean_displacement_metres": 0.090113,
+        "numeric_pass": true,
+        "probe_vertices": 7772
+      },
+      "knee": {
+        "edge_stretch_ratio": {
+          "maximum": 7.103332,
+          "p95": 1.163262,
+          "p99": 1.393801,
+          "p99_9": 1.974404
+        },
+        "frame": 30,
+        "maximum_displacement_metres": 0.475651,
+        "mean_displacement_metres": 0.169405,
+        "numeric_pass": true,
+        "probe_vertices": 4897
+      },
+      "neck": {
+        "edge_stretch_ratio": {
+          "maximum": 4.396306,
+          "p95": 1.05938,
+          "p99": 1.168903,
+          "p99_9": 1.582829
+        },
+        "frame": 50,
+        "maximum_displacement_metres": 0.098684,
+        "mean_displacement_metres": 0.047371,
+        "numeric_pass": true,
+        "probe_vertices": 3638
+      },
+      "shoulder": {
+        "edge_stretch_ratio": {
+          "maximum": 9.528117,
+          "p95": 1.071094,
+          "p99": 1.371827,
+          "p99_9": 2.580318
+        },
+        "frame": 10,
+        "maximum_displacement_metres": 0.148424,
+        "mean_displacement_metres": 0.047176,
+        "numeric_pass": true,
+        "probe_vertices": 3337
+      }
+    },
+    "diagnostic_render_bytes": {
+      "elbow": 815106,
+      "hip": 808441,
+      "knee": 804602,
+      "neck": 819605,
+      "neutral_front": 821525,
+      "neutral_three_quarter": 817822,
+      "shoulder": 823517
+    },
+    "hierarchy_preserved": true,
+    "materials": {
+      "images": [
+        "tmpqaizqbxy",
+        "tmpz731udn_"
+      ],
+      "material": "Material.001",
+      "packed_images": 2,
+      "uv_layers": [
+        "UVMap"
+      ]
+    },
+    "temporary_geometry_removed": true,
+    "weights": {
+      "faces": 24999,
+      "maximum_influences": 4,
+      "maximum_weight_sum": 1.0000000458670057,
+      "minimum_weight_sum": 0.9999999548308551,
+      "normalized": true,
+      "vertices": 20968,
+      "weighted_bones": 50
+    }
+  },
+  "blender_version": "4.1.1",
+  "glb_reimport": {
+    "animations": 1,
+    "armatures": 1,
+    "bones": 51,
+    "hierarchy_preserved": true,
+    "images": 2,
+    "materials": 1,
+    "maximum_influences": 4,
+    "meshes": 1,
+    "success": true,
+    "uv_layers": 1,
+    "vertices": 20968
+  },
+  "manual_visual_review": {
+    "notes": [
+      "shoulder and inner-elbow patch seams need weight-paint cleanup",
+      "hip and knee deformation expose seams between disconnected surface islands",
+      "belt, holster, and thigh hard-surface pieces need rigid accessory weighting review",
+      "neck rotation is serviceable but the collar/hair seam needs cleanup"
+    ],
+    "performed": true,
+    "status": "requires_manual_correction"
+  },
+  "source_preserved": true,
+  "source_sha256": "43a5c8da341a34183fb798313fe788d413fe1708ef7691f731f6e2333320e404",
+  "success": true
+}

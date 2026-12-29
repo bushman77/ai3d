@@ -1,0 +1,1200 @@
+assets/kits/modular-scifi-megakit-standard-6fae60cf5189/
+├── content
+│   └── Modular SciFi MegaKit[Standard]
+│       ├── FBX
+│       │   ├── Aliens
+│       │   │   ├── Alien_Cyclop.fbx
+│       │   │   ├── Alien_Oculichrysalis.fbx
+│       │   │   └── Alien_Scolitex.fbx
+│       │   ├── Columns
+│       │   │   ├── Column_Astra.fbx
+│       │   │   ├── Column_Hollow.fbx
+│       │   │   ├── Column_Large_Straight.fbx
+│       │   │   ├── Column_MetalSupport_Curve.fbx
+│       │   │   ├── Column_MetalSupport.fbx
+│       │   │   ├── Column_Pipes.fbx
+│       │   │   ├── Column_Round.fbx
+│       │   │   └── Column_Simple.fbx
+│       │   ├── Decals
+│       │   │   ├── Decal_0.fbx
+│       │   │   ├── Decal_1.fbx
+│       │   │   ├── Decal_2.fbx
+│       │   │   ├── Decal_3.fbx
+│       │   │   ├── Decal_4.fbx
+│       │   │   ├── Decal_5.fbx
+│       │   │   ├── Decal_6.fbx
+│       │   │   ├── Decal_7.fbx
+│       │   │   ├── Decal_8.fbx
+│       │   │   ├── Decal_9.fbx
+│       │   │   ├── Decal_A.fbx
+│       │   │   ├── Decal_Dashes.fbx
+│       │   │   ├── Decal_K.fbx
+│       │   │   ├── Decal_Line_90.fbx
+│       │   │   ├── Decal_Line_90_Round.fbx
+│       │   │   ├── Decal_Line_90_Round_Large.fbx
+│       │   │   ├── Decal_Line_Bend1_L.fbx
+│       │   │   ├── Decal_Line_Bend1_R.fbx
+│       │   │   ├── Decal_Line_Bend2_L.fbx
+│       │   │   ├── Decal_Line_Bend2_R.fbx
+│       │   │   ├── Decal_Line_Straight.fbx
+│       │   │   ├── Decal_Logo.fbx
+│       │   │   ├── Decal_Logo_Letters.fbx
+│       │   │   ├── Decal_Logo_Small.fbx
+│       │   │   ├── Decal_Sign.fbx
+│       │   │   ├── Decal_V.fbx
+│       │   │   ├── Decal_X.fbx
+│       │   │   ├── Decal_XSign.fbx
+│       │   │   └── Decal_Z.fbx
+│       │   ├── Platforms
+│       │   │   ├── Door_DarkMetal.fbx
+│       │   │   ├── Door_Frame_A.fbx
+│       │   │   ├── Door_Frame_Square_Blocked.fbx
+│       │   │   ├── Door_Frame_Square.fbx
+│       │   │   ├── Door_Frame_SquareTall.fbx
+│       │   │   ├── Door_Simple.fbx
+│       │   │   ├── Platform_3Plates.fbx
+│       │   │   ├── Platform_CenterPlate_Curve.fbx
+│       │   │   ├── Platform_CenterPlate.fbx
+│       │   │   ├── Platform_DarkPlates_Curves.fbx
+│       │   │   ├── Platform_DarkPlates.fbx
+│       │   │   ├── Platform_Metal2_Curve.fbx
+│       │   │   ├── Platform_Metal2.fbx
+│       │   │   ├── Platform_Metal_Curve.fbx
+│       │   │   ├── Platform_Metal.fbx
+│       │   │   ├── Platform_Rails_2.fbx
+│       │   │   ├── Platform_Rails_4.fbx
+│       │   │   ├── Platform_Rails_4Wide.fbx
+│       │   │   ├── Platform_Rails_4WideTall.fbx
+│       │   │   ├── Platform_Ramp_2.fbx
+│       │   │   ├── Platform_Ramp_2Short.fbx
+│       │   │   ├── Platform_Ramp_4.fbx
+│       │   │   ├── Platform_Ramp_4Wide.fbx
+│       │   │   ├── Platform_Round1.fbx
+│       │   │   ├── Platform_Simple2_Curve.fbx
+│       │   │   ├── Platform_Simple2.fbx
+│       │   │   ├── Platform_Simple_Curve.fbx
+│       │   │   ├── Platform_Simple.fbx
+│       │   │   ├── Platform_Squares_Curve.fbx
+│       │   │   ├── Platform_Squares.fbx
+│       │   │   ├── Platform_Stairs_2.fbx
+│       │   │   ├── Platform_Stairs_4.fbx
+│       │   │   ├── Platform_Stairs_4Wide.fbx
+│       │   │   ├── Platform_Stairs_4WideTall.fbx
+│       │   │   ├── Platform_Window_Thin.fbx
+│       │   │   ├── Platform_Window_Wide.fbx
+│       │   │   └── Platform_X.fbx
+│       │   ├── Props
+│       │   │   ├── Prop_AccessPoint.fbx
+│       │   │   ├── Prop_Barrel_Large.fbx
+│       │   │   ├── Prop_Cable_1.fbx
+│       │   │   ├── Prop_Cable_3.fbx
+│       │   │   ├── Prop_Chest.fbx
+│       │   │   ├── Prop_Clamp.fbx
+│       │   │   ├── Prop_Computer.fbx
+│       │   │   ├── Prop_Crate3.fbx
+│       │   │   ├── Prop_Crate4.fbx
+│       │   │   ├── Prop_Fan_Small.fbx
+│       │   │   ├── Prop_ItemHolder.fbx
+│       │   │   ├── Prop_Light_Corner.fbx
+│       │   │   ├── Prop_Light_Floor.fbx
+│       │   │   ├── Prop_Light_Small.fbx
+│       │   │   ├── Prop_Light_Wide.fbx
+│       │   │   ├── Prop_PipeHolder.fbx
+│       │   │   ├── Prop_Rail_2.fbx
+│       │   │   ├── Prop_Rail_3.fbx
+│       │   │   ├── Prop_Rail_4.fbx
+│       │   │   ├── Prop_Rail_Incline_Long_L.fbx
+│       │   │   ├── Prop_Rail_Incline_Long_R.fbx
+│       │   │   ├── Prop_Rail_Incline_Short_L.fbx
+│       │   │   ├── Prop_Rail_Incline_Short_R.fbx
+│       │   │   ├── Prop_Rail_Round_Big.fbx
+│       │   │   ├── Prop_Rail_Round_Small.fbx
+│       │   │   ├── Prop_Vent_Big.fbx
+│       │   │   ├── Prop_Vent_Small.fbx
+│       │   │   └── Prop_Vent_Wide.fbx
+│       │   └── Walls
+│       │       ├── BottomMetal_Corner_Round_Inner.fbx
+│       │       ├── BottomMetal_Corner_Round_Outer.fbx
+│       │       ├── BottomMetal_Corner_Square_Inner.fbx
+│       │       ├── BottomMetal_Corner_Square_Outer_1.fbx
+│       │       ├── BottomMetal_Corner_Square_Outer_2.fbx
+│       │       ├── BottomMetal_Straight.fbx
+│       │       ├── BottomSimple_Corner_Round_Inner.fbx
+│       │       ├── BottomSimple_Corner_Round_Outer.fbx
+│       │       ├── BottomSimple_Corner_Square_Inner.fbx
+│       │       ├── BottomSimple_Corner_Square_Outer_1.fbx
+│       │       ├── BottomSimple_Corner_Square_Outer_2.fbx
+│       │       ├── BottomSimple_Straight.fbx
+│       │       ├── ShortWall_AccentStrip_Corner_Inner.fbx
+│       │       ├── ShortWall_AccentStrip_Corner_Outer.fbx
+│       │       ├── ShortWall_AccentStrip_Straight.fbx
+│       │       ├── ShortWall_Band2_Corner_Inner.fbx
+│       │       ├── ShortWall_Band2_Corner_Outer.fbx
+│       │       ├── ShortWall_Band2_Straight.fbx
+│       │       ├── ShortWall_DarkMetal2_Corner_Inner.fbx
+│       │       ├── ShortWall_DarkMetal2_Corner_Outer.fbx
+│       │       ├── ShortWall_DarkMetal2_Straight.fbx
+│       │       ├── ShortWall_DarkPlastic_Corner_Inner.fbx
+│       │       ├── ShortWall_DarkPlastic_Corner_Outer.fbx
+│       │       ├── ShortWall_DarkPlastic_Straight.fbx
+│       │       ├── ShortWall_Metal2_Corner_Inner.fbx
+│       │       ├── ShortWall_Metal2_Corner_Outer.fbx
+│       │       ├── ShortWall_Metal2_Straight.fbx
+│       │       ├── ShortWall_MetalPlates_Corner_Inner.fbx
+│       │       ├── ShortWall_MetalPlates_Corner_Outer.fbx
+│       │       ├── ShortWall_MetalPlates_Straight.fbx
+│       │       ├── ShortWall_Simple1_Corner_Inner.fbx
+│       │       ├── ShortWall_Simple1_Corner_Outer.fbx
+│       │       ├── ShortWall_Simple1_Straight.fbx
+│       │       ├── ShortWall_Simple2_Corner_Inner.fbx
+│       │       ├── ShortWall_Simple2_Corner_Outer.fbx
+│       │       ├── ShortWall_Simple2_Straight.fbx
+│       │       ├── ShortWall_Triangles_Corner_Inner.fbx
+│       │       ├── ShortWall_Triangles_Corner_Outer.fbx
+│       │       ├── ShortWall_Triangles_Straight.fbx
+│       │       ├── ShortWall_WhitePlate2_Corner_Inner.fbx
+│       │       ├── ShortWall_WhitePlate2_Corner_Outer.fbx
+│       │       ├── ShortWall_WhitePlate2_Straight.fbx
+│       │       ├── TopAstra_Corner_Round_Inner.fbx
+│       │       ├── TopAstra_Curve_Round_Outer.fbx
+│       │       ├── TopAstra_Straight.fbx
+│       │       ├── TopCables_Corner_Round_Inner.fbx
+│       │       ├── TopCables_Corner_Round_Outer.fbx
+│       │       ├── TopCables_Corner_Square_Inner.fbx
+│       │       ├── TopCables_Corner_Square_Outer.fbx
+│       │       ├── TopCables_Straight.fbx
+│       │       ├── TopCables_Straight_Hanging.fbx
+│       │       ├── TopPlastic_Corner_Outer.fbx
+│       │       ├── TopPlastic_Corner_Round_Inner.fbx
+│       │       ├── TopPlastic_Corner_Round_Outer.fbx
+│       │       ├── TopPlastic_Straight.fbx
+│       │       ├── TopSimple_Corner_Round_Inner.fbx
+│       │       ├── TopSimple_Corner_Round_Outer.fbx
+│       │       ├── TopSimple_Straight.fbx
+│       │       ├── TopWindow_Corner_Curve_Inner.fbx
+│       │       ├── TopWindow_Corner_Curve_Outer.fbx
+│       │       ├── TopWindow_Straight.fbx
+│       │       ├── WallAstra_Corner_Round_Inner.fbx
+│       │       ├── WallAstra_Corner_Round_Outer.fbx
+│       │       ├── WallAstra_Corner_Square_Inner.fbx
+│       │       ├── WallAstra_Corner_Square_Outer.fbx
+│       │       ├── WallAstra_Straight_Broken.fbx
+│       │       ├── WallAstra_Straight_Divided.fbx
+│       │       ├── WallAstra_Straight.fbx
+│       │       ├── WallAstra_Straight_Flat.fbx
+│       │       ├── WallAstra_Straight_Flat_Window.fbx
+│       │       ├── WallAstra_Straight_Window.fbx
+│       │       ├── WallBand_Corner_Round_Inner.fbx
+│       │       ├── WallBand_Corner_Round_Outer.fbx
+│       │       ├── WallBand_Corner_Square_Inner.fbx
+│       │       ├── WallBand_Corner_Square_Outer.fbx
+│       │       ├── WallBand_Straight_Broken.fbx
+│       │       ├── WallBand_Straight.fbx
+│       │       ├── WallWindow_Cap_A.fbx
+│       │       ├── WallWindow_Cap_B.fbx
+│       │       ├── WallWindow_Corner_Round_Inner.fbx
+│       │       ├── WallWindow_Corner_Round_Outer.fbx
+│       │       ├── WallWindow_Corner_Square_Inner.fbx
+│       │       ├── WallWindow_Corner_Square_Outer.fbx
+│       │       └── WallWindow_Straight.fbx
+│       ├── FBX (Unity)
+│       │   ├── Aliens
+│       │   │   ├── Alien_Cyclop.fbx
+│       │   │   ├── Alien_Oculichrysalis.fbx
+│       │   │   └── Alien_Scolitex.fbx
+│       │   ├── Columns
+│       │   │   ├── Column_Astra.fbx
+│       │   │   ├── Column_Hollow.fbx
+│       │   │   ├── Column_Large_Straight.fbx
+│       │   │   ├── Column_MetalSupport_Curve.fbx
+│       │   │   ├── Column_MetalSupport.fbx
+│       │   │   ├── Column_Pipes.fbx
+│       │   │   ├── Column_Round.fbx
+│       │   │   └── Column_Simple.fbx
+│       │   ├── Decals
+│       │   │   ├── Decal_0.fbx
+│       │   │   ├── Decal_1.fbx
+│       │   │   ├── Decal_2.fbx
+│       │   │   ├── Decal_3.fbx
+│       │   │   ├── Decal_4.fbx
+│       │   │   ├── Decal_5.fbx
+│       │   │   ├── Decal_6.fbx
+│       │   │   ├── Decal_7.fbx
+│       │   │   ├── Decal_8.fbx
+│       │   │   ├── Decal_9.fbx
+│       │   │   ├── Decal_A.fbx
+│       │   │   ├── Decal_Dashes.fbx
+│       │   │   ├── Decal_K.fbx
+│       │   │   ├── Decal_Line_90.fbx
+│       │   │   ├── Decal_Line_90_Round.fbx
+│       │   │   ├── Decal_Line_90_Round_Large.fbx
+│       │   │   ├── Decal_Line_Bend1_L.fbx
+│       │   │   ├── Decal_Line_Bend1_R.fbx
+│       │   │   ├── Decal_Line_Bend2_L.fbx
+│       │   │   ├── Decal_Line_Bend2_R.fbx
+│       │   │   ├── Decal_Line_Straight.fbx
+│       │   │   ├── Decal_Logo.fbx
+│       │   │   ├── Decal_Logo_Letters.fbx
+│       │   │   ├── Decal_Logo_Small.fbx
+│       │   │   ├── Decal_Sign.fbx
+│       │   │   ├── Decal_V.fbx
+│       │   │   ├── Decal_X.fbx
+│       │   │   ├── Decal_XSign.fbx
+│       │   │   └── Decal_Z.fbx
+│       │   ├── Platforms
+│       │   │   ├── Door_DarkMetal.fbx
+│       │   │   ├── Door_Frame_A.fbx
+│       │   │   ├── Door_Frame_Square_Blocked.fbx
+│       │   │   ├── Door_Frame_Square.fbx
+│       │   │   ├── Door_Frame_SquareTall.fbx
+│       │   │   ├── Door_Simple.fbx
+│       │   │   ├── Platform_3Plates.fbx
+│       │   │   ├── Platform_CenterPlate_Curve.fbx
+│       │   │   ├── Platform_CenterPlate.fbx
+│       │   │   ├── Platform_DarkPlates_Curves.fbx
+│       │   │   ├── Platform_DarkPlates.fbx
+│       │   │   ├── Platform_Metal2_Curve.fbx
+│       │   │   ├── Platform_Metal2.fbx
+│       │   │   ├── Platform_Metal_Curve.fbx
+│       │   │   ├── Platform_Metal.fbx
+│       │   │   ├── Platform_Rails_2.fbx
+│       │   │   ├── Platform_Rails_4.fbx
+│       │   │   ├── Platform_Rails_4Wide.fbx
+│       │   │   ├── Platform_Rails_4WideTall.fbx
+│       │   │   ├── Platform_Ramp_2.fbx
+│       │   │   ├── Platform_Ramp_2Short.fbx
+│       │   │   ├── Platform_Ramp_4.fbx
+│       │   │   ├── Platform_Ramp_4Wide.fbx
+│       │   │   ├── Platform_Round1.fbx
+│       │   │   ├── Platform_Simple2_Curve.fbx
+│       │   │   ├── Platform_Simple2.fbx
+│       │   │   ├── Platform_Simple_Curve.fbx
+│       │   │   ├── Platform_Simple.fbx
+│       │   │   ├── Platform_Squares_Curve.fbx
+│       │   │   ├── Platform_Squares.fbx
+│       │   │   ├── Platform_Stairs_2.fbx
+│       │   │   ├── Platform_Stairs_4.fbx
+│       │   │   ├── Platform_Stairs_4Wide.fbx
+│       │   │   ├── Platform_Stairs_4WideTall.fbx
+│       │   │   ├── Platform_Window_Thin.fbx
+│       │   │   ├── Platform_Window_Wide.fbx
+│       │   │   └── Platform_X.fbx
+│       │   ├── Props
+│       │   │   ├── Prop_AccessPoint.fbx
+│       │   │   ├── Prop_Barrel_Large.fbx
+│       │   │   ├── Prop_Cable_1.fbx
+│       │   │   ├── Prop_Cable_3.fbx
+│       │   │   ├── Prop_Chest.fbx
+│       │   │   ├── Prop_Clamp.fbx
+│       │   │   ├── Prop_Computer.fbx
+│       │   │   ├── Prop_Crate3.fbx
+│       │   │   ├── Prop_Crate4.fbx
+│       │   │   ├── Prop_Fan_Small.fbx
+│       │   │   ├── Prop_ItemHolder.fbx
+│       │   │   ├── Prop_Light_Corner.fbx
+│       │   │   ├── Prop_Light_Floor.fbx
+│       │   │   ├── Prop_Light_Small.fbx
+│       │   │   ├── Prop_Light_Wide.fbx
+│       │   │   ├── Prop_PipeHolder.fbx
+│       │   │   ├── Prop_Rail_2.fbx
+│       │   │   ├── Prop_Rail_3.fbx
+│       │   │   ├── Prop_Rail_4.fbx
+│       │   │   ├── Prop_Rail_Incline_Long_L.fbx
+│       │   │   ├── Prop_Rail_Incline_Long_R.fbx
+│       │   │   ├── Prop_Rail_Incline_Short_L.fbx
+│       │   │   ├── Prop_Rail_Incline_Short_R.fbx
+│       │   │   ├── Prop_Rail_Round_Big.fbx
+│       │   │   ├── Prop_Rail_Round_Small.fbx
+│       │   │   ├── Prop_Vent_Big.fbx
+│       │   │   ├── Prop_Vent_Small.fbx
+│       │   │   └── Prop_Vent_Wide.fbx
+│       │   └── Walls
+│       │       ├── BottomMetal_Corner_Round_Inner.fbx
+│       │       ├── BottomMetal_Corner_Round_Outer.fbx
+│       │       ├── BottomMetal_Corner_Square_Inner.fbx
+│       │       ├── BottomMetal_Corner_Square_Outer_1.fbx
+│       │       ├── BottomMetal_Corner_Square_Outer_2.fbx
+│       │       ├── BottomMetal_Straight.fbx
+│       │       ├── BottomSimple_Corner_Round_Inner.fbx
+│       │       ├── BottomSimple_Corner_Round_Outer.fbx
+│       │       ├── BottomSimple_Corner_Square_Inner.fbx
+│       │       ├── BottomSimple_Corner_Square_Outer_1.fbx
+│       │       ├── BottomSimple_Corner_Square_Outer_2.fbx
+│       │       ├── BottomSimple_Straight.fbx
+│       │       ├── ShortWall_AccentStrip_Corner_Inner.fbx
+│       │       ├── ShortWall_AccentStrip_Corner_Outer.fbx
+│       │       ├── ShortWall_AccentStrip_Straight.fbx
+│       │       ├── ShortWall_Band2_Corner_Inner.fbx
+│       │       ├── ShortWall_Band2_Corner_Outer.fbx
+│       │       ├── ShortWall_Band2_Straight.fbx
+│       │       ├── ShortWall_DarkMetal2_Corner_Inner.fbx
+│       │       ├── ShortWall_DarkMetal2_Corner_Outer.fbx
+│       │       ├── ShortWall_DarkMetal2_Straight.fbx
+│       │       ├── ShortWall_DarkPlastic_Corner_Inner.fbx
+│       │       ├── ShortWall_DarkPlastic_Corner_Outer.fbx
+│       │       ├── ShortWall_DarkPlastic_Straight.fbx
+│       │       ├── ShortWall_Metal2_Corner_Inner.fbx
+│       │       ├── ShortWall_Metal2_Corner_Outer.fbx
+│       │       ├── ShortWall_Metal2_Straight.fbx
+│       │       ├── ShortWall_MetalPlates_Corner_Inner.fbx
+│       │       ├── ShortWall_MetalPlates_Corner_Outer.fbx
+│       │       ├── ShortWall_MetalPlates_Straight.fbx
+│       │       ├── ShortWall_Simple1_Corner_Inner.fbx
+│       │       ├── ShortWall_Simple1_Corner_Outer.fbx
+│       │       ├── ShortWall_Simple1_Straight.fbx
+│       │       ├── ShortWall_Simple2_Corner_Inner.fbx
+│       │       ├── ShortWall_Simple2_Corner_Outer.fbx
+│       │       ├── ShortWall_Simple2_Straight.fbx
+│       │       ├── ShortWall_Triangles_Corner_Inner.fbx
+│       │       ├── ShortWall_Triangles_Corner_Outer.fbx
+│       │       ├── ShortWall_Triangles_Straight.fbx
+│       │       ├── ShortWall_WhitePlate2_Corner_Inner.fbx
+│       │       ├── ShortWall_WhitePlate2_Corner_Outer.fbx
+│       │       ├── ShortWall_WhitePlate2_Straight.fbx
+│       │       ├── TopAstra_Corner_Round_Inner.fbx
+│       │       ├── TopAstra_Curve_Round_Outer.fbx
+│       │       ├── TopAstra_Straight.fbx
+│       │       ├── TopCables_Corner_Round_Inner.fbx
+│       │       ├── TopCables_Corner_Round_Outer.fbx
+│       │       ├── TopCables_Corner_Square_Inner.fbx
+│       │       ├── TopCables_Corner_Square_Outer.fbx
+│       │       ├── TopCables_Straight.fbx
+│       │       ├── TopCables_Straight_Hanging.fbx
+│       │       ├── TopPlastic_Corner_Outer.fbx
+│       │       ├── TopPlastic_Corner_Round_Inner.fbx
+│       │       ├── TopPlastic_Corner_Round_Outer.fbx
+│       │       ├── TopPlastic_Straight.fbx
+│       │       ├── TopSimple_Corner_Round_Inner.fbx
+│       │       ├── TopSimple_Corner_Round_Outer.fbx
+│       │       ├── TopSimple_Straight.fbx
+│       │       ├── TopWindow_Corner_Curve_Inner.fbx
+│       │       ├── TopWindow_Corner_Curve_Outer.fbx
+│       │       ├── TopWindow_Straight.fbx
+│       │       ├── WallAstra_Corner_Round_Inner.fbx
+│       │       ├── WallAstra_Corner_Round_Outer.fbx
+│       │       ├── WallAstra_Corner_Square_Inner.fbx
+│       │       ├── WallAstra_Corner_Square_Outer.fbx
+│       │       ├── WallAstra_Straight_Broken.fbx
+│       │       ├── WallAstra_Straight_Divided.fbx
+│       │       ├── WallAstra_Straight.fbx
+│       │       ├── WallAstra_Straight_Flat.fbx
+│       │       ├── WallAstra_Straight_Flat_Window.fbx
+│       │       ├── WallAstra_Straight_Window.fbx
+│       │       ├── WallBand_Corner_Round_Inner.fbx
+│       │       ├── WallBand_Corner_Round_Outer.fbx
+│       │       ├── WallBand_Corner_Square_Inner.fbx
+│       │       ├── WallBand_Corner_Square_Outer.fbx
+│       │       ├── WallBand_Straight_Broken.fbx
+│       │       ├── WallBand_Straight.fbx
+│       │       ├── WallWindow_Cap_A.fbx
+│       │       ├── WallWindow_Cap_B.fbx
+│       │       ├── WallWindow_Corner_Round_Inner.fbx
+│       │       ├── WallWindow_Corner_Round_Outer.fbx
+│       │       ├── WallWindow_Corner_Square_Inner.fbx
+│       │       ├── WallWindow_Corner_Square_Outer.fbx
+│       │       └── WallWindow_Straight.fbx
+│       ├── glTF
+│       │   ├── Aliens
+│       │   │   ├── Alien_Cyclop.bin
+│       │   │   ├── Alien_Cyclop.gltf
+│       │   │   ├── Alien_Oculichrysalis.bin
+│       │   │   ├── Alien_Oculichrysalis.gltf
+│       │   │   ├── Alien_Scolitex.bin
+│       │   │   └── Alien_Scolitex.gltf
+│       │   ├── Columns
+│       │   │   ├── Column_Astra.bin
+│       │   │   ├── Column_Astra.gltf
+│       │   │   ├── Column_Hollow.bin
+│       │   │   ├── Column_Hollow.gltf
+│       │   │   ├── Column_Large_Straight.bin
+│       │   │   ├── Column_Large_Straight.gltf
+│       │   │   ├── Column_MetalSupport.bin
+│       │   │   ├── Column_MetalSupport_Curve.bin
+│       │   │   ├── Column_MetalSupport_Curve.gltf
+│       │   │   ├── Column_MetalSupport.gltf
+│       │   │   ├── Column_Pipes.bin
+│       │   │   ├── Column_Pipes.gltf
+│       │   │   ├── Column_Round.bin
+│       │   │   ├── Column_Round.gltf
+│       │   │   ├── Column_Simple.bin
+│       │   │   └── Column_Simple.gltf
+│       │   ├── Decals
+│       │   │   ├── Decal_0.bin
+│       │   │   ├── Decal_0.gltf
+│       │   │   ├── Decal_1.bin
+│       │   │   ├── Decal_1.gltf
+│       │   │   ├── Decal_2.bin
+│       │   │   ├── Decal_2.gltf
+│       │   │   ├── Decal_3.bin
+│       │   │   ├── Decal_3.gltf
+│       │   │   ├── Decal_4.bin
+│       │   │   ├── Decal_4.gltf
+│       │   │   ├── Decal_5.bin
+│       │   │   ├── Decal_5.gltf
+│       │   │   ├── Decal_6.bin
+│       │   │   ├── Decal_6.gltf
+│       │   │   ├── Decal_7.bin
+│       │   │   ├── Decal_7.gltf
+│       │   │   ├── Decal_8.bin
+│       │   │   ├── Decal_8.gltf
+│       │   │   ├── Decal_9.bin
+│       │   │   ├── Decal_9.gltf
+│       │   │   ├── Decal_A.bin
+│       │   │   ├── Decal_A.gltf
+│       │   │   ├── Decal_Dashes.bin
+│       │   │   ├── Decal_Dashes.gltf
+│       │   │   ├── Decal_K.bin
+│       │   │   ├── Decal_K.gltf
+│       │   │   ├── Decal_Line_90.bin
+│       │   │   ├── Decal_Line_90.gltf
+│       │   │   ├── Decal_Line_90_Round.bin
+│       │   │   ├── Decal_Line_90_Round.gltf
+│       │   │   ├── Decal_Line_90_Round_Large.bin
+│       │   │   ├── Decal_Line_90_Round_Large.gltf
+│       │   │   ├── Decal_Line_Bend1_L.bin
+│       │   │   ├── Decal_Line_Bend1_L.gltf
+│       │   │   ├── Decal_Line_Bend1_R.bin
+│       │   │   ├── Decal_Line_Bend1_R.gltf
+│       │   │   ├── Decal_Line_Bend2_L.bin
+│       │   │   ├── Decal_Line_Bend2_L.gltf
+│       │   │   ├── Decal_Line_Bend2_R.bin
+│       │   │   ├── Decal_Line_Bend2_R.gltf
+│       │   │   ├── Decal_Line_Straight.bin
+│       │   │   ├── Decal_Line_Straight.gltf
+│       │   │   ├── Decal_Logo.bin
+│       │   │   ├── Decal_Logo.gltf
+│       │   │   ├── Decal_Logo_Letters.bin
+│       │   │   ├── Decal_Logo_Letters.gltf
+│       │   │   ├── Decal_Logo_Small.bin
+│       │   │   ├── Decal_Logo_Small.gltf
+│       │   │   ├── Decal_Sign.bin
+│       │   │   ├── Decal_Sign.gltf
+│       │   │   ├── Decal_V.bin
+│       │   │   ├── Decal_V.gltf
+│       │   │   ├── Decal_X.bin
+│       │   │   ├── Decal_X.gltf
+│       │   │   ├── Decal_XSign.bin
+│       │   │   ├── Decal_XSign.gltf
+│       │   │   ├── Decal_Z.bin
+│       │   │   └── Decal_Z.gltf
+│       │   ├── Platforms
+│       │   │   ├── Door_DarkMetal.bin
+│       │   │   ├── Door_DarkMetal.gltf
+│       │   │   ├── Door_Frame_A.bin
+│       │   │   ├── Door_Frame_A.gltf
+│       │   │   ├── Door_Frame_Square.bin
+│       │   │   ├── Door_Frame_Square_Blocked.bin
+│       │   │   ├── Door_Frame_Square_Blocked.gltf
+│       │   │   ├── Door_Frame_Square.gltf
+│       │   │   ├── Door_Frame_SquareTall.bin
+│       │   │   ├── Door_Frame_SquareTall.gltf
+│       │   │   ├── Door_Metal.bin
+│       │   │   ├── Door_Metal.gltf
+│       │   │   ├── Door_Simple.bin
+│       │   │   ├── Door_Simple.gltf
+│       │   │   ├── Platform_3Plates.bin
+│       │   │   ├── Platform_3Plates.gltf
+│       │   │   ├── Platform_CenterPlate.bin
+│       │   │   ├── Platform_CenterPlate_Curve.bin
+│       │   │   ├── Platform_CenterPlate_Curve.gltf
+│       │   │   ├── Platform_CenterPlate.gltf
+│       │   │   ├── Platform_DarkPlates.bin
+│       │   │   ├── Platform_DarkPlates_Curves.bin
+│       │   │   ├── Platform_DarkPlates_Curves.gltf
+│       │   │   ├── Platform_DarkPlates.gltf
+│       │   │   ├── Platform_Metal2.bin
+│       │   │   ├── Platform_Metal2_Curve.bin
+│       │   │   ├── Platform_Metal2_Curve.gltf
+│       │   │   ├── Platform_Metal2.gltf
+│       │   │   ├── Platform_Metal.bin
+│       │   │   ├── Platform_Metal_Curve.bin
+│       │   │   ├── Platform_Metal_Curve.gltf
+│       │   │   ├── Platform_Metal.gltf
+│       │   │   ├── Platform_Rails_2.bin
+│       │   │   ├── Platform_Rails_2.gltf
+│       │   │   ├── Platform_Rails_4.bin
+│       │   │   ├── Platform_Rails_4.gltf
+│       │   │   ├── Platform_Rails_4Wide.bin
+│       │   │   ├── Platform_Rails_4Wide.gltf
+│       │   │   ├── Platform_Rails_4WideTall.bin
+│       │   │   ├── Platform_Rails_4WideTall.gltf
+│       │   │   ├── Platform_Ramp_2.bin
+│       │   │   ├── Platform_Ramp_2.gltf
+│       │   │   ├── Platform_Ramp_2Short.bin
+│       │   │   ├── Platform_Ramp_2Short.gltf
+│       │   │   ├── Platform_Ramp_4.bin
+│       │   │   ├── Platform_Ramp_4.gltf
+│       │   │   ├── Platform_Ramp_4Wide.bin
+│       │   │   ├── Platform_Ramp_4Wide.gltf
+│       │   │   ├── Platform_Round1.bin
+│       │   │   ├── Platform_Round1.gltf
+│       │   │   ├── Platform_Simple2.bin
+│       │   │   ├── Platform_Simple2_Curve.bin
+│       │   │   ├── Platform_Simple2_Curve.gltf
+│       │   │   ├── Platform_Simple2.gltf
+│       │   │   ├── Platform_Simple.bin
+│       │   │   ├── Platform_Simple_Curve.bin
+│       │   │   ├── Platform_Simple_Curve.gltf
+│       │   │   ├── Platform_Simple.gltf
+│       │   │   ├── Platform_Squares.bin
+│       │   │   ├── Platform_Squares_Curve.bin
+│       │   │   ├── Platform_Squares_Curve.gltf
+│       │   │   ├── Platform_Squares.gltf
+│       │   │   ├── Platform_Stairs_2.bin
+│       │   │   ├── Platform_Stairs_2.gltf
+│       │   │   ├── Platform_Stairs_4.bin
+│       │   │   ├── Platform_Stairs_4.gltf
+│       │   │   ├── Platform_Stairs_4Wide.bin
+│       │   │   ├── Platform_Stairs_4Wide.gltf
+│       │   │   ├── Platform_Stairs_4WideTall.bin
+│       │   │   ├── Platform_Stairs_4WideTall.gltf
+│       │   │   ├── Platform_Window_Thin.bin
+│       │   │   ├── Platform_Window_Thin.gltf
+│       │   │   ├── Platform_Window_Wide.bin
+│       │   │   ├── Platform_Window_Wide.gltf
+│       │   │   ├── Platform_X.bin
+│       │   │   └── Platform_X.gltf
+│       │   ├── Props
+│       │   │   ├── Prop_AccessPoint.bin
+│       │   │   ├── Prop_AccessPoint.gltf
+│       │   │   ├── Prop_Barrel_Large.bin
+│       │   │   ├── Prop_Barrel_Large.gltf
+│       │   │   ├── Prop_Cable_1.bin
+│       │   │   ├── Prop_Cable_1.gltf
+│       │   │   ├── Prop_Cable_3.bin
+│       │   │   ├── Prop_Cable_3.gltf
+│       │   │   ├── Prop_Chest.bin
+│       │   │   ├── Prop_Chest.gltf
+│       │   │   ├── Prop_Clamp.bin
+│       │   │   ├── Prop_Clamp.gltf
+│       │   │   ├── Prop_Computer.bin
+│       │   │   ├── Prop_Computer.gltf
+│       │   │   ├── Prop_Crate3.bin
+│       │   │   ├── Prop_Crate3.gltf
+│       │   │   ├── Prop_Crate4.bin
+│       │   │   ├── Prop_Crate4.gltf
+│       │   │   ├── Prop_Fan_Small.bin
+│       │   │   ├── Prop_Fan_Small.gltf
+│       │   │   ├── Prop_ItemHolder.bin
+│       │   │   ├── Prop_ItemHolder.gltf
+│       │   │   ├── Prop_Light_Corner.bin
+│       │   │   ├── Prop_Light_Corner.gltf
+│       │   │   ├── Prop_Light_Floor.bin
+│       │   │   ├── Prop_Light_Floor.gltf
+│       │   │   ├── Prop_Light_Small.bin
+│       │   │   ├── Prop_Light_Small.gltf
+│       │   │   ├── Prop_Light_Wide.bin
+│       │   │   ├── Prop_Light_Wide.gltf
+│       │   │   ├── Prop_PipeHolder.bin
+│       │   │   ├── Prop_PipeHolder.gltf
+│       │   │   ├── Prop_Rail_2.bin
+│       │   │   ├── Prop_Rail_2.gltf
+│       │   │   ├── Prop_Rail_3.bin
+│       │   │   ├── Prop_Rail_3.gltf
+│       │   │   ├── Prop_Rail_4.bin
+│       │   │   ├── Prop_Rail_4.gltf
+│       │   │   ├── Prop_Rail_Incline_Long_L.bin
+│       │   │   ├── Prop_Rail_Incline_Long_L.gltf
+│       │   │   ├── Prop_Rail_Incline_Long_R.bin
+│       │   │   ├── Prop_Rail_Incline_Long_R.gltf
+│       │   │   ├── Prop_Rail_Incline_Short_L.bin
+│       │   │   ├── Prop_Rail_Incline_Short_L.gltf
+│       │   │   ├── Prop_Rail_Incline_Short_R.bin
+│       │   │   ├── Prop_Rail_Incline_Short_R.gltf
+│       │   │   ├── Prop_Rail_Round_Big.bin
+│       │   │   ├── Prop_Rail_Round_Big.gltf
+│       │   │   ├── Prop_Rail_Round_Small.bin
+│       │   │   ├── Prop_Rail_Round_Small.gltf
+│       │   │   ├── Prop_Vent_Big.bin
+│       │   │   ├── Prop_Vent_Big.gltf
+│       │   │   ├── Prop_Vent_Small.bin
+│       │   │   ├── Prop_Vent_Small.gltf
+│       │   │   ├── Prop_Vent_Wide.bin
+│       │   │   └── Prop_Vent_Wide.gltf
+│       │   └── Walls
+│       │       ├── BottomMetal_Corner_Round_Inner.bin
+│       │       ├── BottomMetal_Corner_Round_Inner.gltf
+│       │       ├── BottomMetal_Corner_Round_Outer.bin
+│       │       ├── BottomMetal_Corner_Round_Outer.gltf
+│       │       ├── BottomMetal_Corner_Square_Inner.bin
+│       │       ├── BottomMetal_Corner_Square_Inner.gltf
+│       │       ├── BottomMetal_Corner_Square_Outer_1.bin
+│       │       ├── BottomMetal_Corner_Square_Outer_1.gltf
+│       │       ├── BottomMetal_Corner_Square_Outer_2.bin
+│       │       ├── BottomMetal_Corner_Square_Outer_2.gltf
+│       │       ├── BottomMetal_Straight.bin
+│       │       ├── BottomMetal_Straight.gltf
+│       │       ├── BottomSimple_Corner_Round_Inner.bin
+│       │       ├── BottomSimple_Corner_Round_Inner.gltf
+│       │       ├── BottomSimple_Corner_Round_Outer.bin
+│       │       ├── BottomSimple_Corner_Round_Outer.gltf
+│       │       ├── BottomSimple_Corner_Square_Inner.bin
+│       │       ├── BottomSimple_Corner_Square_Inner.gltf
+│       │       ├── BottomSimple_Corner_Square_Outer_1.bin
+│       │       ├── BottomSimple_Corner_Square_Outer_1.gltf
+│       │       ├── BottomSimple_Corner_Square_Outer_2.bin
+│       │       ├── BottomSimple_Corner_Square_Outer_2.gltf
+│       │       ├── BottomSimple_Straight.bin
+│       │       ├── BottomSimple_Straight.gltf
+│       │       ├── ShortWall_AccentStrip_Corner_Inner.bin
+│       │       ├── ShortWall_AccentStrip_Corner_Inner.gltf
+│       │       ├── ShortWall_AccentStrip_Corner_Outer.bin
+│       │       ├── ShortWall_AccentStrip_Corner_Outer.gltf
+│       │       ├── ShortWall_AccentStrip_Straight.bin
+│       │       ├── ShortWall_AccentStrip_Straight.gltf
+│       │       ├── ShortWall_Band2_Corner_Inner.bin
+│       │       ├── ShortWall_Band2_Corner_Inner.gltf
+│       │       ├── ShortWall_Band2_Corner_Outer.bin
+│       │       ├── ShortWall_Band2_Corner_Outer.gltf
+│       │       ├── ShortWall_Band2_Straight.bin
+│       │       ├── ShortWall_Band2_Straight.gltf
+│       │       ├── ShortWall_DarkMetal2_Corner_Inner.bin
+│       │       ├── ShortWall_DarkMetal2_Corner_Inner.gltf
+│       │       ├── ShortWall_DarkMetal2_Corner_Outer.bin
+│       │       ├── ShortWall_DarkMetal2_Corner_Outer.gltf
+│       │       ├── ShortWall_DarkMetal2_Straight.bin
+│       │       ├── ShortWall_DarkMetal2_Straight.gltf
+│       │       ├── ShortWall_DarkPlastic_Corner_Inner.bin
+│       │       ├── ShortWall_DarkPlastic_Corner_Inner.gltf
+│       │       ├── ShortWall_DarkPlastic_Corner_Outer.bin
+│       │       ├── ShortWall_DarkPlastic_Corner_Outer.gltf
+│       │       ├── ShortWall_DarkPlastic_Straight.bin
+│       │       ├── ShortWall_DarkPlastic_Straight.gltf
+│       │       ├── ShortWall_Metal2_Corner_Inner.bin
+│       │       ├── ShortWall_Metal2_Corner_Inner.gltf
+│       │       ├── ShortWall_Metal2_Corner_Outer.bin
+│       │       ├── ShortWall_Metal2_Corner_Outer.gltf
+│       │       ├── ShortWall_Metal2_Straight.bin
+│       │       ├── ShortWall_Metal2_Straight.gltf
+│       │       ├── ShortWall_MetalPlates_Corner_Inner.bin
+│       │       ├── ShortWall_MetalPlates_Corner_Inner.gltf
+│       │       ├── ShortWall_MetalPlates_Corner_Outer.bin
+│       │       ├── ShortWall_MetalPlates_Corner_Outer.gltf
+│       │       ├── ShortWall_MetalPlates_Straight.bin
+│       │       ├── ShortWall_MetalPlates_Straight.gltf
+│       │       ├── ShortWall_Simple1_Corner_Inner.bin
+│       │       ├── ShortWall_Simple1_Corner_Inner.gltf
+│       │       ├── ShortWall_Simple1_Corner_Outer.bin
+│       │       ├── ShortWall_Simple1_Corner_Outer.gltf
+│       │       ├── ShortWall_Simple1_Straight.bin
+│       │       ├── ShortWall_Simple1_Straight.gltf
+│       │       ├── ShortWall_Simple2_Corner_Inner.bin
+│       │       ├── ShortWall_Simple2_Corner_Inner.gltf
+│       │       ├── ShortWall_Simple2_Corner_Outer.bin
+│       │       ├── ShortWall_Simple2_Corner_Outer.gltf
+│       │       ├── ShortWall_Simple2_Straight.bin
+│       │       ├── ShortWall_Simple2_Straight.gltf
+│       │       ├── ShortWall_Triangles_Corner_Inner.bin
+│       │       ├── ShortWall_Triangles_Corner_Inner.gltf
+│       │       ├── ShortWall_Triangles_Corner_Outer.bin
+│       │       ├── ShortWall_Triangles_Corner_Outer.gltf
+│       │       ├── ShortWall_Triangles_Straight.bin
+│       │       ├── ShortWall_Triangles_Straight.gltf
+│       │       ├── ShortWall_WhitePlate2_Corner_Inner.bin
+│       │       ├── ShortWall_WhitePlate2_Corner_Inner.gltf
+│       │       ├── ShortWall_WhitePlate2_Corner_Outer.bin
+│       │       ├── ShortWall_WhitePlate2_Corner_Outer.gltf
+│       │       ├── ShortWall_WhitePlate2_Straight.bin
+│       │       ├── ShortWall_WhitePlate2_Straight.gltf
+│       │       ├── TopAstra_Corner_Round_Inner.bin
+│       │       ├── TopAstra_Corner_Round_Inner.gltf
+│       │       ├── TopAstra_Curve_Round_Outer.bin
+│       │       ├── TopAstra_Curve_Round_Outer.gltf
+│       │       ├── TopAstra_Straight.bin
+│       │       ├── TopAstra_Straight.gltf
+│       │       ├── TopCables_Corner_Round_Inner.bin
+│       │       ├── TopCables_Corner_Round_Inner.gltf
+│       │       ├── TopCables_Corner_Round_Outer.bin
+│       │       ├── TopCables_Corner_Round_Outer.gltf
+│       │       ├── TopCables_Corner_Square_Inner.bin
+│       │       ├── TopCables_Corner_Square_Inner.gltf
+│       │       ├── TopCables_Corner_Square_Outer.bin
+│       │       ├── TopCables_Corner_Square_Outer.gltf
+│       │       ├── TopCables_Straight.bin
+│       │       ├── TopCables_Straight.gltf
+│       │       ├── TopCables_Straight_Hanging.bin
+│       │       ├── TopCables_Straight_Hanging.gltf
+│       │       ├── TopPlastic_Corner_Outer.bin
+│       │       ├── TopPlastic_Corner_Outer.gltf
+│       │       ├── TopPlastic_Corner_Round_Inner.bin
+│       │       ├── TopPlastic_Corner_Round_Inner.gltf
+│       │       ├── TopPlastic_Corner_Round_Outer.bin
+│       │       ├── TopPlastic_Corner_Round_Outer.gltf
+│       │       ├── TopPlastic_Straight.bin
+│       │       ├── TopPlastic_Straight.gltf
+│       │       ├── TopSimple_Corner_Round_Inner.bin
+│       │       ├── TopSimple_Corner_Round_Inner.gltf
+│       │       ├── TopSimple_Corner_Round_Outer.bin
+│       │       ├── TopSimple_Corner_Round_Outer.gltf
+│       │       ├── TopSimple_Straight.bin
+│       │       ├── TopSimple_Straight.gltf
+│       │       ├── TopWindow_Corner_Curve_Inner.bin
+│       │       ├── TopWindow_Corner_Curve_Inner.gltf
+│       │       ├── TopWindow_Corner_Curve_Outer.bin
+│       │       ├── TopWindow_Corner_Curve_Outer.gltf
+│       │       ├── TopWindow_Straight.bin
+│       │       ├── TopWindow_Straight.gltf
+│       │       ├── WallAstra_Corner_Round_Inner.bin
+│       │       ├── WallAstra_Corner_Round_Inner.gltf
+│       │       ├── WallAstra_Corner_Round_Outer.bin
+│       │       ├── WallAstra_Corner_Round_Outer.gltf
+│       │       ├── WallAstra_Corner_Square_Inner.bin
+│       │       ├── WallAstra_Corner_Square_Inner.gltf
+│       │       ├── WallAstra_Corner_Square_Outer.bin
+│       │       ├── WallAstra_Corner_Square_Outer.gltf
+│       │       ├── WallAstra_Straight.bin
+│       │       ├── WallAstra_Straight_Broken.bin
+│       │       ├── WallAstra_Straight_Broken.gltf
+│       │       ├── WallAstra_Straight_Divided.bin
+│       │       ├── WallAstra_Straight_Divided.gltf
+│       │       ├── WallAstra_Straight_Flat.bin
+│       │       ├── WallAstra_Straight_Flat.gltf
+│       │       ├── WallAstra_Straight_Flat_Window.bin
+│       │       ├── WallAstra_Straight_Flat_Window.gltf
+│       │       ├── WallAstra_Straight.gltf
+│       │       ├── WallAstra_Straight_Window.bin
+│       │       ├── WallAstra_Straight_Window.gltf
+│       │       ├── WallBand_Corner_Round_Inner.bin
+│       │       ├── WallBand_Corner_Round_Inner.gltf
+│       │       ├── WallBand_Corner_Round_Outer.bin
+│       │       ├── WallBand_Corner_Round_Outer.gltf
+│       │       ├── WallBand_Corner_Square_Inner.bin
+│       │       ├── WallBand_Corner_Square_Inner.gltf
+│       │       ├── WallBand_Corner_Square_Outer.bin
+│       │       ├── WallBand_Corner_Square_Outer.gltf
+│       │       ├── WallBand_Straight.bin
+│       │       ├── WallBand_Straight_Broken.bin
+│       │       ├── WallBand_Straight_Broken.gltf
+│       │       ├── WallBand_Straight.gltf
+│       │       ├── WallWindow_Cap_A.bin
+│       │       ├── WallWindow_Cap_A.gltf
+│       │       ├── WallWindow_Cap_B.bin
+│       │       ├── WallWindow_Cap_B.gltf
+│       │       ├── WallWindow_Corner_Round_Inner.bin
+│       │       ├── WallWindow_Corner_Round_Inner.gltf
+│       │       ├── WallWindow_Corner_Round_Outer.bin
+│       │       ├── WallWindow_Corner_Round_Outer.gltf
+│       │       ├── WallWindow_Corner_Square_Inner.bin
+│       │       ├── WallWindow_Corner_Square_Inner.gltf
+│       │       ├── WallWindow_Corner_Square_Outer.bin
+│       │       ├── WallWindow_Corner_Square_Outer.gltf
+│       │       ├── WallWindow_Straight.bin
+│       │       └── WallWindow_Straight.gltf
+│       ├── License_Standard.txt
+│       ├── OBJ
+│       │   ├── Aliens
+│       │   │   ├── Alien_Cyclop.mtl
+│       │   │   ├── Alien_Cyclop.obj
+│       │   │   ├── Alien_Oculichrysalis.mtl
+│       │   │   ├── Alien_Oculichrysalis.obj
+│       │   │   ├── Alien_Scolitex.mtl
+│       │   │   └── Alien_Scolitex.obj
+│       │   ├── Columns
+│       │   │   ├── Column_Astra.mtl
+│       │   │   ├── Column_Astra.obj
+│       │   │   ├── Column_Hollow.mtl
+│       │   │   ├── Column_Hollow.obj
+│       │   │   ├── Column_Large_Straight.mtl
+│       │   │   ├── Column_Large_Straight.obj
+│       │   │   ├── Column_MetalSupport_Curve.mtl
+│       │   │   ├── Column_MetalSupport_Curve.obj
+│       │   │   ├── Column_MetalSupport.mtl
+│       │   │   ├── Column_MetalSupport.obj
+│       │   │   ├── Column_Pipes.mtl
+│       │   │   ├── Column_Pipes.obj
+│       │   │   ├── Column_Round.mtl
+│       │   │   ├── Column_Round.obj
+│       │   │   ├── Column_Simple.mtl
+│       │   │   └── Column_Simple.obj
+│       │   ├── Decals
+│       │   │   ├── Decal_0.mtl
+│       │   │   ├── Decal_0.obj
+│       │   │   ├── Decal_1.mtl
+│       │   │   ├── Decal_1.obj
+│       │   │   ├── Decal_2.mtl
+│       │   │   ├── Decal_2.obj
+│       │   │   ├── Decal_3.mtl
+│       │   │   ├── Decal_3.obj
+│       │   │   ├── Decal_4.mtl
+│       │   │   ├── Decal_4.obj
+│       │   │   ├── Decal_5.mtl
+│       │   │   ├── Decal_5.obj
+│       │   │   ├── Decal_6.mtl
+│       │   │   ├── Decal_6.obj
+│       │   │   ├── Decal_7.mtl
+│       │   │   ├── Decal_7.obj
+│       │   │   ├── Decal_8.mtl
+│       │   │   ├── Decal_8.obj
+│       │   │   ├── Decal_9.mtl
+│       │   │   ├── Decal_9.obj
+│       │   │   ├── Decal_A.mtl
+│       │   │   ├── Decal_A.obj
+│       │   │   ├── Decal_Dashes.mtl
+│       │   │   ├── Decal_Dashes.obj
+│       │   │   ├── Decal_K.mtl
+│       │   │   ├── Decal_K.obj
+│       │   │   ├── Decal_Line_90.mtl
+│       │   │   ├── Decal_Line_90.obj
+│       │   │   ├── Decal_Line_90_Round_Large.mtl
+│       │   │   ├── Decal_Line_90_Round_Large.obj
+│       │   │   ├── Decal_Line_90_Round.mtl
+│       │   │   ├── Decal_Line_90_Round.obj
+│       │   │   ├── Decal_Line_Bend1_L.mtl
+│       │   │   ├── Decal_Line_Bend1_L.obj
+│       │   │   ├── Decal_Line_Bend1_R.mtl
+│       │   │   ├── Decal_Line_Bend1_R.obj
+│       │   │   ├── Decal_Line_Bend2_L.mtl
+│       │   │   ├── Decal_Line_Bend2_L.obj
+│       │   │   ├── Decal_Line_Bend2_R.mtl
+│       │   │   ├── Decal_Line_Bend2_R.obj
+│       │   │   ├── Decal_Line_Straight.mtl
+│       │   │   ├── Decal_Line_Straight.obj
+│       │   │   ├── Decal_Logo_Letters.mtl
+│       │   │   ├── Decal_Logo_Letters.obj
+│       │   │   ├── Decal_Logo.mtl
+│       │   │   ├── Decal_Logo.obj
+│       │   │   ├── Decal_Logo_Small.mtl
+│       │   │   ├── Decal_Logo_Small.obj
+│       │   │   ├── Decal_Sign.mtl
+│       │   │   ├── Decal_Sign.obj
+│       │   │   ├── Decal_V.mtl
+│       │   │   ├── Decal_V.obj
+│       │   │   ├── Decal_X.mtl
+│       │   │   ├── Decal_X.obj
+│       │   │   ├── Decal_XSign.mtl
+│       │   │   ├── Decal_XSign.obj
+│       │   │   ├── Decal_Z.mtl
+│       │   │   └── Decal_Z.obj
+│       │   ├── Platforms
+│       │   │   ├── Door_DarkMetal.mtl
+│       │   │   ├── Door_DarkMetal.obj
+│       │   │   ├── Door_Frame_A.mtl
+│       │   │   ├── Door_Frame_A.obj
+│       │   │   ├── Door_Frame_Square_Blocked.mtl
+│       │   │   ├── Door_Frame_Square_Blocked.obj
+│       │   │   ├── Door_Frame_Square.mtl
+│       │   │   ├── Door_Frame_Square.obj
+│       │   │   ├── Door_Frame_SquareTall.mtl
+│       │   │   ├── Door_Frame_SquareTall.obj
+│       │   │   ├── Door_Metal.mtl
+│       │   │   ├── Door_Metal.obj
+│       │   │   ├── Door_Simple.mtl
+│       │   │   ├── Door_Simple.obj
+│       │   │   ├── Platform_3Plates.mtl
+│       │   │   ├── Platform_3Plates.obj
+│       │   │   ├── Platform_CenterPlate_Curve.mtl
+│       │   │   ├── Platform_CenterPlate_Curve.obj
+│       │   │   ├── Platform_CenterPlate.mtl
+│       │   │   ├── Platform_CenterPlate.obj
+│       │   │   ├── Platform_DarkPlates_Curves.mtl
+│       │   │   ├── Platform_DarkPlates_Curves.obj
+│       │   │   ├── Platform_DarkPlates.mtl
+│       │   │   ├── Platform_DarkPlates.obj
+│       │   │   ├── Platform_Metal2_Curve.mtl
+│       │   │   ├── Platform_Metal2_Curve.obj
+│       │   │   ├── Platform_Metal2.mtl
+│       │   │   ├── Platform_Metal2.obj
+│       │   │   ├── Platform_Metal_Curve.mtl
+│       │   │   ├── Platform_Metal_Curve.obj
+│       │   │   ├── Platform_Metal.mtl
+│       │   │   ├── Platform_Metal.obj
+│       │   │   ├── Platform_Rails_2.mtl
+│       │   │   ├── Platform_Rails_2.obj
+│       │   │   ├── Platform_Rails_4.mtl
+│       │   │   ├── Platform_Rails_4.obj
+│       │   │   ├── Platform_Rails_4Wide.mtl
+│       │   │   ├── Platform_Rails_4Wide.obj
+│       │   │   ├── Platform_Rails_4WideTall.mtl
+│       │   │   ├── Platform_Rails_4WideTall.obj
+│       │   │   ├── Platform_Ramp_2.mtl
+│       │   │   ├── Platform_Ramp_2.obj
+│       │   │   ├── Platform_Ramp_2Short.mtl
+│       │   │   ├── Platform_Ramp_2Short.obj
+│       │   │   ├── Platform_Ramp_4.mtl
+│       │   │   ├── Platform_Ramp_4.obj
+│       │   │   ├── Platform_Ramp_4Wide.mtl
+│       │   │   ├── Platform_Ramp_4Wide.obj
+│       │   │   ├── Platform_Round1.mtl
+│       │   │   ├── Platform_Round1.obj
+│       │   │   ├── Platform_Simple2_Curve.mtl
+│       │   │   ├── Platform_Simple2_Curve.obj
+│       │   │   ├── Platform_Simple2.mtl
+│       │   │   ├── Platform_Simple2.obj
+│       │   │   ├── Platform_Simple_Curve.mtl
+│       │   │   ├── Platform_Simple_Curve.obj
+│       │   │   ├── Platform_Simple.mtl
+│       │   │   ├── Platform_Simple.obj
+│       │   │   ├── Platform_Squares_Curve.mtl
+│       │   │   ├── Platform_Squares_Curve.obj
+│       │   │   ├── Platform_Squares.mtl
+│       │   │   ├── Platform_Squares.obj
+│       │   │   ├── Platform_Stairs_2.mtl
+│       │   │   ├── Platform_Stairs_2.obj
+│       │   │   ├── Platform_Stairs_4.mtl
+│       │   │   ├── Platform_Stairs_4.obj
+│       │   │   ├── Platform_Stairs_4Wide.mtl
+│       │   │   ├── Platform_Stairs_4Wide.obj
+│       │   │   ├── Platform_Stairs_4WideTall.mtl
+│       │   │   ├── Platform_Stairs_4WideTall.obj
+│       │   │   ├── Platform_Window_Thin.mtl
+│       │   │   ├── Platform_Window_Thin.obj
+│       │   │   ├── Platform_Window_Wide.mtl
+│       │   │   ├── Platform_Window_Wide.obj
+│       │   │   ├── Platform_X.mtl
+│       │   │   └── Platform_X.obj
+│       │   ├── Props
+│       │   │   ├── Prop_AccessPoint.mtl
+│       │   │   ├── Prop_AccessPoint.obj
+│       │   │   ├── Prop_Barrel_Large.mtl
+│       │   │   ├── Prop_Barrel_Large.obj
+│       │   │   ├── Prop_Cable_1.mtl
+│       │   │   ├── Prop_Cable_1.obj
+│       │   │   ├── Prop_Cable_3.mtl
+│       │   │   ├── Prop_Cable_3.obj
+│       │   │   ├── Prop_Chest.mtl
+│       │   │   ├── Prop_Chest.obj
+│       │   │   ├── Prop_Clamp.mtl
+│       │   │   ├── Prop_Clamp.obj
+│       │   │   ├── Prop_Computer.mtl
+│       │   │   ├── Prop_Computer.obj
+│       │   │   ├── Prop_Crate3.mtl
+│       │   │   ├── Prop_Crate3.obj
+│       │   │   ├── Prop_Crate4.mtl
+│       │   │   ├── Prop_Crate4.obj
+│       │   │   ├── Prop_Fan_Small.mtl
+│       │   │   ├── Prop_Fan_Small.obj
+│       │   │   ├── Prop_Fan_Small_Propeller.mtl
+│       │   │   ├── Prop_Fan_Small_Propeller.obj
+│       │   │   ├── Prop_ItemHolder.mtl
+│       │   │   ├── Prop_ItemHolder.obj
+│       │   │   ├── Prop_Light_Corner.mtl
+│       │   │   ├── Prop_Light_Corner.obj
+│       │   │   ├── Prop_Light_Floor.mtl
+│       │   │   ├── Prop_Light_Floor.obj
+│       │   │   ├── Prop_Light_Small.mtl
+│       │   │   ├── Prop_Light_Small.obj
+│       │   │   ├── Prop_Light_Wide.mtl
+│       │   │   ├── Prop_Light_Wide.obj
+│       │   │   ├── Prop_PipeHolder.mtl
+│       │   │   ├── Prop_PipeHolder.obj
+│       │   │   ├── Prop_Rail_2.mtl
+│       │   │   ├── Prop_Rail_2.obj
+│       │   │   ├── Prop_Rail_3.mtl
+│       │   │   ├── Prop_Rail_3.obj
+│       │   │   ├── Prop_Rail_4.mtl
+│       │   │   ├── Prop_Rail_4.obj
+│       │   │   ├── Prop_Rail_Incline_Long_L.mtl
+│       │   │   ├── Prop_Rail_Incline_Long_L.obj
+│       │   │   ├── Prop_Rail_Incline_Long_R.mtl
+│       │   │   ├── Prop_Rail_Incline_Long_R.obj
+│       │   │   ├── Prop_Rail_Incline_Short_L.mtl
+│       │   │   ├── Prop_Rail_Incline_Short_L.obj
+│       │   │   ├── Prop_Rail_Incline_Short_R.mtl
+│       │   │   ├── Prop_Rail_Incline_Short_R.obj
+│       │   │   ├── Prop_Rail_Round_Big.mtl
+│       │   │   ├── Prop_Rail_Round_Big.obj
+│       │   │   ├── Prop_Rail_Round_Small.mtl
+│       │   │   ├── Prop_Rail_Round_Small.obj
+│       │   │   ├── Prop_Vent_Big.mtl
+│       │   │   ├── Prop_Vent_Big.obj
+│       │   │   ├── Prop_Vent_Small.mtl
+│       │   │   ├── Prop_Vent_Small.obj
+│       │   │   ├── Prop_Vent_Wide.mtl
+│       │   │   └── Prop_Vent_Wide.obj
+│       │   └── Walls
+│       │       ├── BottomMetal_Corner_Round_Inner.mtl
+│       │       ├── BottomMetal_Corner_Round_Inner.obj
+│       │       ├── BottomMetal_Corner_Round_Outer.mtl
+│       │       ├── BottomMetal_Corner_Round_Outer.obj
+│       │       ├── BottomMetal_Corner_Square_Inner.mtl
+│       │       ├── BottomMetal_Corner_Square_Inner.obj
+│       │       ├── BottomMetal_Corner_Square_Outer_1.mtl
+│       │       ├── BottomMetal_Corner_Square_Outer_1.obj
+│       │       ├── BottomMetal_Corner_Square_Outer_2.mtl
+│       │       ├── BottomMetal_Corner_Square_Outer_2.obj
+│       │       ├── BottomMetal_Straight.mtl
+│       │       ├── BottomMetal_Straight.obj
+│       │       ├── BottomSimple_Corner_Round_Inner.mtl
+│       │       ├── BottomSimple_Corner_Round_Inner.obj
+│       │       ├── BottomSimple_Corner_Round_Outer.mtl
+│       │       ├── BottomSimple_Corner_Round_Outer.obj
+│       │       ├── BottomSimple_Corner_Square_Inner.mtl
+│       │       ├── BottomSimple_Corner_Square_Inner.obj
+│       │       ├── BottomSimple_Corner_Square_Outer_1.mtl
+│       │       ├── BottomSimple_Corner_Square_Outer_1.obj
+│       │       ├── BottomSimple_Corner_Square_Outer_2.mtl
+│       │       ├── BottomSimple_Corner_Square_Outer_2.obj
+│       │       ├── BottomSimple_Straight.mtl
+│       │       ├── BottomSimple_Straight.obj
+│       │       ├── ShortWall_AccentStrip_Corner_Inner.mtl
+│       │       ├── ShortWall_AccentStrip_Corner_Inner.obj
+│       │       ├── ShortWall_AccentStrip_Corner_Outer.mtl
+│       │       ├── ShortWall_AccentStrip_Corner_Outer.obj
+│       │       ├── ShortWall_AccentStrip_Straight.mtl
+│       │       ├── ShortWall_AccentStrip_Straight.obj
+│       │       ├── ShortWall_Band2_Corner_Inner.mtl
+│       │       ├── ShortWall_Band2_Corner_Inner.obj
+│       │       ├── ShortWall_Band2_Corner_Outer.mtl
+│       │       ├── ShortWall_Band2_Corner_Outer.obj
+│       │       ├── ShortWall_Band2_Straight.mtl
+│       │       ├── ShortWall_Band2_Straight.obj
+│       │       ├── ShortWall_DarkMetal2_Corner_Inner.mtl
+│       │       ├── ShortWall_DarkMetal2_Corner_Inner.obj
+│       │       ├── ShortWall_DarkMetal2_Corner_Outer.mtl
+│       │       ├── ShortWall_DarkMetal2_Corner_Outer.obj
+│       │       ├── ShortWall_DarkMetal2_Straight.mtl
+│       │       ├── ShortWall_DarkMetal2_Straight.obj
+│       │       ├── ShortWall_DarkPlastic_Corner_Inner.mtl
+│       │       ├── ShortWall_DarkPlastic_Corner_Inner.obj
+│       │       ├── ShortWall_DarkPlastic_Corner_Outer.mtl
+│       │       ├── ShortWall_DarkPlastic_Corner_Outer.obj
+│       │       ├── ShortWall_DarkPlastic_Straight.mtl
+│       │       ├── ShortWall_DarkPlastic_Straight.obj
+│       │       ├── ShortWall_Metal2_Corner_Inner.mtl
+│       │       ├── ShortWall_Metal2_Corner_Inner.obj
+│       │       ├── ShortWall_Metal2_Corner_Outer.mtl
+│       │       ├── ShortWall_Metal2_Corner_Outer.obj
+│       │       ├── ShortWall_Metal2_Straight.mtl
+│       │       ├── ShortWall_Metal2_Straight.obj
+│       │       ├── ShortWall_MetalPlates_Corner_Inner.mtl
+│       │       ├── ShortWall_MetalPlates_Corner_Inner.obj
+│       │       ├── ShortWall_MetalPlates_Corner_Outer.mtl
+│       │       ├── ShortWall_MetalPlates_Corner_Outer.obj
+│       │       ├── ShortWall_MetalPlates_Straight.mtl
+│       │       ├── ShortWall_MetalPlates_Straight.obj
+│       │       ├── ShortWall_Simple1_Corner_Inner.mtl
+│       │       ├── ShortWall_Simple1_Corner_Inner.obj
+│       │       ├── ShortWall_Simple1_Corner_Outer.mtl
+│       │       ├── ShortWall_Simple1_Corner_Outer.obj
+│       │       ├── ShortWall_Simple1_Straight.mtl
+│       │       ├── ShortWall_Simple1_Straight.obj
+│       │       ├── ShortWall_Simple2_Corner_Inner.mtl
+│       │       ├── ShortWall_Simple2_Corner_Inner.obj
+│       │       ├── ShortWall_Simple2_Corner_Outer.mtl
+│       │       ├── ShortWall_Simple2_Corner_Outer.obj
+│       │       ├── ShortWall_Simple2_Straight.mtl
+│       │       ├── ShortWall_Simple2_Straight.obj
+│       │       ├── ShortWall_Triangles_Corner_Inner.mtl
+│       │       ├── ShortWall_Triangles_Corner_Inner.obj
+│       │       ├── ShortWall_Triangles_Corner_Outer.mtl
+│       │       ├── ShortWall_Triangles_Corner_Outer.obj
+│       │       ├── ShortWall_Triangles_Straight.mtl
+│       │       ├── ShortWall_Triangles_Straight.obj
+│       │       ├── ShortWall_WhitePlate2_Corner_Inner.mtl
+│       │       ├── ShortWall_WhitePlate2_Corner_Inner.obj
+│       │       ├── ShortWall_WhitePlate2_Corner_Outer.mtl
+│       │       ├── ShortWall_WhitePlate2_Corner_Outer.obj
+│       │       ├── ShortWall_WhitePlate2_Straight.mtl
+│       │       ├── ShortWall_WhitePlate2_Straight.obj
+│       │       ├── TopAstra_Corner_Round_Inner.mtl
+│       │       ├── TopAstra_Corner_Round_Inner.obj
+│       │       ├── TopAstra_Curve_Round_Outer.mtl
+│       │       ├── TopAstra_Curve_Round_Outer.obj
+│       │       ├── TopAstra_Straight.mtl
+│       │       ├── TopAstra_Straight.obj
+│       │       ├── TopCables_Corner_Round_Inner.mtl
+│       │       ├── TopCables_Corner_Round_Inner.obj
+│       │       ├── TopCables_Corner_Round_Outer.mtl
+│       │       ├── TopCables_Corner_Round_Outer.obj
+│       │       ├── TopCables_Corner_Square_Inner.mtl
+│       │       ├── TopCables_Corner_Square_Inner.obj
+│       │       ├── TopCables_Corner_Square_Outer.mtl
+│       │       ├── TopCables_Corner_Square_Outer.obj
+│       │       ├── TopCables_Straight_Hanging.mtl
+│       │       ├── TopCables_Straight_Hanging.obj
+│       │       ├── TopCables_Straight.mtl
+│       │       ├── TopCables_Straight.obj
+│       │       ├── TopPlastic_Corner_Outer.mtl
+│       │       ├── TopPlastic_Corner_Outer.obj
+│       │       ├── TopPlastic_Corner_Round_Inner.mtl
+│       │       ├── TopPlastic_Corner_Round_Inner.obj
+│       │       ├── TopPlastic_Corner_Round_Outer.mtl
+│       │       ├── TopPlastic_Corner_Round_Outer.obj
+│       │       ├── TopPlastic_Straight.mtl
+│       │       ├── TopPlastic_Straight.obj
+│       │       ├── TopSimple_Corner_Round_Inner.mtl
+│       │       ├── TopSimple_Corner_Round_Inner.obj
+│       │       ├── TopSimple_Corner_Round_Outer.mtl
+│       │       ├── TopSimple_Corner_Round_Outer.obj
+│       │       ├── TopSimple_Straight.mtl
+│       │       ├── TopSimple_Straight.obj
+│       │       ├── TopWindow_Corner_Curve_Inner.mtl
+│       │       ├── TopWindow_Corner_Curve_Inner.obj
+│       │       ├── TopWindow_Corner_Curve_Outer.mtl
+│       │       ├── TopWindow_Corner_Curve_Outer.obj
+│       │       ├── TopWindow_Straight.mtl
+│       │       ├── TopWindow_Straight.obj
+│       │       ├── WallAstra_Corner_Round_Inner.mtl
+│       │       ├── WallAstra_Corner_Round_Inner.obj
+│       │       ├── WallAstra_Corner_Round_Outer.mtl
+│       │       ├── WallAstra_Corner_Round_Outer.obj
+│       │       ├── WallAstra_Corner_Square_Inner.mtl
+│       │       ├── WallAstra_Corner_Square_Inner.obj
+│       │       ├── WallAstra_Corner_Square_Outer.mtl
+│       │       ├── WallAstra_Corner_Square_Outer.obj
+│       │       ├── WallAstra_Straight_Broken.mtl
+│       │       ├── WallAstra_Straight_Broken.obj
+│       │       ├── WallAstra_Straight_Divided.mtl
+│       │       ├── WallAstra_Straight_Divided.obj
+│       │       ├── WallAstra_Straight_Flat.mtl
+│       │       ├── WallAstra_Straight_Flat.obj
+│       │       ├── WallAstra_Straight_Flat_Window.mtl
+│       │       ├── WallAstra_Straight_Flat_Window.obj
+│       │       ├── WallAstra_Straight.mtl
+│       │       ├── WallAstra_Straight.obj
+│       │       ├── WallAstra_Straight_Window.mtl
+│       │       ├── WallAstra_Straight_Window.obj
+│       │       ├── WallBand_Corner_Round_Inner.mtl
+│       │       ├── WallBand_Corner_Round_Inner.obj
+│       │       ├── WallBand_Corner_Round_Outer.mtl
+│       │       ├── WallBand_Corner_Round_Outer.obj
+│       │       ├── WallBand_Corner_Square_Inner.mtl
+│       │       ├── WallBand_Corner_Square_Inner.obj
+│       │       ├── WallBand_Corner_Square_Outer.mtl
+│       │       ├── WallBand_Corner_Square_Outer.obj
+│       │       ├── WallBand_Straight_Broken.mtl
+│       │       ├── WallBand_Straight_Broken.obj
+│       │       ├── WallBand_Straight.mtl
+│       │       ├── WallBand_Straight.obj
+│       │       ├── WallWindow_Cap_A.mtl
+│       │       ├── WallWindow_Cap_A.obj
+│       │       ├── WallWindow_Cap_B.mtl
+│       │       ├── WallWindow_Cap_B.obj
+│       │       ├── WallWindow_Corner_Round_Inner.mtl
+│       │       ├── WallWindow_Corner_Round_Inner.obj
+│       │       ├── WallWindow_Corner_Round_Outer.mtl
+│       │       ├── WallWindow_Corner_Round_Outer.obj
+│       │       ├── WallWindow_Corner_Square_Inner.mtl
+│       │       ├── WallWindow_Corner_Square_Inner.obj
+│       │       ├── WallWindow_Corner_Square_Outer.mtl
+│       │       ├── WallWindow_Corner_Square_Outer.obj
+│       │       ├── WallWindow_Straight.mtl
+│       │       └── WallWindow_Straight.obj
+│       ├── Preview_1.png
+│       ├── Preview_2.png
+│       ├── Preview_3.png
+│       └── Textures
+│           ├── T_Decals.png
+│           ├── T_PaddedWall_BaseColor.png
+│           ├── T_PaddedWall_Normal.png
+│           ├── T_PaddedWall_ORM.png
+│           ├── T_PaddingWall_Emissive.png
+│           ├── T_Trim_01_BaseColor.png
+│           ├── T_Trim_01_BaseColor_Red.png
+│           ├── T_Trim_01_DetailMask.png
+│           ├── T_Trim_01_Emissive.png
+│           ├── T_Trim_01_Normal.png
+│           ├── T_Trim_01_ORM.png
+│           ├── T_Trim_02_BaseColor_Blue.png
+│           ├── T_Trim_02_BaseColor.png
+│           ├── T_Trim_02_BaseColor_Red.png
+│           ├── T_Trim_02_DetailMask.png
+│           ├── T_Trim_02_Normal.png
+│           ├── T_Trim_02_ORM.png
+│           ├── T_Trim_03_BaseColor.png
+│           ├── T_Trim_03_Cables.png
+│           ├── T_Trim_03_Normal.png
+│           └── T_Trim_03_ORM.png
+└── kit.json
+
+32 directories, 1166 files

@@ -1,0 +1,74 @@
+{
+  "blender_version": "4.1.1",
+  "configuration_controls": [
+    "arm_length",
+    "head_depth",
+    "head_height",
+    "head_width",
+    "leg_length",
+    "neck_length",
+    "pelvis_width",
+    "shoulder_width",
+    "torso_length"
+  ],
+  "identical_bone_names_and_hierarchy": true,
+  "success": true,
+  "templates": {
+    "female": {
+      "blend": "SpaceNovaFemaleRig.blend",
+      "bone_count": 51,
+      "glb": "SpaceNovaFemaleRig.glb",
+      "glb_reimport": {
+        "animations": 1,
+        "armatures": 1,
+        "bytes": 128676,
+        "meshes": 1,
+        "success": true,
+        "vertices": 1228
+      },
+      "pose_displacements_metres": {
+        "elbow_bending": 0.343402,
+        "head_turning": 0.068783,
+        "hip_movement": 0.105825,
+        "knee_bending": 0.320349,
+        "shoulder_rotation": 0.189649
+      },
+      "success": true,
+      "symmetry_pairs": 22,
+      "weights": {
+        "faces": 942,
+        "vertices": 1228,
+        "weighted_bones": 50,
+        "weights_normalized": true
+      }
+    },
+    "male": {
+      "blend": "SpaceNovaMaleRig.blend",
+      "bone_count": 51,
+      "glb": "SpaceNovaMaleRig.glb",
+      "glb_reimport": {
+        "animations": 1,
+        "armatures": 1,
+        "bytes": 128784,
+        "meshes": 1,
+        "success": true,
+        "vertices": 1228
+      },
+      "pose_displacements_metres": {
+        "elbow_bending": 0.366196,
+        "head_turning": 0.072362,
+        "hip_movement": 0.104494,
+        "knee_bending": 0.339273,
+        "shoulder_rotation": 0.202289
+      },
+      "success": true,
+      "symmetry_pairs": 22,
+      "weights": {
+        "faces": 942,
+        "vertices": 1228,
+        "weighted_bones": 50,
+        "weights_normalized": true
+      }
+    }
+  }
+}

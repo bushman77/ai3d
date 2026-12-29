@@ -1,0 +1,233 @@
+{
+  "action": "MaraDeformationTests",
+  "animation_ready": false,
+  "binding": {
+    "faces": 24999,
+    "maximum_influences": 4,
+    "vertices": 20968,
+    "weighted_bones": 50
+  },
+  "blender_version": "4.1.1",
+  "bone_count": 51,
+  "diagnostic_renders": [
+    "/home/default/darkorbit_umbrella/tools/blender/space_nova_rigs/output/mara_diagnostics/neutral_front.png",
+    "/home/default/darkorbit_umbrella/tools/blender/space_nova_rigs/output/mara_diagnostics/neutral_three_quarter.png",
+    "/home/default/darkorbit_umbrella/tools/blender/space_nova_rigs/output/mara_diagnostics/shoulder.png",
+    "/home/default/darkorbit_umbrella/tools/blender/space_nova_rigs/output/mara_diagnostics/elbow.png",
+    "/home/default/darkorbit_umbrella/tools/blender/space_nova_rigs/output/mara_diagnostics/knee.png",
+    "/home/default/darkorbit_umbrella/tools/blender/space_nova_rigs/output/mara_diagnostics/hip.png",
+    "/home/default/darkorbit_umbrella/tools/blender/space_nova_rigs/output/mara_diagnostics/neck.png"
+  ],
+  "female_rig": "/home/default/darkorbit_umbrella/tools/blender/space_nova_rigs/output/SpaceNovaFemaleRig.blend",
+  "female_rig_preserved": true,
+  "female_rig_sha256_after": "a073d387f771c83446254e8017570d6f2406f7156000e2f64f1bf319fbb6e2f3",
+  "female_rig_sha256_before": "a073d387f771c83446254e8017570d6f2406f7156000e2f64f1bf319fbb6e2f3",
+  "hierarchy_preserved": true,
+  "landmarks_metres": {
+    "ankle.L": [
+      0.1184915,
+      0.0571635,
+      -0.7814602
+    ],
+    "ankle.R": [
+      -0.128311,
+      0.060048,
+      -0.7814602
+    ],
+    "ball.L": [
+      0.1184915,
+      -0.1005514,
+      -0.9307358
+    ],
+    "ball.R": [
+      -0.128311,
+      -0.1005514,
+      -0.9307358
+    ],
+    "chest": [
+      -0.0049098,
+      0.0314983,
+      0.6515863
+    ],
+    "elbow.L": [
+      0.3174293,
+      0.0758143,
+      0.3010516
+    ],
+    "elbow.R": [
+      -0.3265319,
+      0.0701373,
+      0.3015204
+    ],
+    "hand_tip.L": [
+      0.5100719,
+      -0.0261495,
+      -0.1110775
+    ],
+    "hand_tip.R": [
+      -0.5179975,
+      -0.0259426,
+      -0.109839
+    ],
+    "head": [
+      -0.0049098,
+      0.0092982,
+      0.9202825
+    ],
+    "hip.L": [
+      0.1344142,
+      0.0052493,
+      0.0246285
+    ],
+    "hip.R": [
+      -0.1442337,
+      0.004135,
+      0.0246285
+    ],
+    "knee.L": [
+      0.1224722,
+      0.0023722,
+      -0.4032951
+    ],
+    "knee.R": [
+      -0.1322917,
+      0.0003358,
+      -0.4032951
+    ],
+    "neck": [
+      -0.0049098,
+      0.0215922,
+      0.7013449
+    ],
+    "palm.L": [
+      0.4673572,
+      -0.0209373,
+      -0.0196959
+    ],
+    "palm.R": [
+      -0.4755437,
+      -0.0222127,
+      -0.0186281
+    ],
+    "pelvis": [
+      -0.0049098,
+      0.0049199,
+      0.0246285
+    ],
+    "root": [
+      -0.0049098,
+      0.0038833,
+      -1.0003978
+    ],
+    "shoulder.L": [
+      0.2000955,
+      0.0414616,
+      0.5520692
+    ],
+    "shoulder.R": [
+      -0.209915,
+      0.0330524,
+      0.5520692
+    ],
+    "spine_01": [
+      -0.0049098,
+      -0.024031,
+      0.2714309
+    ],
+    "spine_02": [
+      -0.0049098,
+      -0.0029419,
+      0.4366294
+    ],
+    "spine_base": [
+      -0.0049098,
+      -0.0159608,
+      0.144049
+    ],
+    "toe.L": [
+      0.1184915,
+      -0.1702134,
+      -0.9645717
+    ],
+    "toe.R": [
+      -0.128311,
+      -0.1702134,
+      -0.9645717
+    ],
+    "wrist.L": [
+      0.4279281,
+      -0.0022696,
+      0.0646564
+    ],
+    "wrist.R": [
+      -0.4363557,
+      -0.0094007,
+      0.0655667
+    ]
+  },
+  "manual_corrections_applied": [],
+  "manual_corrections_required": [
+    "shoulder and inner-elbow patch seams",
+    "hip and knee disconnected-island seams",
+    "rigid belt, holster, and thigh-panel weighting",
+    "collar and hair response during neck rotation"
+  ],
+  "materials_after_binding": {
+    "image_textures": [
+      "tmpqaizqbxy",
+      "tmpz731udn_"
+    ],
+    "materials": [
+      "Material.001"
+    ],
+    "packed_images": 2,
+    "uv_layers": [
+      "UVMap"
+    ]
+  },
+  "measurements_metres": {
+    "bounds_max_x": 0.5470865,
+    "bounds_max_y": 0.1740275,
+    "bounds_max_z": 0.9899445,
+    "bounds_min_x": -0.556906,
+    "bounds_min_y": -0.1702134,
+    "bounds_min_z": -1.0003978,
+    "center_x": -0.0049098,
+    "center_y": 0.0038833,
+    "height": 1.9903423,
+    "hip_width": 0.2786502,
+    "left_arm_length": 0.5515861,
+    "left_leg_length": 0.8102343,
+    "right_arm_length": 0.5509788,
+    "right_leg_length": 0.810978,
+    "shoulder_width": 0.4100967
+  },
+  "original_mesh": {
+    "faces": 24999,
+    "materials": [
+      "Material.001"
+    ],
+    "uv_layers": [
+      "UVMap"
+    ],
+    "vertices": 20968
+  },
+  "outputs": {
+    "blend": "/home/default/darkorbit_umbrella/tools/blender/space_nova_rigs/output/mara_venn_rigged.blend",
+    "blend_bytes": 14017397,
+    "glb": "/home/default/darkorbit_umbrella/tools/blender/space_nova_rigs/output/mara_venn_rigged.glb",
+    "glb_bytes": 10217808
+  },
+  "pose_frames": {
+    "elbow": 20,
+    "hip": 40,
+    "knee": 30,
+    "neck": 50,
+    "shoulder": 10
+  },
+  "source": "/home/default/ai3d/assets/mara/06_game.glb",
+  "source_preserved": true,
+  "source_sha256_after": "43a5c8da341a34183fb798313fe788d413fe1708ef7691f731f6e2333320e404",
+  "source_sha256_before": "43a5c8da341a34183fb798313fe788d413fe1708ef7691f731f6e2333320e404",
+  "success": true
+}

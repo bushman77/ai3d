@@ -1,0 +1,12 @@
+{
+  "character": "mara_venn",
+  "version": 2,
+  "source": "outputs/mara_restart_v2_body_front/01_reference.png",
+  "master": "approved_references/mara_master_v2.png",
+  "sha256": "9e56ab2652bf2ef06698c9332b64ee040da7629621e57112ce347e7f0185e13b",
+  "width": 768,
+  "height": 768,
+  "pose": "T-pose",
+  "status": "master_approved",
+  "segmentation_status": "pending"
+}

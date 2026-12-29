@@ -66,7 +66,7 @@ internal static class PreviewMeshExporter
         return 0;
     }
 
-    private static void Export(DefaultFileProvider provider,string objectPath,int level,string outputPath)
+private static void Export(DefaultFileProvider provider,string objectPath,int level,string outputPath)
     {
         var mesh=provider.LoadPackageObject(objectPath) as UStaticMesh
             ??throw new InvalidDataException("Selected object is not a readable static mesh");

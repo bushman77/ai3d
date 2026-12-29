@@ -1,0 +1,10 @@
+Full-body front character reference for Tarek Sol, the human trade broker at Green Starbase. Stylized realism, matching a grounded science-fiction game. He is the man a freighter pilot meets across the trading desk.
+
+A lean man in his early fifties with warm brown skin, a long clean-shaven face, close-cropped salt-and-pepper curls, and fine creases beside dark, attentive eyes. One eyebrow sits slightly higher than the other. His mouth has a small, knowing half-smile.
+
+He wears a fitted ink-blue exchange uniform jacket ending at the hip. A single muted turquoise panel crosses his left shoulder and continues down the upper sleeve. The short standing collar closes with a brushed copper clasp. A flat breast pocket has a pen-width stitched channel and a slightly polished edge. Straight charcoal trousers break just above worn black ankle boots. Bare hands, empty and visible.
+
+One standing figure faces the camera squarely in a symmetrical A-pose. Arms angled away from the torso with visible gaps at the waist, fingers relaxed and slightly separated, feet apart and pointing forward. Eye-level orthographic front view on a portrait canvas. The entire figure occupies about 85 percent of the image height, with clear light-gray background above the hair, below both boot soles, and beyond both hands. Soft even studio lighting, crisp garment seams, natural adult proportions.
+
+Negative prompt:
+cropped head, cropped feet, close-up, perspective foreshortening, turned body, crossed arms, hands in pockets, handheld tablet, cargo crate, trading counter, scenery, tool belt, armor, long coat, cape, hat, eyewear, lettering, logo, watermark, extra figures, extra fingers
