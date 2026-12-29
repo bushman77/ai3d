@@ -1031,10 +1031,42 @@ Removal is an atomic directory rename for each recognized direct-child library u
 
 Native regression: `cargo test --manifest-path apps/studio/src-tauri/Cargo.toml archive_world_preserves_other_projects_and_external_reports`.
 
+## WI-001B: Steam game discovery
 
-## World authoring direction
+In Worlds, click **Import World**, then explicitly click **Scan Steam Games**.
+Studio reads local Steam metadata on Linux (including Flatpak and common
+Steam roots) and Windows (registry and standard installation paths). It reads
+registered secondary libraries and verifies the directories recorded by
+appmanifest files. Choose **Browse Steam Library** to include an additional
+library containing steamapps. Results are filterable by game name, App ID or
+installation path; selecting a result shows its local source and build ID.
 
-External Steam game discovery and mounted game-package scanning are no longer exposed in Studio. The Worlds library and lifecycle controls remain available. Future authoring integration will target SpaceNova's own terrain and settlement data; existing Unreal interchange research tools are retained separately and are not invoked by the Studio interface.
+This native read-only stage does not run games, contact Steam, download images,
+mount archives or extract geometry. A manifest and existing directory establish
+an installation candidate, not proof of complete files or importability.
+Missing libraries and malformed metadata are reported. Other launchers,
+engine identification, local artwork, asset scan and map enumeration are
+follow-up stages. Tests: cargo test --manifest-path apps/studio/src-tauri/Cargo.toml steam_discovery.
+
+## WI-001C: game asset discovery and mounted map index
+
+Select a Steam game, then click **Scan Game Assets**. Studio verifies the
+installation again, looks for cooked Content/Paks directories, reports
+container counts and logical bytes, and identifies the known Dune adapter
+from the installation name and directory layout. Unknown games do not
+silently receive a guessed engine version. Choose a detected container folder
+(the sole folder is preselected). Click **Discover Maps**, confirming your
+authorization to inspect the source. The existing Unreal adapter returns
+actual mounted .umap paths from a temporary index, with diagnostics. Filter
+or select a package candidate. This is not proof of a complete world;
+inaccessible containers are not bypassed.
+
+If the adapter has not been built, use **Prepare Unreal Adapter** explicitly;
+this runs dotnet build and may restore dependencies over the network.
+The .NET 10 SDK is required for preparation, and the .NET 10 runtime for
+indexing. The game remains unchanged. Map dependency analysis and geometry
+reconstruction are subsequent stages. Native regression:
+cargo test --manifest-path apps/studio/src-tauri/Cargo.toml world_source.
 
 ## Local 3D asset kits
 
@@ -1168,9 +1200,11 @@ uses Studio's configured Python interpreter and the standard library.
   for worlds previously removed through Studio. Archive restoration keeps the
   original name and any matching viewer profile.
 
-This import accepts prepared atlases. It does not scan installed games,
-import raw map packages, or restore external visibility masks, point-of-interest
-indices or separate spatial reports.
+This import accepts prepared atlases. The separate **Import World** flow scans
+local Steam installations and indexes readable mounted Unreal map packages;
+it does not reconstruct a complete playable world from a selected package.
+Neither import restores external visibility masks, point-of-interest indices
+or separate spatial reports.
 
 Run the importer regression suite from the repository root with
 `python3 -m unittest discover -s tests -p 'test_import_world_library.py' -v`.

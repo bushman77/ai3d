@@ -17,6 +17,13 @@ SCHEMA = "spacenova.content.v1"
 CAPS = {"world": 256 * 1024 * 1024, "equipment": 16 * 1024 * 1024}
 SUFFIX = {"world": ".eqg", "equipment": ".glb"}
 TOTAL_CAP = 2 * 1024 * 1024 * 1024
+
+
+def _sha256_stream(stream):
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(chunk)
+    return digest.hexdigest()
 TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
 REPOSITORY = re.compile(r"https://github\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+")
 
@@ -104,7 +111,7 @@ def stage_release(project, tag, world, equipment=()):
                 ):
                     raise ValueError(f"Invalid GLB v2 header: {source}")
                 f.seek(0)
-                if hashlib.file_digest(f, "sha256").hexdigest() != hash_value.hexdigest():
+                if _sha256_stream(f) != hash_value.hexdigest():
                     raise ValueError(f"Staged copy failed verification: {source}")
             sha = hash_value.hexdigest()
             if (kind, sha) in seen:
@@ -140,7 +147,7 @@ def file_hash(path, cap):
     if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= cap:
         raise ValueError(f"Invalid package file: {path.name}")
     with path.open("rb") as f:
-        digest = hashlib.file_digest(f, "sha256").hexdigest()
+        digest = _sha256_stream(f)
     if path.stat().st_size != info.st_size:
         raise ValueError(f"Package file changed: {path.name}")
     return info.st_size, digest
